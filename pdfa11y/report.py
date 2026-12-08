@@ -1,0 +1,100 @@
+"""Human-readable content-fidelity report for one or more remediated documents."""
+import html, json, re
+from collections import Counter, defaultdict
+from bs4 import BeautifulSoup
+
+LABELS = {"syllabus": "COM110 Syllabus", "sap_fi_ar": "SAP FI-AR Case Study", "molliq": "Servis 2022 JMolLiq (equations)",
+          "castells": "Castells Ch. 1 (scan)", "shirky": "Shirky Ch. 2 (scan)", "modest": "Swift, A Modest Proposal (scan)"}
+
+
+def additions(html_str):
+    soup = BeautifulSoup(html_str, "lxml")
+    c = Counter()
+    for el in soup.select('[data-a11y="added"]'):
+        cls = " ".join(el.get("class") or [])
+        kind = {"caption": "table caption (derived from the text that introduces the table)",
+                "details": "expandable image description", "nav": "navigation (contents / parts)",
+                }.get(el.name)
+        if kind is None:
+            if "label" in cls:
+                kind = f"label “{el.get_text().strip()}”"
+            elif "sr-only" in cls:
+                kind = "screen-reader cue for highlighted text"
+            elif re.fullmatch(r"h\d", el.name):
+                kind = "heading for a split part or a repeated “(continued)” heading"
+            else:
+                kind = f"{el.name} (added)"
+        c[kind] += 1
+    for el in soup.select("[data-a11y-original]"):
+        if el.name == "a":
+            c["link text: raw web address replaced by a descriptive name (original kept for the check)"] += 1
+        elif el.find_parent(class_="equation") or el.find("math") or el.find("img"):
+            c["equation given as MathML / image with spoken text (original kept for the check)"] += 1
+        else:
+            c["contents entry: page number replaced by a link"] += 1
+    c["image alt text (attribute, not visible text)"] = len(soup.select("img[alt]:not([alt=''])"))
+    return c
+
+
+def build(results, out_path):
+    rows, sections = [], []
+    for name, r in results:
+        cc, pc, pt = r["content_check"], r.get("parts_content_check"), r["pdf_text_check"]
+        ok = cc["identical"] and (pc is None or pc["identical"]) and pt["identical"]
+        rows.append(f"<tr><th scope='row'>{html.escape(LABELS.get(name, name))}</th>"
+                    f"<td>{'Identical' if cc['identical'] else 'CHANGED'}</td>"
+                    f"<td>{'—' if pc is None else ('Identical' if pc['identical'] else 'CHANGED')}</td>"
+                    f"<td>{'Matches' if pt['identical'] else 'DIFFERS'}</td>"
+                    f"<td>{cc['original_tokens']:,}</td><td>{'Pass' if ok else 'Fail'}</td></tr>")
+        h = open(r["html"]).read() if r.get("html") else ""
+        add = additions(h)
+        allowed = "".join(f"<li>{html.escape(k)}: {v:,}</li>" for k, v in cc["allowed_differences"].items())
+        addl = "".join(f"<li>{html.escape(k)}: {v}</li>" for k, v in add.items() if v)
+        sec = [f"<h2>{html.escape(LABELS.get(name, name))}</h2>",
+               f"<p><strong>Result:</strong> {'the remediated text matches the original word for word, apart from the accessibility changes listed below.' if ok else 'differences found — see below.'}</p>",
+               f"<h3>Accessibility additions and replacements</h3><ul>{addl}</ul>",
+               f"<h3>Differences that are not content</h3><ul>{allowed}</ul>"]
+        if cc["unexplained"]:
+            sec.append("<h3>Unexplained differences</h3><ul>" + "".join(
+                f"<li>{html.escape(u['type'])}: “{html.escape(u['token'])}” — {html.escape(u['context'])}</li>" for u in cc["unexplained"]) + "</ul>")
+        if r.get("kind") == "scanned":
+            corr = defaultdict(list)
+            for c in r.get("corrections", []):
+                corr[c["category"]].append(c)
+            sec.append("<h3>OCR corrections to review against the page images</h3>"
+                       "<p>For a scan, “the original” is the text the OCR read from the page. Each change below "
+                       "restores what is printed; please spot-check them.</p>")
+            for cat, items in corr.items():
+                if "hyphen" in cat:
+                    sec.append(f"<details><summary>{html.escape(cat)} ({len(items)})</summary><ul>" + "".join(
+                        f"<li>{html.escape(c['before'])} → {html.escape(c['after'])}</li>" for c in items) + "</ul></details>")
+                else:
+                    sec.append(f"<h4>{html.escape(cat)} ({len(items)})</h4><ul>" + "".join(
+                        f"<li>“{html.escape(c['before'])}” → “{html.escape(c['after'])}”</li>" for c in items) + "</ul>")
+            disp = defaultdict(list)
+            for d in r.get("dispositions", []):
+                disp[d["category"]].append(d)
+            for cat, items in disp.items():
+                sec.append(f"<details><summary>Removed — {html.escape(cat)} ({len(items)})</summary><ul>" + "".join(
+                    f"<li>p. {d.get('page', '')}: {html.escape(d['text'])}</li>" for d in items) + "</ul></details>")
+        sections.append("\n".join(sec))
+    heading = ("Content check report: " + LABELS.get(results[0][0], results[0][0])) if len(results) == 1 \
+        else "Content check report: remediated documents"
+    page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(heading)}</title>
+<style>body{{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;line-height:1.5;color:#1a1a1a}}
+table{{border-collapse:collapse;width:100%}}th,td{{border:1px solid #999;padding:.4rem .6rem;text-align:left}}
+caption{{text-align:left;font-weight:600;margin-bottom:.4rem}}details{{margin:.3rem 0}}h2{{margin-top:2.5rem;border-top:2px solid #333;padding-top:1rem}}</style></head>
+<body><main><h1>{html.escape(heading)}</h1>
+<p>Rule: a remediated copy carries the original's text unchanged. Text may be added or replaced only where an
+accessibility requirement needs it (alt text, image descriptions, table captions, descriptive link names, navigation),
+and every such change is marked in the HTML so it can be checked. Page headers and footers, page numbers, dot leaders,
+list bullets, and line-break hyphens are page layout, not content. Every other difference fails the check.</p>
+<p>The check compares every word and punctuation mark, case included, of the original PDF (for scans, the OCR text of
+the page images) with the remediated HTML single page, the split set read in order, and the remediated PDF.</p>
+<table><caption>Summary</caption><thead><tr><th scope="col">Document</th><th scope="col">HTML single page</th>
+<th scope="col">HTML split set</th><th scope="col">PDF vs. HTML</th><th scope="col">Words and marks compared</th>
+<th scope="col">Result</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
+{''.join(sections)}
+</main></body></html>"""
+    open(out_path, "w").write(page)

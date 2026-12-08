@@ -1,0 +1,141 @@
+# The remediation engine (`pdfa11y/`)
+
+This is the engine the web app runs for each document. It started as the prototype built in the earlier
+conversation and can still be used on its own from the command line.
+
+Identify → fix → verify, for born-digital and scanned PDFs. Outputs are a single self-contained
+accessible HTML file (works as a Moodle/Canvas page or file) and a tagged PDF/UA-1, plus a JSON result
+with before/after findings.
+
+## Setup
+
+Python 3.11+ and Node 18+.
+
+```bash
+pip install pymupdf pdfplumber pikepdf pytesseract pyspellchecker weasyprint pillow numpy latex2mathml beautifulsoup4 lxml
+# Tesseract OCR 5 (macOS: brew install tesseract; Windows: UB Mannheim installer; Linux: apt install tesseract-ocr)
+cd tools && npm install axe-core playwright-core && cd ..
+# axe check uses an installed Chrome; set CHROME=/path/to/chrome if it isn't at /usr/bin/google-chrome
+```
+
+Optional AI alt text: see `pdfa11y/providers.py` (Claude API, or a self-hosted model behind an
+OpenAI-compatible endpoint). Clear this with data governance first: it sends the images and the surrounding text
+to the model. `--no-ai` keeps a document entirely local, and every AI request is written to `<name>_ai_log.json`.
+
+## Run
+
+```bash
+python -m pdfa11y.pipeline input.pdf out/ --name mydoc [--alt mydoc.alt.json] [--fixes mydoc.fixes.json] [--no-ai]
+```
+
+Writes `out/mydoc_accessible.html` (with a Contents list when it has 6+ sections), `out/mydoc_part1.html`… (a split set, each part under `--max-words`, default 3000, written only when the document is longer), `out/mydoc_accessible.pdf`, `out/mydoc_result.json` (audit before,
+re-audit after, axe-core results, PDF/UA structure stats, text fidelity), `out/mydoc_ai_log.json`, `out/images/` (each image
+with an `index.json`, for the review screen), and `out/mydoc_html_view.png`.
+
+To audit only: `python -c "from pdfa11y.audit import audit_pdf; import json; print(json.dumps(audit_pdf('x.pdf'), indent=1))"`
+
+## Modules
+
+| File | Role |
+|---|---|
+| `pdfa11y/audit.py` | Identify: checks mapped to WCAG SCs (tags, title, language, OCR quality, alt text, headings, tables, blank icon glyphs, color-only highlights, bookmarks, tab order, Unicode maps, contrast). |
+| `pdfa11y/extract_digital.py` | Fix (born-digital): XY-cut reading order (incl. two-column), headings (incl. from the PDF's bookmarks), lists and numbered references, ruled and booktabs tables with multi-level headers, figure/table captions, display equations, sub/superscripts, de-hyphenation, links, inline icons, margin notes, headers/footers as artifacts. |
+| `pdfa11y/extract_scan.py` | Fix (scans): spread splitting, image cleanup + Tesseract OCR, running-head removal, skew-aware paragraphs, headings, look-alike OCR corrections. |
+| `pdfa11y/symbols.py` | Repairs math/symbol fonts that map glyphs to the wrong Unicode (verified table for Elsevier Adv* fonts), rebuilds missing spaces from glyph positions, and expands ligatures. Unknown symbol fonts are flagged, not guessed. |
+| `pdfa11y/alt_text.py` | Alt text: reviewed sidecar JSON, else an AI draft (if allowed for the document), else placeholder (flagged as blocking). |
+| `pdfa11y/providers.py` | Swappable AI providers: none, Claude API, or OpenAI-compatible (self-hosted models). |
+| `pdfa11y/render.py` | Semantic HTML (lang, title, headings, th scope and colspans, captions, figure alt, MathML equations, reflow-safe tables) and PDF/UA-1 via WeasyPrint, with equations retagged as <Formula> carrying spoken alt text. |
+| `pdfa11y/verify.py` + `tools/axe_check.js` | Verify: axe-core (wcag2a/2aa/21a/21aa) + 320 px reflow in headless Chrome, re-audit of the output PDF, figure-alt count, word-level fidelity vs. source, and LMS-checker rules modeled on YuJa Panorama / Ally (table captions, raw-URL link text, vague link text, adjacent links to the same URL, empty links, invalid mailto, content length). |
+
+## LMS checker rules (added after a Panorama run)
+
+The renderer now prevents what YuJa Panorama flagged on the syllabus and SAP outputs:
+- every table gets a `<caption>`: its own caption, else the sentence that introduces it
+  ("Overview of all affected invoices/postings:" → "Overview of all affected invoices/postings"), else the section heading it sits under;
+- alt text is at most 120 characters. Longer alt (from the sidecar or the AI draft) is shortened automatically and the
+  full text moves into an expandable "Image description" under the image, linked with `aria-describedby`;
+- link pieces split across lines are merged into one link;
+- links to the same address with only a few words between them (a reference split by a formula such as UO₂²⁺,
+  a title broken across lines) become one link, and the checker flags any consecutive same-URL links;
+- DOI links read "Online version (DOI 10.xxxx/…)"; other links whose text is a raw URL are renamed from their label, e.g. "Virtual Office Link: https://…zoom.us/…" → "Virtual Office on Zoom";
+- words split by letter-spacing are rejoined when the joined form is a dictionary word ("h omepage" → "homepage"),
+  and a reference whose last line drifted into a new paragraph is joined back onto its list item;
+- documents over 3,000 words get a Contents list and a split set of parts that each stay under the limit. Parts break at
+  H2, then H3, then between paragraphs (heading repeated with "(continued)"), and image descriptions count toward the limit.
+
+To keep a split set's part-to-part links working in Moodle, upload the parts together into one Folder resource.
+
+## Scanned-page handling (added with the Shirky and Swift samples)
+
+- Pages scanned sideways are turned upright (the rotation whose OCR reads as real words wins), and tilted photocopies are straightened before OCR.
+- Two-page spreads are split at the widest gap between OCR'd words, so a short page (the end of a chapter) isn't clipped.
+- Running heads are recognized even when the OCR misreads them ("A Mopbesrt PROPOSAL"), while a chapter title that sits lower on its opening page is kept and becomes the H1.
+- Heading candidates must look like headings (no lowercase start, not a full-width line of running text, mostly real words), so body lines aren't promoted.
+- Figures in scans are kept as cropped images (scanner edges and show-through trimmed), with their "Figure N" caption attached. Alt text comes from the sidecar (see `samples/shirky.alt.json`).
+- Footnotes at the foot of a page (including two-column footnotes) are lifted out of the text and collected in a Notes section at the end.
+- Paragraphs cut by a page turn are rejoined, and stray specks and footnote markers that OCR reads as punctuation (`*`, `®`, `°`, `souls.in`) are cleaned up.
+- Handwriting that OCR cannot read can be typed in through the fixes file's `__transcriptions__` list; footnote
+  markers can be restored as `[^n]` (rendered as superscripts).
+- **Proofreading pass:** every scanned result lists `ocr_suspects` (non-dictionary words with context) in its result JSON. A reviewer puts corrections in a fixes file, `{"misread": "correct"}` (see `samples/modest.fixes.json`), and reruns with `--fixes`.
+- Missing drop caps are restored ("magine" → "Imagine", "y uncle" → "My uncle"), and Latin terms such as "ad hoc" are protected from look-alike corrections.
+
+## Content fidelity rule (do not change the text)
+
+A remediated copy (HTML single page, HTML split set, or PDF) must carry the original's text unchanged. Text may
+be added or replaced **only** where an accessibility requirement needs it, and every such change is marked in the
+HTML so it can be checked:
+
+| Allowed change | Why | How it is marked |
+|---|---|---|
+| Alt text, expandable image descriptions | WCAG 1.1.1 | `alt` attribute; `<details data-a11y="added">` |
+| Table caption derived from the sentence that introduces the table | LMS checkers (Panorama, Ally) | `<caption data-a11y="added">` |
+| Descriptive link name for a raw web address | WCAG 2.4.4 | `data-a11y-original="…the original text…"` |
+| Contents list, part navigation, part titles, “(continued)” headings, “Notes” heading | WCAG 2.4.5 / split for LMS limits | `data-a11y="added"` |
+| “Margin note:”, “Handwritten note:”, “(highlighted)” labels | WCAG 1.3.1 / 1.4.1 | `data-a11y="added"` |
+| Contents entry page numbers replaced by links | page numbers don't exist in a reflowed page | `data-a11y-original` |
+| Equation shown as MathML (HTML) or image + spoken text (PDF) | WCAG 1.1.1 / 1.3.1 | `data-a11y-original` |
+
+Not content, so not carried over: running headers/footers and page numbers (PDF/UA artifacts), dot leaders, list
+bullets and numbers that become list markup, line-break hyphens, and table header rows repeated after page breaks.
+
+Never done: rewording, case changes (an ALL-CAPS heading stays ALL CAPS), spelling corrections of a born-digital
+document, inserted punctuation, deleted footnote markers, or added text such as a “remediated on” footer.
+
+**Scans.** For a scan the “original” is the OCR text of the page images. Corrections that restore what is printed
+(look-alike characters, a missed drop cap, a reviewer's fixes file, a handwriting transcription) are allowed but
+every one is logged with its before and after so a person can spot-check it. Removed scanner noise is logged too.
+
+### The check (`verify.content_check`)
+
+After every run the pipeline compares, word for word and mark for mark (case included):
+
+1. the original (PDF text, or raw OCR for scans) against the HTML single page, with marked additions taken out and
+   marked replacements put back to their original wording;
+2. the original against the split set read in order;
+3. the remediated PDF against its HTML.
+
+Differences are sorted into the allowed categories above (plus reading-order moves and spacing such as
+`β1` vs `β<sub>1</sub>`). Anything else is reported as an unexplained difference and the check fails. A lost space
+between two words ("Correspondingauthors") also fails. Results go in `content_check`, `parts_content_check` and
+`pdf_text_check` in the result JSON; `pdfa11y.report.build()` writes a readable report.
+
+## Alt-text sidecar format
+
+```json
+{ "<image id or icon key>": {"alt": "Go", "decorative": false, "source": "reviewer", "needs_review": false},
+  "<figure id>": {"alt": "Process diagram of the eight FI-AR steps", "description": "Longer text shown under the image ..."},
+  "eq:1": {"latex": "a = \\frac{1}{n(n-1)} \\sum_{i,j \\in C_n} d(i,j)", "alt": "a equals 1 over n times n minus 1, ..."} }
+```
+
+Equations use keys `eq:<number>`: `latex` becomes MathML in the HTML, and `alt` is the spoken form used in the PDF.
+
+Image ids appear in `*_result.json` under `alts` and `contexts`. The included `samples/*.alt.json` files
+are the drafts used for the three test files.
+
+## Known limits
+
+- Output is reflowed (content and order preserved), not a pixel facsimile of the original page.
+- Automated checks cover machine-testable criteria only. Alt-text accuracy, OCR correctness, and
+  meaningful sequence still need human sign-off.
+- Run veraPDF and PAC on output PDFs as a second opinion (they couldn't be downloaded in the build environment).
+- Display equations become MathML; inline math stays text with sub/superscripts. The symbol-font table covers Elsevier's fonts so far.

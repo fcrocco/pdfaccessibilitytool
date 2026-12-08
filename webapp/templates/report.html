@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block content %}
+{% set cc = result.content_check %}{% set pc = result.parts_content_check %}{% set pt = result.pdf_text_check %}
+<h1>Check report: {{ job.original_name }}</h1>
+<p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/report">Download this report as a file</a></p>
+
+<h2>Content check: is the text unchanged?</h2>
+<p>The remediated copy must carry the original's text unchanged. Text may be added or replaced only where an accessibility requirement needs it (alt text, image descriptions, table captions, descriptive link names, navigation). The check compares every word and punctuation mark, capitalization included{% if result.kind == 'scanned' %}, against the text read from the page images{% endif %}.</p>
+<table class="data">
+  <caption>Content check results</caption>
+  <thead><tr><th scope="col">Comparison</th><th scope="col">Result</th><th scope="col">Unexplained differences</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Original vs. HTML page</th><td>{{ 'Identical' if cc.identical else 'Changed' }}</td><td>{{ cc.unexplained_count }}</td></tr>
+    {% if pc %}<tr><th scope="row">Original vs. split-for-LMS parts</th><td>{{ 'Identical' if pc.identical else 'Changed' }}</td><td>{{ pc.unexplained_count }}</td></tr>{% endif %}
+    <tr><th scope="row">HTML page vs. PDF</th><td>{{ 'Matches' if pt.identical else 'Differs' }}</td><td>{{ pt.differences|length }}</td></tr>
+  </tbody>
+</table>
+<p>{{ '{:,}'.format(cc.original_tokens) }} words and marks compared.</p>
+{% if cc.allowed_differences %}
+<h3>Differences that are allowed</h3>
+<ul>{% for k, v in cc.allowed_differences.items() %}<li>{{ k }}: {{ v }}</li>{% endfor %}</ul>
+{% endif %}
+{% if cc.unexplained %}
+<h3>Unexplained differences (these fail the check)</h3>
+<ul>{% for u in cc.unexplained %}<li>{{ u.type }}: “{{ u.token }}”. Context: {{ u.context }}</li>{% endfor %}</ul>
+{% endif %}
+{% if result.kind == 'scanned' and result.corrections %}
+<h3>OCR corrections to spot-check against the page ({{ result.corrections|length }})</h3>
+<details><summary>Show every correction with its before and after</summary>
+<ul>{% for c in result.corrections %}<li>{{ c.category }}: “{{ c.before }}” → “{{ c.after }}”</li>{% endfor %}</ul>
+</details>
+{% endif %}
+
+<h2>Accessibility checks</h2>
+{% set axe = result.axe %}
+<table class="data">
+  <caption>Automated checks on the outputs</caption>
+  <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">WCAG 2.1 A and AA rules on the HTML page (axe-core)</th>
+      <td>{% if axe.error is defined %}Could not run: {{ axe.error[:200] }}{% else %}{{ axe.violations|length }} violation{{ '' if axe.violations|length == 1 else 's' }}{% endif %}</td></tr>
+    {% if axe.reflow is defined %}<tr><th scope="row">Reflow at phone width (320 pixels, WCAG 1.4.10)</th>
+      <td>{{ 'Passes: no sideways scrolling' if axe.reflow.textOverflowing == 0 else axe.reflow.textOverflowing ~ ' text blocks overflow' }}</td></tr>{% endif %}
+    {% for p in result.parts %}<tr><th scope="row">Split part: {{ p.title }}</th><td>{{ p.axe_violations }} violations</td></tr>{% endfor %}
+    <tr><th scope="row">Re-audit of the output PDF</th><td>{{ result.after_pdf.issues|length }} problem{{ '' if result.after_pdf.issues|length == 1 else 's' }}</td></tr>
+    <tr><th scope="row">PDF/UA identifier, title and language</th>
+      <td>{{ 'Present' if result.pdf_structure.pdfua_identifier else 'Missing' }}; “{{ result.pdf_structure.title }}”; {{ result.pdf_structure.lang or 'no language' }}</td></tr>
+    <tr><th scope="row">Figures in the PDF with alt text</th><td>{{ result.pdf_structure.figures_with_alt }} of {{ result.pdf_structure.figures }}</td></tr>
+  </tbody>
+</table>
+{% if axe.violations %}
+<h3>Accessibility violations</h3>
+<ul>{% for v in axe.violations %}<li>{{ v.help }} ({{ v.impact }}, {{ v.nodes }} element{{ '' if v.nodes == 1 else 's' }})</li>{% endfor %}</ul>
+{% endif %}
+
+<h2>LMS checker rules (modeled on Panorama and Ally)</h2>
+{% if result.lms %}
+<ul>{% for f in result.lms %}<li><strong>{{ f.severity | capitalize }}:</strong> {{ f.message }}{% if f.rule == 'content-length' and result.parts %} The split-for-LMS parts handle this.{% endif %}</li>{% endfor %}</ul>
+{% else %}<p>No findings.</p>{% endif %}
+
+<h2>What still needs a person</h2>
+<ul>
+  <li>Whether each image's alt text is accurate: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>
+  {% if status.scanned %}<li>Whether the OCR text matches the printed page: {{ 'confirmed' if not status.ocr_pending else 'not yet confirmed' }}.</li>{% endif %}
+  <li>Whether the reading order and headings make sense. Open the <a href="/jobs/{{ job.id }}/preview">HTML preview</a> and skim it.</li>
+  <li>A second opinion on the PDF from PAC or veraPDF, and Panorama after you upload to Moodle.</li>
+</ul>
+{% endblock %}

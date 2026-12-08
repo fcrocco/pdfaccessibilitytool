@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge, csrf_field %}
+{% block content %}
+<h1>{{ job.original_name }}</h1>
+<dl class="meta">
+  <div><dt>Status</dt><dd><span id="job-status" data-poll="/jobs/{{ job.id }}/status.json" data-status="{{ job.status }}">{{ status_badge(job.status) }}</span></dd></div>
+  <div><dt>Uploaded</dt><dd>{{ job.created_at | when }}{% if job.submitter %} by {{ job.submitter }}{% endif %}</dd></div>
+  {% if job.course %}<div><dt>Course</dt><dd>{{ job.course }}</dd></div>{% endif %}
+  <div><dt>AI alt text</dt><dd>{{ 'Allowed for this document' if job.ai_allowed else 'Off: nothing was sent to an AI model' }}</dd></div>
+</dl>
+<p id="live-status" class="visually-hidden" aria-live="polite"></p>
+
+{% if job.status in ('queued', 'running') %}
+  <div class="panel">
+    <h2>{% if job.status == 'queued' %}Waiting in line{% else %}Remediating now{% endif %}</h2>
+    {% if job.status == 'queued' and position %}<p>Position in line: {{ position }}.</p>{% endif %}
+    <p>{% if job.run_no %}Rebuilding with your review changes.{% else %}The tool is reading the PDF, fixing its structure, and running its checks.{% endif %} This page updates by itself when it's done. You can also leave and come back.</p>
+    <p class="no-js-only"><a href="/jobs/{{ job.id }}">Check again</a></p>
+  </div>
+{% elif job.status == 'failed' %}
+  <div class="panel panel-error">
+    <h2>Remediation failed</h2>
+    <p>The tool couldn't finish this document. You can try again; if it fails again, send the details below to whoever maintains the tool.</p>
+    <details><summary>Technical details</summary><pre>{{ job.error }}</pre></details>
+    <form method="post" action="/jobs/{{ job.id }}/retry">{{ csrf_field(csrf) }}<button class="button" type="submit">Try again</button></form>
+  </div>
+{% endif %}
+
+{% if result and status %}
+  <h2>Next steps</h2>
+  <ol class="steps">
+    <li class="{{ 'done' if status.complete else 'todo' }}">
+      <a href="/jobs/{{ job.id }}/review">Review alt text{% if status.scanned %} and OCR text{% endif %}</a>
+      <span class="step-state">{% if status.complete %}Done{% else %}{{ status.alts_pending }} of {{ status.alts_total }} image{{ '' if status.alts_total == 1 else 's' }} still to approve{% if status.ocr_pending %}; OCR proofreading not confirmed{% endif %}{% endif %}</span>
+    </li>
+    <li class="{{ 'done' if status.content_ok and status.axe_ok else 'todo' }}">
+      <a href="/jobs/{{ job.id }}/report">Read the check report</a>
+      <span class="step-state">{{ 'Content check passed' if status.content_ok else 'Content check found differences' }}; {{ 'no automated accessibility violations' if status.axe_ok else 'automated accessibility check needs attention' }}</span>
+    </li>
+    <li><a href="/jobs/{{ job.id }}/download">Download the accessible files</a>
+      <span class="step-state">{{ 'Final' if status.complete else 'Drafts until the review is done' }}</span></li>
+  </ol>
+
+  <h2>What the tool found and fixed</h2>
+  {% set before = result.before.issues %}
+  {% if before %}
+  <table class="data">
+    <caption>Problems in the original PDF ({{ before|length }})</caption>
+    <thead><tr><th scope="col">Problem</th><th scope="col">WCAG criterion</th><th scope="col">Severity</th><th scope="col">After remediation</th></tr></thead>
+    <tbody>
+    {% set after_checks = result.after_pdf.issues | map(attribute='check') | list %}
+    {% for i in before %}
+      <tr><th scope="row">{{ i.message }}</th><td>{{ i.wcag }}</td><td>{{ i.severity | capitalize }}</td>
+        <td>{{ 'Still flagged' if i.check in after_checks else 'Fixed' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>The audit found no problems in the original PDF.</p>
+  {% endif %}
+  {% if result.notes %}
+  <h3>Changes made</h3>
+  <ul>{% for n in result.notes %}<li>{{ n }}</li>{% endfor %}</ul>
+  {% endif %}
+  <p><a href="/jobs/{{ job.id }}/ai-log">See what, if anything, was sent to an AI model</a></p>
+{% endif %}
+
+{% if job.status != 'running' %}
+<h2>Delete</h2>
+<form method="post" action="/jobs/{{ job.id }}/delete" class="inline-form">
+  {{ csrf_field(csrf) }}
+  <p>Deleting removes the uploaded PDF, every output, and the review. It can't be undone.</p>
+  <button class="button button-secondary" type="submit">Delete this document</button>
+</form>
+{% endif %}
+{% endblock %}

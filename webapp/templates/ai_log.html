@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>AI use: {{ job.original_name }}</h1>
+<p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
+<p>Only the alt-text step can use AI. This page lists every request this document sent, with the exact text that went with each image.</p>
+{% set total = runs | map(attribute=1) | map(attribute='requests') | map('length') | sum %}
+{% if total == 0 %}
+<p><strong>Nothing from this document was sent to an AI model.</strong>{% if not job.ai_allowed %} AI was turned off for it.{% endif %}</p>
+{% endif %}
+{% for n, log in runs %}{% if log.requests %}
+<table class="data">
+  <caption>Run {{ n }}: {{ log.requests|length }} request{{ '' if log.requests|length == 1 else 's' }} to {{ log.provider }}{% if log.model %} ({{ log.model }}){% endif %}</caption>
+  <thead><tr><th scope="col">Time (UTC)</th><th scope="col">What</th><th scope="col">Image size</th><th scope="col">Text sent with it</th></tr></thead>
+  <tbody>{% for r in log.requests %}
+    <tr><td>{{ r.time }}</td><td>{{ r.kind }}</td><td>{{ (r.image_bytes / 1024) | round(1) }} KB</td><td>{{ r.context_sent or '(none)' }}{% if r.error %} (failed: {{ r.error }}){% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% endif %}{% endfor %}
+{% endblock %}

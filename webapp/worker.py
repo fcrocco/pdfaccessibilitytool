@@ -1,0 +1,140 @@
+"""Background job runner.
+
+Each worker thread takes the oldest waiting job and runs the remediation engine in a separate process
+(python -m pdfa11y.pipeline), so a document that crashes or hangs the engine can't take the web app down
+with it. JOB_TIMEOUT_SECONDS stops a run that takes too long.
+"""
+from __future__ import annotations
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+import zipfile
+
+from . import db, jobs
+from .config import settings
+
+log = logging.getLogger("webapp.worker")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_stop = threading.Event()
+
+
+def run_job(job_id: str) -> None:
+    job = db.get(job_id)
+    n = job["run_no"] + 1
+    rdir = jobs.run_dir(job_id, n)
+    os.makedirs(rdir, exist_ok=True)
+    review = jobs.load_review(job_id)
+    alt_path, fixes_path = jobs.write_sidecars(job_id, review, rdir) if n > 1 else (None, None)
+    cmd = [sys.executable, "-m", "pdfa11y.pipeline", jobs.source_path(job_id), rdir, "--name", job["short_name"],
+           "--max-words", str(settings.max_words)]
+    if alt_path:
+        cmd += ["--alt", alt_path]
+    if fixes_path:
+        cmd += ["--fixes", fixes_path]
+    if not (job["ai_allowed"] and settings.allow_ai):
+        cmd.append("--no-ai")
+    env = dict(os.environ)
+    env.setdefault("CHROME", "/usr/bin/google-chrome")
+    # The engine already OCRs pages in parallel; Tesseract's own threading on top of that oversubscribes the CPU.
+    env.setdefault("OMP_THREAD_LIMIT", "1")
+    log.info("job %s run %s: %s", job_id, n, " ".join(cmd[3:]))
+    t0 = time.time()
+    try:
+        with open(os.path.join(rdir, "run.log"), "w") as lf:
+            p = subprocess.run(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT, env=env,
+                               timeout=settings.job_timeout)
+        ok = p.returncode == 0
+        err = "" if ok else _tail(os.path.join(rdir, "run.log"))
+    except subprocess.TimeoutExpired:
+        ok, err = False, f"The remediation took longer than {settings.job_timeout // 60} minutes and was stopped."
+    if not ok and _stop.is_set():
+        db.update(job_id, status="queued")      # the server is shutting down: run it again after the restart
+        return
+    if not ok:
+        db.update(job_id, status="failed", error=err or "The remediation engine stopped with an error.",
+                  finished_at=time.time())
+        log.warning("job %s failed after %.0fs", job_id, time.time() - t0)
+        return
+    db.update(job_id, run_no=n)
+    job = db.get(job_id)
+    result = jobs.load_result(job)
+    _package(job, rdir, result)
+    review = jobs.merge_result_into_review(job_id, result)
+    status = jobs.review_status(job, result, review)
+    db.update(job_id, status="ready" if status["complete"] else "review", inputs_hash=jobs.inputs_hash(review),
+              finished_at=time.time())
+    log.info("job %s run %s finished in %.0fs", job_id, n, time.time() - t0)
+
+
+def _package(job, rdir, result):
+    """Zip the split-for-LMS parts and write the content-fidelity report."""
+    parts = [p["file"] for p in (result.get("parts") or []) if os.path.exists(p["file"])]
+    if parts:
+        with zipfile.ZipFile(os.path.join(rdir, f"{job['short_name']}_parts.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+            for p in parts:
+                z.write(p, os.path.basename(p))
+    try:
+        from pdfa11y import report
+        report.build([(job["original_name"], result)], os.path.join(rdir, "content_check_report.html"))
+    except Exception as e:  # the report is a convenience; never fail the job for it
+        log.warning("report for %s failed: %s", job["id"], e)
+
+
+def _tail(path, n=1500):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()[-n:]
+    except OSError:
+        return ""
+
+
+def _loop():
+    while not _stop.is_set():
+        job_id = None
+        try:
+            job_id = db.claim_next()
+            if job_id:
+                run_job(job_id)
+                continue
+        except Exception as e:
+            log.exception("worker error")
+            if job_id:
+                db.update(job_id, status="failed", error=f"Internal error: {e}")
+        _stop.wait(2)
+
+
+def cleanup_old():
+    """Delete jobs (files and records) older than RETENTION_DAYS."""
+    if settings.retention_days <= 0:
+        return 0
+    cutoff = time.time() - settings.retention_days * 86400
+    ids = db.older_than(cutoff)
+    for jid in ids:
+        jobs.remove(jid)
+        db.delete(jid)
+    return len(ids)
+
+
+def _janitor():
+    while not _stop.is_set():
+        try:
+            n = cleanup_old()
+            if n:
+                log.info("deleted %d jobs older than %d days", n, settings.retention_days)
+        except Exception:
+            log.exception("cleanup error")
+        _stop.wait(3600)
+
+
+def start():
+    for i in range(max(1, settings.workers)):
+        threading.Thread(target=_loop, name=f"worker-{i}", daemon=True).start()
+    threading.Thread(target=_janitor, name="janitor", daemon=True).start()
+
+
+def stop():
+    _stop.set()

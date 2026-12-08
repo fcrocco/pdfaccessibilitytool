@@ -1,0 +1,17 @@
+# Start:  docker compose up -d --build      Logs: docker compose logs -f      Stop: docker compose down
+services:
+  pdfa11y:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"     # reachable only from this machine; put a reverse proxy with HTTPS in front
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATA_DIR: /data
+      CHROME: /usr/bin/chromium
+    volumes:
+      - pdfa11y-data:/data
+volumes:
+  pdfa11y-data:

@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field %}
+{% block content %}
+<h1>Review: {{ job.original_name }}</h1>
+<p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
+{% if busy %}
+<div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back to review.</p></div>
+{% else %}
+<p>Check each image's alt text against the image and the text around it, edit it if needed, and tick <strong>Approved</strong>. Alt text says what the image means in this document, in {{ alt_max }} characters or fewer. Put longer detail, such as a chart's data, in the description. {% if status.scanned %}Then proofread the OCR words listed below.{% endif %} Saving rebuilds the document if you changed any text.</p>
+<p class="summary-line">{{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} image{{ '' if status.alts_total == 1 else 's' }} approved{% if status.scanned %}; OCR proofreading {{ 'confirmed' if not status.ocr_pending else 'not yet confirmed' }}{% endif %}.</p>
+
+<form method="post" action="/jobs/{{ job.id }}/review" class="stack" novalidate>
+  {{ csrf_field(csrf) }}
+  {% if items %}
+  <h2 id="images-heading">Images ({{ items|length }})</h2>
+  {% for it in items %}
+  {% set err = (errors | selectattr(0, 'equalto', 'alt_' ~ it.i) | list) %}
+  <fieldset class="review-item {% if it.approved %}is-approved{% endif %} {% if err %}has-error{% endif %}">
+    <legend>Image {{ it.i + 1 }} of {{ items|length }}{% if it.kind == 'icon' %} (inline icon){% elif it.kind == 'equation' %} (equation){% endif %}
+      <span class="badge badge-src-{{ it.source or 'none' }}">{% if it.approved %}Approved{% elif it.source == 'ai-draft' %}AI draft{% elif it.source == 'missing' %}Needs alt text{% else %}Not yet approved{% endif %}</span></legend>
+    <input type="hidden" name="key_{{ it.i }}" value="{{ it.key }}">
+    <div class="review-grid">
+      <div class="review-image">
+        {% if it.image %}<img src="/jobs/{{ job.id }}/images/{{ it.image }}" alt="Image {{ it.i + 1 }} as it appears in the document (its alt text is being reviewed here)" loading="lazy">{% else %}<p>No preview available.</p>{% endif %}
+        {% if it.context %}<p class="context"><span class="context-label">Text near the image:</span> {{ it.context[:400] }}</p>{% endif %}
+      </div>
+      <div class="review-fields">
+        {% if err %}<p class="field-error" id="alt_{{ it.i }}-error"><span class="visually-hidden">Error:</span> {{ err[0][1] }}</p>{% endif %}
+        {% if it.kind == 'equation' %}
+        <label for="alt_{{ it.i }}">Spoken form (how a screen reader says the equation)</label>
+        <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="3" {% if err %}aria-invalid="true" aria-describedby="alt_{{ it.i }}-error"{% endif %}>{{ it.alt }}</textarea>
+        <label for="latex_{{ it.i }}">Equation in LaTeX (becomes MathML in the HTML)</label>
+        <textarea id="latex_{{ it.i }}" name="latex_{{ it.i }}" rows="2" class="mono">{{ it.latex }}</textarea>
+        {% else %}
+        <label for="alt_{{ it.i }}">Alt text</label>
+        <p class="hint" id="alt_{{ it.i }}-hint">{{ alt_max }} characters or fewer. Longer text is shortened automatically and the full text moves to the description.</p>
+        <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="2" data-maxlen="{{ alt_max }}" aria-describedby="alt_{{ it.i }}-hint alt_{{ it.i }}-count{% if err %} alt_{{ it.i }}-error{% endif %}" {% if err %}aria-invalid="true"{% endif %}>{{ it.alt }}</textarea>
+        <p class="char-count" id="alt_{{ it.i }}-count">{{ it.alt|length }} of {{ alt_max }} characters</p>
+        {% if it.kind != 'icon' %}
+        <label for="desc_{{ it.i }}">Longer description <span class="optional">(optional, for charts, diagrams and data-heavy screenshots)</span></label>
+        <textarea id="desc_{{ it.i }}" name="desc_{{ it.i }}" rows="3">{{ it.description }}</textarea>
+        {% endif %}
+        <div class="checkbox">
+          <input type="checkbox" id="decorative_{{ it.i }}" name="decorative_{{ it.i }}" value="1" {% if it.decorative %}checked{% endif %}>
+          <label for="decorative_{{ it.i }}">Decorative: screen readers should skip it</label>
+        </div>
+        {% endif %}
+        <div class="checkbox approve">
+          <input type="checkbox" id="approved_{{ it.i }}" name="approved_{{ it.i }}" value="1" {% if it.approved %}checked{% endif %}>
+          <label for="approved_{{ it.i }}">Approved</label>
+        </div>
+      </div>
+    </div>
+  </fieldset>
+  {% endfor %}
+  {% else %}
+  <p>This document has no images that need alt text.</p>
+  {% endif %}
+
+  {% if status.scanned %}
+  <h2 id="ocr-heading">OCR proofreading</h2>
+  <p>This is a scan, so its text was read from page images. These words aren't in the dictionary and may be misreads. Compare each one with the original page. If it's wrong, type what is printed; leave the box empty if it's right. Only restore what's printed: the content rule doesn't allow rewording or fixing the author's spelling.</p>
+  {% set fixes = review.fixes or {} %}
+  {% if suspects %}
+  <table class="data">
+    <caption>Possible misreads ({{ suspects|length }})</caption>
+    <thead><tr><th scope="col">OCR read</th><th scope="col">In context</th><th scope="col">Printed text, if different</th></tr></thead>
+    <tbody>
+    {% for s in suspects %}
+      <tr>
+        <th scope="row" id="sw_{{ loop.index0 }}">{{ s.word }}</th>
+        <td>…{{ s.context }}…</td>
+        <td><input type="hidden" name="suspect_word_{{ loop.index0 }}" value="{{ s.word }}">
+            <input type="text" name="suspect_fix_{{ loop.index0 }}" aria-labelledby="fixlbl sw_{{ loop.index0 }}" value="{{ fixes.get(s.word, '') }}"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <span id="fixlbl" hidden>Printed text for</span>
+  {% else %}
+  <p>No suspect words were found.</p>
+  {% endif %}
+  <input type="hidden" name="suspect_count" value="{{ suspects|length }}">
+
+  {% set suspect_words = suspects | map(attribute='word') | list %}
+  {% set others = [] %}
+  {% for k, v in fixes.items() %}{% if k not in suspect_words %}{% set _ = others.append((k, v)) %}{% endif %}{% endfor %}
+  <fieldset class="field">
+    <legend>Other corrections</legend>
+    <p class="hint">For misreads not in the list, such as a wrong real word ("fad" printed as "had"). Each correction replaces every match.</p>
+    {% set rows = others + [('', ''), ('', ''), ('', '')] %}
+    {% for a, b in rows %}
+    {% set rerr = (errors | selectattr(0, 'equalto', 'extra_to_' ~ loop.index0) | list) %}
+    <div class="pair">
+      <div><label for="extra_from_{{ loop.index0 }}">Correction {{ loop.index }}: OCR read</label>
+        <input type="text" id="extra_from_{{ loop.index0 }}" name="extra_from_{{ loop.index0 }}" value="{{ a }}"></div>
+      <div><label for="extra_to_{{ loop.index0 }}">Printed text</label>
+        {% if rerr %}<p class="field-error" id="extra_to_{{ loop.index0 }}-error">{{ rerr[0][1] }}</p>{% endif %}
+        <input type="text" id="extra_to_{{ loop.index0 }}" name="extra_to_{{ loop.index0 }}" value="{{ b }}" {% if rerr %}aria-invalid="true" aria-describedby="extra_to_{{ loop.index0 }}-error"{% endif %}></div>
+    </div>
+    {% endfor %}
+    <input type="hidden" name="extra_count" value="{{ rows|length }}">
+  </fieldset>
+  <div class="checkbox approve">
+    <input type="checkbox" id="ocr_reviewed" name="ocr_reviewed" value="1" {% if review.ocr_reviewed %}checked{% endif %}>
+    <label for="ocr_reviewed">I have proofread the OCR text against the original pages</label>
+  </div>
+  {% endif %}
+
+  <div class="actions">
+    <button type="submit" class="button">Save review</button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}
