@@ -34,7 +34,7 @@ MESSAGES = {
     "retry": "The document was put back in line.",
     "deleted": "The document and all its files were deleted.",
     "ai_saved": "AI settings saved. New uploads will use them.",
-    "course_saved": "Course saved.",
+    "folder_saved": "Folder saved.",
     "approved_all": "Approved {approved} image(s).{missing_note}",
 }
 
@@ -129,12 +129,12 @@ def ai_available() -> bool:
 def home(request: Request):
     describe_config = ai_settings.describe
     return page(request, "upload.html", title="Upload a PDF", ai_available=ai_available(),
-                ai=describe_config(), recent=db.all_jobs(5), errors=[], courses=db.courses()[0])
+                ai=describe_config(), recent=db.all_jobs(5), errors=[], folders=db.courses()[0])
 
 
 @app.post("/upload")
 async def upload(request: Request, file: UploadFile = File(None), ai_allowed: str = Form(""),
-                 course: str = Form(""), csrf: str = Form("")):
+                 folder: str = Form(""), csrf: str = Form("")):
     check_csrf(request, csrf)
     errors = []
     data = await file.read(settings.max_upload_mb * 1024 * 1024 + 1) if file and file.filename else b""
@@ -147,34 +147,35 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
     if errors:
         describe_config = ai_settings.describe
         return page(request, "upload.html", status_code=400, title="Upload a PDF (error)",
-                    ai_available=ai_available(), ai=describe_config(), recent=db.all_jobs(5), errors=errors, courses=db.courses()[0],
-                    form={"course": course, "ai_allowed": ai_allowed})
+                    ai_available=ai_available(), ai=describe_config(), recent=db.all_jobs(5), errors=errors, folders=db.courses()[0],
+                    form={"folder": folder, "ai_allowed": ai_allowed})
     job_id = uuid.uuid4().hex
     os.makedirs(jobs.job_dir(job_id))
     with open(jobs.source_path(job_id), "wb") as f:
         f.write(data)
     name = os.path.basename(file.filename)
     db.create(job_id, name, jobs.short_name(name), bool(ai_allowed) and ai_available(), "",
-              " ".join(course.split())[:100])
+              " ".join(folder.split())[:100])
     return RedirectResponse(f"/jobs/{job_id}?msg=uploaded", status_code=303)
 
 
 @app.get("/jobs", response_class=HTMLResponse)
-def job_list(request: Request, course: str = ""):
-    course_list, no_course = db.courses()
-    selected = course.strip()
-    label = ("No course" if selected == db.NO_COURSE else selected) if selected else ""
+def job_list(request: Request, folder: str = "", course: str = ""):
+    # "Folder" is stored in the jobs table's course column (the field's earlier name); ?course= still works
+    folder_list, no_folder = db.courses()
+    selected = (folder or course).strip()
+    label = ("No folder" if selected == db.NO_COURSE else selected) if selected else ""
     return page(request, "jobs.html", title=f"All documents{': ' + label if label else ''}",
-                jobs=db.all_jobs(course=selected or None), courses=course_list, no_course=no_course,
-                selected=selected, selected_label=label, NO_COURSE=db.NO_COURSE)
+                jobs=db.all_jobs(course=selected or None), folders=folder_list, no_folder=no_folder,
+                selected=selected, selected_label=label, NO_FOLDER=db.NO_COURSE)
 
 
-@app.post("/jobs/{job_id}/course")
-def set_course(request: Request, job_id: str, course: str = Form(""), csrf: str = Form("")):
+@app.post("/jobs/{job_id}/folder")
+def set_folder(request: Request, job_id: str, folder: str = Form(""), csrf: str = Form("")):
     check_csrf(request, csrf)
     get_job(job_id)
-    db.update(job_id, course=" ".join(course.split())[:100])
-    return RedirectResponse(f"/jobs/{job_id}?msg=course_saved", status_code=303)
+    db.update(job_id, course=" ".join(folder.split())[:100])
+    return RedirectResponse(f"/jobs/{job_id}?msg=folder_saved", status_code=303)
 
 
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -184,7 +185,7 @@ def job_page(request: Request, job_id: str):
     review = jobs.load_review(job_id)
     status = jobs.review_status(job, result, review) if result else None
     return page(request, "job.html", title=job["original_name"], job=job, result=result, status=status,
-                courses=db.courses()[0],
+                folders=db.courses()[0],
                 position=db.queue_position(job_id) if job["status"] == "queued" else None,
                 outputs=jobs.outputs(job))
 

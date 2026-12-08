@@ -50,7 +50,7 @@ def test_upload_rejects_non_pdf_and_missing_token(app_env, tmp_path):
 def test_full_flow_upload_review_rebuild_download(app_env):
     client, webapp, pdfdir = app_env
     pdf = make_pdf(str(pdfdir / "handout.pdf"))
-    r = upload(client, pdf, course="TEST 101")
+    r = upload(client, pdf, folder="TEST 101")
     assert r.status_code == 303
     job_id = r.headers["location"].split("/jobs/")[1].split("?")[0]
     assert client.get(f"/jobs/{job_id}/status.json").json()["status"] == "queued"
@@ -218,26 +218,30 @@ def test_approve_all(app_env):
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
 
 
-def test_course_filter_and_editing(app_env):
+def test_folder_filter_and_editing(app_env):
     client, webapp, pdfdir = app_env
     pdf = make_pdf(str(pdfdir / "course.pdf"))
     ids = []
     for course in ("COM 110", "com  110", "BIO 201", ""):
-        ids.append(upload(client, pdf, course=course).headers["location"].split("/jobs/")[1].split("?")[0])
+        ids.append(upload(client, pdf, folder=course).headers["location"].split("/jobs/")[1].split("?")[0])
     names = lambda html: set(re.findall(r'href="/jobs/([0-9a-f]{32})"', html))
 
     page = client.get("/jobs").text
-    assert 'id="course-filter"' in page and "COM 110 (2)" in page and "No course (" in page
-    assert names(client.get("/jobs", params={"course": "com 110"}).text) & set(ids) == {ids[0], ids[1]}
-    assert names(client.get("/jobs", params={"course": "BIO 201"}).text) & set(ids) == {ids[2]}
-    assert ids[3] in names(client.get("/jobs", params={"course": webapp.db.NO_COURSE}).text)
-    assert "No documents match" in client.get("/jobs", params={"course": "ART 999"}).text
+    assert 'id="folder-filter"' in page and "All folders" in page and "COM 110 (2)" in page and "No folder (" in page
+    assert ids[0] in names(page) and ids[3] in names(page)            # all shown by default
+    assert names(client.get("/jobs", params={"folder": "com 110"}).text) & set(ids) == {ids[0], ids[1]}
+    assert names(client.get("/jobs", params={"folder": "BIO 201"}).text) & set(ids) == {ids[2]}
+    assert ids[3] in names(client.get("/jobs", params={"folder": webapp.db.NO_COURSE}).text)
+    assert "No documents match" in client.get("/jobs", params={"folder": "ART 999"}).text
 
     # set the course of a document that had none
     tok = csrf(client)
-    r = client.post(f"/jobs/{ids[3]}/course", data={"csrf": tok, "course": "  BIO   201 "}, follow_redirects=False)
+    r = client.post(f"/jobs/{ids[3]}/folder", data={"csrf": tok, "folder": "  BIO   201 "}, follow_redirects=False)
     assert r.status_code == 303 and webapp.db.get(ids[3])["course"] == "BIO 201"
+    assert names(client.get("/jobs", params={"folder": "BIO 201"}).text) & set(ids) == {ids[2], ids[3]}
+    home = client.get("/").text
+    assert 'list="folder-list"' in home and 'name="folder"' in home and "Course" not in home
+    # the old link form still filters
     assert names(client.get("/jobs", params={"course": "BIO 201"}).text) & set(ids) == {ids[2], ids[3]}
-    assert 'list="course-list"' in client.get("/").text
     for j in ids:
         webapp.jobs.remove(j); webapp.db.delete(j)
