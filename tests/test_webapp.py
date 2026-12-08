@@ -216,3 +216,28 @@ def test_approve_all(app_env):
     webapp.worker.run_job(job_id)
     assert webapp.db.get(job_id)["status"] == "ready"
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
+
+
+def test_course_filter_and_editing(app_env):
+    client, webapp, pdfdir = app_env
+    pdf = make_pdf(str(pdfdir / "course.pdf"))
+    ids = []
+    for course in ("COM 110", "com  110", "BIO 201", ""):
+        ids.append(upload(client, pdf, course=course).headers["location"].split("/jobs/")[1].split("?")[0])
+    names = lambda html: set(re.findall(r'href="/jobs/([0-9a-f]{32})"', html))
+
+    page = client.get("/jobs").text
+    assert 'id="course-filter"' in page and "COM 110 (2)" in page and "No course (" in page
+    assert names(client.get("/jobs", params={"course": "com 110"}).text) & set(ids) == {ids[0], ids[1]}
+    assert names(client.get("/jobs", params={"course": "BIO 201"}).text) & set(ids) == {ids[2]}
+    assert ids[3] in names(client.get("/jobs", params={"course": webapp.db.NO_COURSE}).text)
+    assert "No documents match" in client.get("/jobs", params={"course": "ART 999"}).text
+
+    # set the course of a document that had none
+    tok = csrf(client)
+    r = client.post(f"/jobs/{ids[3]}/course", data={"csrf": tok, "course": "  BIO   201 "}, follow_redirects=False)
+    assert r.status_code == 303 and webapp.db.get(ids[3])["course"] == "BIO 201"
+    assert names(client.get("/jobs", params={"course": "BIO 201"}).text) & set(ids) == {ids[2], ids[3]}
+    assert 'list="course-list"' in client.get("/").text
+    for j in ids:
+        webapp.jobs.remove(j); webapp.db.delete(j)

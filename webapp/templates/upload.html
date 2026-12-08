@@ -15,8 +15,9 @@
   </div>
   <div class="field">
     <label for="course">Course <span class="optional">(optional)</span></label>
-    <p class="hint" id="course-hint">For example, COM 110. Helps you find the document later.</p>
-    <input type="text" id="course" name="course" maxlength="100" autocomplete="off" aria-describedby="course-hint" value="{{ form.course or '' }}">
+    <p class="hint" id="course-hint">For example, COM 110. Lets you filter the All documents page by course.</p>
+    <input type="text" id="course" name="course" maxlength="100" autocomplete="off" aria-describedby="course-hint" value="{{ form.course or '' }}"{% if courses %} list="course-list"{% endif %}>
+    {% if courses %}<datalist id="course-list">{% for c, n in courses %}<option value="{{ c }}">{% endfor %}</datalist>{% endif %}
   </div>
   <fieldset class="field ai-toggle">
     <legend>AI-drafted alt text</legend>

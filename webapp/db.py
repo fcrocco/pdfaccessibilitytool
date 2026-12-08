@@ -72,9 +72,29 @@ def get(job_id):
         return dict(r) if r else None
 
 
-def all_jobs(limit=200):
+NO_COURSE = "__none__"
+
+
+def all_jobs(limit=200, course=None):
+    """Newest first. course=None: all; NO_COURSE: documents with no course; else that course (any case)."""
+    sql, args = "SELECT * FROM jobs", []
+    if course == NO_COURSE:
+        sql += " WHERE TRIM(COALESCE(course, '')) = ''"
+    elif course:
+        sql += " WHERE LOWER(TRIM(course)) = LOWER(TRIM(?))"
+        args.append(course)
     with connect() as con:
-        return [dict(r) for r in con.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,))]
+        return [dict(r) for r in con.execute(sql + " ORDER BY created_at DESC LIMIT ?", (*args, limit))]
+
+
+def courses():
+    """Distinct course names (as first typed), sorted, with how many documents each has."""
+    with connect() as con:
+        rows = con.execute("SELECT MIN(TRIM(course)) AS name, COUNT(*) AS n FROM jobs "
+                           "WHERE TRIM(COALESCE(course, '')) != '' GROUP BY LOWER(TRIM(course)) "
+                           "ORDER BY LOWER(TRIM(course))").fetchall()
+        none = con.execute("SELECT COUNT(*) FROM jobs WHERE TRIM(COALESCE(course, '')) = ''").fetchone()[0]
+    return [(r["name"], r["n"]) for r in rows], none
 
 
 def update(job_id, **fields):

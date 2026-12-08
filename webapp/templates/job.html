@@ -5,7 +5,7 @@
 <dl class="meta">
   <div><dt>Status</dt><dd><span id="job-status" data-poll="/jobs/{{ job.id }}/status.json" data-status="{{ job.status }}">{{ status_badge(job.status) }}</span></dd></div>
   <div><dt>Uploaded</dt><dd>{{ job.created_at | when }}{% if job.submitter %} by {{ job.submitter }}{% endif %}</dd></div>
-  {% if job.course %}<div><dt>Course</dt><dd>{{ job.course }}</dd></div>{% endif %}
+  <div><dt>Course</dt><dd>{% if job.course %}<a href="/jobs?course={{ job.course | urlencode }}">{{ job.course }}</a>{% else %}None{% endif %}</dd></div>
   <div><dt>AI alt text</dt><dd>{{ 'Allowed for this document' if job.ai_allowed else 'Off: nothing was sent to an AI model' }}</dd></div>
 </dl>
 <p id="live-status" class="visually-hidden" aria-live="polite"></p>
@@ -64,6 +64,18 @@
   {% endif %}
   <p><a href="/jobs/{{ job.id }}/ai-log">See what, if anything, was sent to an AI model</a></p>
 {% endif %}
+
+<h2>Course</h2>
+<form method="post" action="/jobs/{{ job.id }}/course" class="inline-form">
+  {{ csrf_field(csrf) }}
+  <label for="course">Course for this document</label>
+  <p class="hint" id="course-hint">Used to filter the All documents page. Leave empty for none.</p>
+  <div class="actions-inline">
+    <input type="text" id="course" name="course" maxlength="100" autocomplete="off" value="{{ job.course or '' }}" aria-describedby="course-hint"{% if courses %} list="course-list"{% endif %}>
+    <button type="submit" class="button button-plain">Save course</button>
+  </div>
+  {% if courses %}<datalist id="course-list">{% for c, n in courses %}<option value="{{ c }}">{% endfor %}</datalist>{% endif %}
+</form>
 
 {% if job.status != 'running' %}
 <h2>Delete</h2>
