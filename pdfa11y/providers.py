@@ -68,25 +68,88 @@ class OpenAICompatibleProvider:
         return r.json()["choices"][0]["message"]["content"] or ""
 
 
-def from_env():
-    """The provider the server is configured for (NoAI if none)."""
-    choice = os.environ.get("ALT_PROVIDER", "").strip().lower()
-    if not choice:
-        choice = "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "none"
+PROVIDER_LABELS = {"none": "No AI", "anthropic": "Claude (Anthropic API)",
+                   "openai-compatible": "Self-hosted or institutional model (OpenAI-compatible)"}
+
+
+def _norm(choice: str) -> str:
+    choice = (choice or "").strip().lower()
+    return "openai-compatible" if choice in ("openai-compatible", "openai", "selfhosted", "self-hosted") else choice
+
+
+def from_config(cfg: dict):
+    """Build a provider from a settings dict: {"provider", "model", "api_key", "base_url"}. NoAI if incomplete."""
+    choice = _norm(cfg.get("provider", ""))
     try:
-        if choice == "anthropic":
-            return AnthropicProvider()
-        if choice in ("openai-compatible", "openai", "selfhosted", "self-hosted"):
-            return OpenAICompatibleProvider()
+        if choice == "anthropic" and cfg.get("api_key"):
+            return AnthropicProvider(model=cfg.get("model") or None, api_key=cfg["api_key"])
+        if choice == "openai-compatible":
+            return OpenAICompatibleProvider(base_url=cfg.get("base_url") or "", model=cfg.get("model") or "",
+                                            api_key=cfg.get("api_key") or "")
     except Exception:
         return NoAI()
     return NoAI()
 
 
-def describe_config() -> dict:
-    """What the admin page shows: which provider and model, without secrets."""
-    p = from_env()
-    info = {"provider": p.name, "model": getattr(p, "model", "")}
+def env_config() -> dict:
+    """The settings given by environment variables (what IT puts in .env)."""
+    choice = _norm(os.environ.get("ALT_PROVIDER", ""))
+    if not choice:
+        choice = "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "none"
+    if choice == "anthropic":
+        return {"provider": choice, "api_key": os.environ.get("ANTHROPIC_API_KEY", ""),
+                "model": os.environ.get("ALT_MODEL", "")}
+    if choice == "openai-compatible":
+        return {"provider": choice, "base_url": os.environ.get("ALT_BASE_URL", ""),
+                "model": os.environ.get("ALT_MODEL", ""), "api_key": os.environ.get("ALT_API_KEY", "")}
+    return {"provider": "none"}
+
+
+def to_env(cfg: dict) -> dict:
+    """Environment variables that make from_env() in a child process build this same provider."""
+    choice = _norm(cfg.get("provider", "")) or "none"
+    env = {"ALT_PROVIDER": choice, "ALT_MODEL": cfg.get("model") or "", "ALT_BASE_URL": cfg.get("base_url") or "",
+           "ALT_API_KEY": "", "ANTHROPIC_API_KEY": ""}
+    if choice == "anthropic":
+        env["ANTHROPIC_API_KEY"] = cfg.get("api_key") or ""
+        if not env["ALT_MODEL"]:
+            env.pop("ALT_MODEL")
+    elif choice == "openai-compatible":
+        env["ALT_API_KEY"] = cfg.get("api_key") or ""
+    return env
+
+
+def from_env():
+    """The provider the environment variables configure (NoAI if none or incomplete)."""
+    return from_config(env_config())
+
+
+def describe(p) -> dict:
+    """Which provider and model, without secrets."""
+    info = {"provider": p.name, "label": PROVIDER_LABELS.get(p.name, p.name), "model": getattr(p, "model", "")}
     if isinstance(p, OpenAICompatibleProvider):
         info["base_url"] = p.base_url
     return info
+
+
+def describe_config() -> dict:
+    return describe(from_env())
+
+
+TEST_PROMPT = "This is a connection test. Reply with the single word OK."
+
+
+def test_provider(p) -> tuple[bool, str]:
+    """Send one tiny generated image to the provider. Returns (worked, message for the person)."""
+    if p.name == "none":
+        return False, "No AI service is set up."
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32), (11, 79, 138)).save(buf, "PNG")
+    try:
+        reply = p.describe(buf.getvalue(), TEST_PROMPT, max_tokens=10)
+    except Exception as e:
+        msg = str(e).strip().splitlines()[0][:300] if str(e).strip() else type(e).__name__
+        return False, f"The AI service didn't answer: {msg}"
+    return True, f"Connected. The model answered: “{(reply or '').strip()[:60]}”"

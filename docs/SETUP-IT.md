@@ -67,7 +67,8 @@ All settings are environment variables, listed with explanations in `.env.exampl
 | `RETENTION_DAYS` | 30 | Documents and outputs are deleted this many days after upload (checked hourly) |
 | `MAX_UPLOAD_MB` | 100 | Largest upload accepted (also set your proxy's body size limit) |
 | `PILOT_USERNAME` / `PILOT_PASSWORD` | empty | A shared sign-in for the team pilot. Use only over HTTPS |
-| `ALT_PROVIDER` | `none` | AI for alt text: `none`, `anthropic`, or `openai-compatible` |
+| `ALT_PROVIDER` | `none` | AI for alt text: `none`, `anthropic`, or `openai-compatible` (can also be set on the AI settings page) |
+| `AI_SETTINGS_LOCKED` | off | `1` stops the AI settings page from changing anything |
 | `CHROME` | `/usr/bin/google-chrome` | Path to Chromium/Chrome for the accessibility check |
 
 ## Sign-in
@@ -88,14 +89,19 @@ Only the alt-text step can use AI. Text extraction, OCR, tagging, tables and the
 - `ALT_PROVIDER=openai-compatible` with `ALT_BASE_URL` and `ALT_MODEL`: a self-hosted open-weight vision model
   (for example under Ollama or vLLM on a GPU server), or an institutional AI gateway.
 
-Even with a provider configured, AI is off for each upload unless the uploader ticks the box. Each document's
+The provider can also be chosen in the app itself, on the **AI settings** page (pick a service, paste an API key
+or a model server address, and test the connection). Settings saved there are stored in `DATA_DIR/ai_settings.json`,
+readable only by the app's user, and take priority over `.env`. To manage AI only through `.env`, set
+`AI_SETTINGS_LOCKED=1`; to turn AI off completely, set `ALLOW_AI=0`.
+
+Even with a provider configured, AI is off for each upload unless the uploader turns on its switch. Each document's
 "AI use" page lists every request: when, which model, the image size, and the exact text sent with it.
 `ALLOW_AI=0` hides the option entirely.
 
 ## Data and privacy summary (for a security review)
 
-- **Stored:** the uploaded PDF, its outputs, reviewer decisions (alt text, OCR corrections), the uploader's name
-  and course if they typed them, and timestamps. No student data is collected by the app, though uploaded course
+- **Stored:** the uploaded PDF, its outputs, reviewer decisions (alt text, OCR corrections), the course
+  name if one was typed, and timestamps. No student data is collected by the app, though uploaded course
   files could contain some.
 - **Where:** only in `DATA_DIR` on this server.
 - **How long:** deleted automatically after `RETENTION_DAYS`; users can delete any document sooner.

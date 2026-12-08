@@ -92,3 +92,28 @@ table.data tbody th { font-weight:600; }
 .inline-form p { margin-top:0; }
 .js .no-js-only { display:none; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior:auto !important; transition:none !important; } }
+/* AI toggle switch (a real checkbox with role="switch") */
+.switch-row { display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; }
+.switch-row label { font-weight:600; margin:0; }
+input.switch { appearance:none; -webkit-appearance:none; width:3.2rem; height:1.8rem; border-radius:1rem; border:2px solid #4a4a4a;
+  background:#e9e9e9; position:relative; cursor:pointer; flex:none; margin:0; }
+input.switch::after { content:""; position:absolute; top:.15rem; left:.18rem; width:1.25rem; height:1.25rem; border-radius:50%;
+  background:#4a4a4a; transition:left .15s; }
+input.switch:checked { background:var(--brand); border-color:var(--brand); }
+input.switch:checked::after { left:1.55rem; background:#fff; }
+input.switch:disabled { cursor:not-allowed; border-style:dashed; }
+.switch-state { font-weight:700; }
+.switch-state .on { display:none; color:var(--brand); }
+.switch-state .off { color:#4a4a4a; }
+input.switch:checked ~ .switch-state .on { display:inline; }
+input.switch:checked ~ .switch-state .off { display:none; }
+.ai-toggle .hint { max-width:44rem; }
+.radio { display:flex; align-items:flex-start; gap:.55rem; margin:.6rem 0 .1rem; }
+.radio input { width:1.25rem; height:1.25rem; margin-top:.15rem; flex:none; accent-color:var(--brand); }
+.radio label { font-weight:600; margin:0; }
+.radio-hint { margin-left:1.8rem; }
+input[type=password] { width:100%; max-width:40rem; font:inherit; padding:.45rem .55rem; border:2px solid var(--line); border-radius:4px; }
+.actions-inline { display:flex; flex-wrap:wrap; gap:.75rem; }
+.button-plain { background:#fff; color:var(--brand); }
+.button-plain:hover { background:#e6eef7; color:var(--brand-dark); }
+@media (prefers-reduced-motion: reduce) { input.switch::after { transition:none; } }

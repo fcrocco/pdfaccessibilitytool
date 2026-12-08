@@ -16,6 +16,7 @@
       <ul>
         <li><a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Upload</a></li>
         <li><a href="/jobs" {% if request.url.path == '/jobs' %}aria-current="page"{% endif %}>All documents</a></li>
+        <li><a href="/settings" {% if request.url.path == '/settings' %}aria-current="page"{% endif %}>AI settings</a></li>
         <li><a href="/about" {% if request.url.path == '/about' %}aria-current="page"{% endif %}>About and privacy</a></li>
       </ul>
     </nav>

@@ -14,7 +14,7 @@ import threading
 import time
 import zipfile
 
-from . import db, jobs
+from . import ai_settings, db, jobs
 from .config import settings
 
 log = logging.getLogger("webapp.worker")
@@ -35,9 +35,11 @@ def run_job(job_id: str) -> None:
         cmd += ["--alt", alt_path]
     if fixes_path:
         cmd += ["--fixes", fixes_path]
-    if not (job["ai_allowed"] and settings.allow_ai):
-        cmd.append("--no-ai")
     env = dict(os.environ)
+    if job["ai_allowed"] and ai_settings.available():
+        env.update(ai_settings.env_for_jobs())      # the AI settings in force right now (page, else .env)
+    else:
+        cmd.append("--no-ai")
     env.setdefault("CHROME", "/usr/bin/google-chrome")
     # The engine already OCRs pages in parallel; Tesseract's own threading on top of that oversubscribes the CPU.
     env.setdefault("OMP_THREAD_LIMIT", "1")

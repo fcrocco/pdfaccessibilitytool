@@ -18,22 +18,20 @@
     <p class="hint" id="course-hint">For example, COM 110. Helps you find the document later.</p>
     <input type="text" id="course" name="course" maxlength="100" autocomplete="off" aria-describedby="course-hint" value="{{ form.course or '' }}">
   </div>
-  <div class="field">
-    <label for="submitter">Your name <span class="optional">(optional)</span></label>
-    <input type="text" id="submitter" name="submitter" maxlength="100" autocomplete="name" value="{{ form.submitter or '' }}">
-  </div>
-  {% if ai_available %}
-  <fieldset class="field">
+  <fieldset class="field ai-toggle">
     <legend>AI-drafted alt text</legend>
-    <div class="checkbox">
-      <input type="checkbox" id="ai_allowed" name="ai_allowed" value="1" aria-describedby="ai-hint" {% if form.ai_allowed %}checked{% endif %}>
-      <label for="ai_allowed">Let AI draft alt text for this document's images</label>
+    <div class="switch-row">
+      <input type="checkbox" role="switch" class="switch" id="ai_allowed" name="ai_allowed" value="1"
+             aria-describedby="ai-hint" {% if form.ai_allowed and ai_available %}checked{% endif %} {% if not ai_available %}disabled{% endif %}>
+      <label for="ai_allowed">Let AI draft alt text for this document</label>
+      <span class="switch-state" aria-hidden="true"><span class="on">On</span><span class="off">Off</span></span>
     </div>
-    <p class="hint" id="ai-hint">Leave this off for library-licensed readings (journal articles, e-book chapters) unless the license allows AI tools. When on, each image and the text around it is sent to {{ ai.provider }}{% if ai.model %} ({{ ai.model }}){% endif %}. Everything else stays on this server. Either way, a person approves every description.</p>
+    {% if ai_available %}
+    <p class="hint" id="ai-hint">Off by default. When on, each image and the text around it is sent to {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}; everything else stays on this server, and a person still approves every description. Leave it off for library-licensed readings (journal articles, e-book chapters) unless the license allows AI tools.</p>
+    {% else %}
+    <p class="hint" id="ai-hint"><strong>Not available yet:</strong> no AI service is set up, so nothing can be sent to one. {% if settings.allow_ai %}<a href="/settings">Set one up in AI settings</a>, then come back to this page.{% else %}Your IT administrator has turned AI off on this server.{% endif %} Without AI, you write each image's alt text on the review screen.</p>
+    {% endif %}
   </fieldset>
-  {% else %}
-  <p class="hint">AI alt text is turned off on this server, so nothing leaves it. You'll write alt text for each image on the review screen.</p>
-  {% endif %}
   <button type="submit" class="button">Upload and remediate</button>
 </form>
 

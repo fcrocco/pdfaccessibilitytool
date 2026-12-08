@@ -12,7 +12,7 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
   const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
   const page = await ctx.newPage();
-  const pages = ['/', '/jobs', '/about', '/nope-404'];
+  const pages = ['/', '/jobs', '/about', '/settings', '/nope-404'];
   if (jobId) for (const p of ['', '/review', '/report', '/download', '/ai-log']) pages.push(`/jobs/${jobId}${p}`);
   const results = {};
   async function check(label) {
@@ -34,6 +34,14 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
   await page.click('button[type=submit]');
   await page.waitForLoadState();
   await check('/ (upload error)');
+  await page.goto(base + '/settings');
+  if (await page.$('#p-oai')) {
+    await page.check('#p-oai');
+    await page.fill('#base_url', 'not-a-url');
+    await page.click('button[value=save]');
+    await page.waitForLoadState();
+    await check('/settings (error)');
+  }
   if (jobId) {
     await page.goto(base + `/jobs/${jobId}/review`);
     if (await page.$('#alt_0')) {
