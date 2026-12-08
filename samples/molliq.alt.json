@@ -1,0 +1,94 @@
+{
+ "16644d3a7733": {
+  "alt": "",
+  "decorative": true,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "82b47647d457": {
+  "alt": "",
+  "decorative": true,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "9706b3b195ec": {
+  "alt": "Check for updates (Crossmark)",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "df868b734154": {
+  "alt": "Skeletal structures of DMDBTDMA (EZ) and DMDOHEMA (ZZ), with each central carbon (CC) circled in red.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Skeletal structures of DMDBTDMA, shown in the EZ amide conformation with N-methyl and N-butyl groups and a C14H29 tail on the central carbon, and DMDOHEMA, shown ZZ with N-methyl and N-octyl (C8H17) groups and a CH2CH2–O–C6H13 tail. Red circles mark each molecule's central carbon (CC) atom."
+ },
+ "f70dd1cbf42b": {
+  "alt": "Persistent homology: spheres grow around CC points until they connect, summarized as a barcode of β0 and β1 bars.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "(A) Four 3D panels show the same seven CC points as the sphere diameter grows: isolated points, then edges between nearby points, then filled triangles and tetrahedra. (B) Persistence barcode: seven blue β0 bars (connected components) ending between about 2.3 and 4.5 Å, and one short red β1 bar (a hole) from about 3.3 to 4.1 Å."
+ },
+ "ca2c6a93bfcf": {
+  "alt": "Four RDF plots: literature and constrained gauche curves peak far higher near 0.55 nm than this study's curves.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Four plots of g(r) against r from 0 to 3 nm. (A) The prior-literature RDFs peak sharply near 0.55 nm (about 6.2 for DMDBTDMA and 3.2 for DMDOHEMA), far above this study's unconstrained 0.5 M curves (about 2.4 and 1.7). (B) Gauche 2:1 Z:E curves peak much higher (about 5.2 and 3.5) than trans curves (about 1.8). (C) Constrained gauche all-E curves nearly match the literature curves. (D) Trans all-E and all-Z curves all stay below 2. Below the plots, stick models compare a trans and a gauche malonamide conformer."
+ },
+ "cea08bc7f394": {
+  "alt": "Cluster sizes and Betti numbers: constrained gauche systems form larger clusters and connect at shorter distances.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "(A, B) Log-scale cluster size distributions up to size 50: constrained gauche systems have more large clusters than unconstrained ones, most clearly for DMDBTDMA. (C) Persistent β0 falls from 300 to near zero by about 2 nm, fastest for the constrained systems. (D) Persistent β1 peaks near 2 nm, highest for unconstrained DMDBTDMA (about 35) and lowest for constrained DMDBTDMA (about 14); an inset shows an extra early peak near 0.75–1.0 nm for the constrained systems."
+ },
+ "444225540f84": {
+  "alt": "RDFs fall as concentration rises; DMDBTDMA dipoles align at small angles at 1.1 and 1.5 M, DMDOHEMA's do not.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "(A, B) CC-CC RDFs g(r) (solid) and their running integrals I(r) (dashed) at 0.5, 1.1, and 1.5 M: the first peak near 0.7 nm is highest at 0.5 M (about 2.5 for DMDOHEMA, 1.7 for DMDBTDMA) and lower at higher concentration. (C, D) Dipole-angle distributions P(θ) from 0 to about 170°: roughly flat for DMDOHEMA at every concentration; for DMDBTDMA flat at 0.5 M, but at 1.1 and 1.5 M high (about 6.5 × 10⁻³) at small angles and low (about 4.9 × 10⁻³) near 110–120°, indicating parallel dipole alignment."
+ },
+ "66fd1e8c5bb0": {
+  "alt": "Cluster sizes and Betti numbers at three concentrations: one system-spanning cluster forms at 1.1 and 1.5 M.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "(A, B) Log-log cluster size distributions at 0.5, 1.1, and 1.5 M: counts fall with cluster size, and at 1.1 and 1.5 M a separate group appears near 660–900 molecules, a single system-spanning cluster. (C) Persistent β0 starts at 300, 662, or 903 components and drops to near zero by about 1.2 nm, faster at higher concentration. (D) Persistent β1 peaks near 1.1–1.3 nm at 1.1 and 1.5 M (up to about 175) and much lower near 1.8 nm at 0.5 M."
+ },
+ "8b149067b525": {
+  "alt": "Global clustering coefficient vs. cluster size: DMDOHEMA higher than DMDBTDMA; diagram of closed vs. open triplets.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "(A–C) Global clustering coefficient against cluster size at 0.5, 1.1, and 1.5 M: DMDOHEMA values sit mostly between 0.3 and 0.4, DMDBTDMA lower at about 0.2 to 0.35, and the constrained gauche systems highest at about 0.4. (D) Diagram: three mutually connected nodes (a closed triplet) count as 1; three nodes in an open chain count as 0."
+ },
+ "0dad285d7640": {
+  "alt": "Maximum path length vs. cluster size; DMDBTDMA-minus-DMDOHEMA differences grow above size 15; example path.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "(A, B) Maximum shortest path length against cluster size at 1.1 and 1.5 M: path length grows with size for small clusters, and the system-spanning clusters sit near 40 (1.1 M) and 23 to 25 (1.5 M). (C) At 0.5 M, the DMDBTDMA minus DMDOHEMA differences in path length (blue circles) and radius of gyration (red squares) are near zero for small clusters and mostly positive above size 15, tracking each other. (D) Example cluster with its longest shortest path drawn in black between two red end nodes."
+ },
+ "eq:1": {
+  "latex": "a = \\frac{1}{n(n-1)} \\sum_{i,j \\in C_n} d(i,j)",
+  "alt": "a equals 1 over n times n minus 1, times the sum over i, j in C sub n of d of i, j.",
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "eq:2": {
+  "latex": "m = \\max_{i,j \\in C_n} d(i,j)",
+  "alt": "m equals the maximum over i, j in C sub n of d of i, j.",
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "eq:3": {
+  "latex": "R_g^2 = \\frac{1}{n} \\sum_{i \\in C_n} r_i^2",
+  "alt": "R sub g squared equals 1 over n times the sum over i in C sub n of r sub i squared.",
+  "source": "ai-draft",
+  "needs_review": true
+ }
+}

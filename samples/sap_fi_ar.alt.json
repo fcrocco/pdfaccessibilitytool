@@ -1,0 +1,997 @@
+{
+ "4637a531a9e1": {
+  "alt": "",
+  "decorative": true,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "fffc437463cc": {
+  "alt": "Global Bike company logo",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "0892c7f144e8": {
+  "alt": "Process diagram of the 8 case-study steps, from changing payment terms to reversing an incoming payment.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Process diagram for Financial Accounting (FI): 1 Change terms of payment for a customer, 2 Create customer invoice, 3 Display customer balances, 4 Post an incoming payment, 5 Display customer balances, 6 Scenario 1 – Cancel receivable/bill, 7 Scenario 2 – Change invoice assignment, 8 Scenario 3 – Reset and reverse incoming payment."
+ },
+ "e3c81aa754cb": {
+  "alt": "Fiori launchpad tile: Manage Business Partner Master Data.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "57be4a394d8e": {
+  "alt": "Manage Business Partner results for Motown: 1,000 Motown Bikes records, all in Detroit 48076.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Manage Business Partner list after searching for Motown: Business Partners (1,000), every row a Motown Bikes record in Detroit, 48076."
+ },
+ "2c23272446f1": {
+  "alt": "Adapt Filters list with the Search Term 1 checkbox selected.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "1598f51ed30a": {
+  "alt": "Filtered result: Business Partners (1) showing one Motown Bikes record, number 132107, Detroit, 48076, US.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "3f9993f9ff17": {
+  "alt": "Business partner in edit mode: Name 1 Motown Bikes; Search Term 1 shows your number, 107.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Business partner General Information in edit mode: Name 1 Motown Bikes, Search Term 1 shows 107 (your three-digit number)."
+ },
+ "9dc417e9029b": {
+  "alt": "Roles (2) table listing FI Customer (FLCU00) and Customer (FLCU01), each with a details arrow at the end of the row.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "ac1a0a713bca": {
+  "alt": "Section tabs Identification, Sales Areas, Company Codes, and Tax Categories, with Company Codes selected.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "88d146a2a982": {
+  "alt": "Terms of Payment list; 0002 is within 14 days 2% cash discount, within 30 days due net.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Terms of Payment value list: 0001 Payable immediately due net; 0002 within 14 days 2% cash discount, within 30 days due net; 0003 within 14 days 3% cash discount, within 20 days due net."
+ },
+ "c97faeb2d18a": {
+  "alt": "Payment Methods value list for US; row I, Incoming Payment, is selected.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "3935228ba14a": {
+  "alt": "Confirmation message: Master data record saved.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "1b3eec0e7fc4": {
+  "alt": "Fiori launchpad tile: Create Outgoing Invoices.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "476953b5f98d": {
+  "alt": "Enter Company Code popup with Company Code US00 and confirm (checkmark) and cancel buttons.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "95e8d8f86761": {
+  "alt": "Customer search popup with Search term 107 and Name Motown Bikes entered, and the Go button.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "fcaa0ade595d": {
+  "alt": "Invoice Basic data: Customer 132107, Reference 107 Motown 1, Amount 5000 USD, Text Inv: Bicycle Accessories.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Invoice Basic data tab: Customer 132107, Invoice date 03/27/2025, Reference 107 Motown 1, Amount 5000 USD, Text Inv: Bicycle Accessories, Company Code US00 Global Bike Inc. Dallas."
+ },
+ "44c685caacb6": {
+  "alt": "Payt Terms field, outlined in red, now reads 14 Days 2%, 30 Days net, copied from the customer master data.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Invoice Basic data after confirming; the Payt Terms field, outlined in red, now reads 14 Days 2%, 30 Days net, copied from the customer master data."
+ },
+ "b9234458bd12": {
+  "alt": "Simulated entry for 107 MOTOWN 1: debit customer 132107 5,000.00; credit Sales account 4000000 5,000.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Simulated journal entry for document type DR (customer invoice), reference 107 MOTOWN 1: line 1 debits customer 132107 Motown Bikes 5,000.00; line 2 credits G/L account 4000000 Sales 5,000.00."
+ },
+ "8afe559bdf2a": {
+  "alt": "Success message: Document 1800000007 was posted in company code US00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "d1fee0165c04": {
+  "alt": "Second invoice: Customer 132107, Reference 107 MOTOWN 2, Amount 2,000.00 USD, Text Inv: First Aid Kits.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Second invoice Basic data: Customer 132107, Reference 107 MOTOWN 2, Amount 2,000.00 USD, Text Inv: First Aid Kits, Payment terms 14 Days 2%, 30 Days net."
+ },
+ "945045b46340": {
+  "alt": "Items line: G/L account 4000000 Sales, Credit, amount 2,000.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "b940d77b8717": {
+  "alt": "Third invoice Basic data: Customer 127107, Reference 107 PHILLY 1, Amount 3500 USD, Text Inv: Men's Off Road Bikes.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "ced8b6fc99c6": {
+  "alt": "Items line: G/L account 4000000 Sales, Credit, amount 3,500.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "15234706ea27": {
+  "alt": "Fourth invoice Basic data: Customer 127107, Reference 107 PHILLY 2, Amount 3500 USD, Text Inv: Women's Off Road Bikes.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "115e712a6096": {
+  "alt": "Items line: G/L account 4000000 Sales, Credit, amount 3,500.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "c553398daf3b": {
+  "alt": "Fifth invoice: Customer 126107, Reference 107 APPLE 1, Amount 6000 USD, Inv: Professional Touring Bikes Red.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Fifth invoice Basic data: Customer 126107, Reference 107 APPLE 1, Amount 6000 USD, Text Inv: Professional Touring Bikes Red."
+ },
+ "fedc634555df": {
+  "alt": "Items line: G/L account 4000000 Sales, Credit, amount 6,000.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "4576bc5aa037": {
+  "alt": "Sixth invoice: Customer 128107, Reference 107 PEACHTREE 1, Amount 10,000.00 USD, Text Inv: Helmet.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Sixth invoice Basic data: Customer 128107, Reference 107 PEACHTREE 1, Amount 10,000.00 USD, Text Inv: Helmet, Payment terms Due immediately."
+ },
+ "8bd401eb1bfc": {
+  "alt": "Items line: G/L account 4000000 Sales, Credit, amount 10,000.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "9157582efd1f": {
+  "alt": "Seventh invoice: Customer 130107, Reference 100 WINDY 1, Amount 4,000.00 USD, Text Inv: Bike & Accessories.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Seventh invoice Basic data: Customer 130107, Reference 100 WINDY 1, Amount 4,000.00 USD, Text Inv: Bike & Accessories, Payment terms Due immediately."
+ },
+ "c483103c41f5": {
+  "alt": "Items line: G/L account 4000000 Sales, Credit, amount 4,000.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "491e599d08bf": {
+  "alt": "Fiori launchpad tile: Display Customer Balances.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "b26d44f73bfe": {
+  "alt": "Customer value help with the template list open: Customers (General) and Customers (by company code).",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Customer value-help dialog with the search template list open, showing Customers (General) and Customers (by company code)."
+ },
+ "584b65b1a4e3": {
+  "alt": "Customers (by company code) search with Search Term 107 and Motown in the search field, and the Go button.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "32e678257c90": {
+  "alt": "Search result: one row, Search Term 107, US, 48076, Detroit, Motown Bikes, customer 132107, with its checkbox selected.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "43983292b331": {
+  "alt": "Display Customer Balances: Customer 132107 (Motown Bikes), Company Code US00, Fiscal Year 2025.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Display Customer Balances selection screen: Customer 132107 (Motown Bikes), Company Code US00 (Global Bike Inc.), Fiscal Year 2025."
+ },
+ "f07ec21e20ff": {
+  "alt": "Motown Bikes balances: period 03 debit of 7,000.00 USD, outlined in red; other periods 0.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Balances by period for Motown Bikes; period 03 shows a debit of 7,000.00 USD, outlined in red; all other periods are 0.00."
+ },
+ "c1aa77da2e62": {
+  "alt": "Two open items for customer 132107 (2,000.00 and 5,000.00, total 7,000.00 USD), each with a red status icon.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Manage Customer Line Items: two open items for customer 132107, journal entries 1800000008 (2,000.00) and 1800000007 (5,000.00), total 7,000.00 USD; the Clearing Status column shows a red icon for each."
+ },
+ "5c2a7eb171b5": {
+  "alt": "Fiori launchpad tile: Post Incoming Payments.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "11d6800c230b": {
+  "alt": "Post Customer Payment: Company Code US00, Reference 107 MOTOWN 1, G/L Account 1810000, Amount 4,900.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Post Customer Payment header: Company Code US00, dates 03/27/2025, Reference 107 MOTOWN 1, Period 03, Journal Entry Type DZ, G/L Account 1810000 (Bank 1), Amount 4,900.00 USD."
+ },
+ "d3a00d50eab4": {
+  "alt": "Select: Customer popup for Motown, US00, search term 107; one result, 132107 Motown Bikes, Detroit.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Select: Customer popup with Motown, Company Code US00, and Search Term 107; one result, customer 132107 Motown Bikes, Detroit."
+ },
+ "eed324d5ef4a": {
+  "alt": "Open Item Selection: Account Type Customer, Account ID 132107, with the Propose Items button.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "464c8c1fe326": {
+  "alt": "Proposed Items: two open items for 132107, Bicycle Accessories 5,000.00 and First Aid Kits 2,000.00, each with Clear.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Proposed Items tab listing two open items for customer 132107: Inv: Bicycle Accessories 5,000.00 and Inv: First Aid Kits 2,000.00, each with a Clear button."
+ },
+ "ff09f3dbca44": {
+  "alt": "Open items list; the Clear button on the Inv: Bicycle Accessories row (5,000.00 USD) is outlined in red.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "d879dd498957": {
+  "alt": "Items to Be Cleared: entry 1800000007, open 5,000.00, allocated 5,000.00, discount 100.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Items to Be Cleared (1): journal entry 1800000007, open amount 5,000.00, allocated amount 5,000.00, discount amount 100.00."
+ },
+ "5c3baa389d34": {
+  "alt": "Success dialog: Journal entry 1400000010 (2025, US00) posted, with Display and Post Next Payment buttons.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "552a74ba0f72": {
+  "alt": "Journal entry 1400000010: Bank 1 debit 4,900.00, Rebates debit 100.00, Trade receivables credit 5,000.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Journal entry 1400000010 entry view with three line items: 1810000 Bank 1 debit 4,900.00; 4770000 Rebates granted debit 100.00; 1200000 Trade receivables credit 5,000.00."
+ },
+ "a9d1f6d6a7b6": {
+  "alt": "Payment for Big Apple Bikes: Reference 107 APPLE 1, Amount 6,000.00 USD, Account ID 126107.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Post Customer Payment for Big Apple Bikes: Reference 107 APPLE 1, G/L Account 1810000 (Bank 1), Amount 6,000.00 USD, Account ID 126107; balance -6,000.00 USD shown in red."
+ },
+ "85c71952d265": {
+  "alt": "Payment for Philly Bikes: Reference 107 PHILLY 1, Amount 3,500.00 USD, Account ID 127107.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Post Customer Payment for Philly Bikes: Reference 107 PHILLY 1, Amount 3,500.00 USD, Account ID 127107; balance -3,500.00 USD."
+ },
+ "c883bfffacc4": {
+  "alt": "Success dialog: Journal entry 1400000012 (2025, US00) posted, with Display and Post Next Payment buttons.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "5de302625e45": {
+  "alt": "Payment for Peachtree Bikes: Reference 107 PEACHTREE 1, Amount 10,000.00 USD, Account ID 128107.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Post Customer Payment for Peachtree Bikes: Reference 107 PEACHTREE 1, Amount 10,000.00 USD, Account ID 128107; balance -10,000.00 USD."
+ },
+ "cd5d8875a0dc": {
+  "alt": "Payment for Windy City Bikes: Reference 107 WINDY 1, Amount 4,000.00 USD, Account ID 130107.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Post Customer Payment for Windy City Bikes: Reference 107 WINDY 1, Amount 4,000.00 USD, Account ID 130107; balance -4,000.00 USD."
+ },
+ "724fbe98bb98": {
+  "alt": "Fiori launchpad tile: Display Customer Balances.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "f1770f07e0f1": {
+  "alt": "Customer value help for search term 107 with five customers checked, including Motown and Philly Bikes.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Customer value help with 12 results for search term 107; five customers are checked: Big Apple Bikes, Philly Bikes, Peachtree Bikes, Windy City Bikes, and Motown Bikes."
+ },
+ "daa8100b8dd3": {
+  "alt": "Display Customer Balances selection: Customer 5 Items, Company Code US00, Fiscal Year 2025.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "0396d12586bb": {
+  "alt": "Combined balances for the five customers: period 03 shows debit 34,000.00, credit 28,500.00, balance 5,500.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "9a9601695351": {
+  "alt": "Items (5): five cleared payments (green status), journal entries 1400000010 to 1400000014.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Items (5): five cleared payment entries (green status) for customers 130107, 128107, 127107, 126107, and 132107, journal entries 1400000010 to 1400000014, type DZ."
+ },
+ "c7c0e1ce2d06": {
+  "alt": "Fiori launchpad tile: Balance Sheet/Income Statement.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "7f4d607b3e1b": {
+  "alt": "Balance Sheet/Income Statement filters: US00, Ledger 0L, End Period 3/2025, Comparison 3/2024.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Balance Sheet/Income Statement filters: Company Code US00, Ledger 0L (Leading Ledger), Statement Version, End Period 3/2025, Comparison End Period 3/2024, Currency USD."
+ },
+ "a2a8e75009c3": {
+  "alt": "Balance Sheet/Income Statement: Trade receivables (1200000) period balance 13,000.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Balance Sheet/Income Statement, All Accounts tab, expanded tree: Trade receivables (1200000) period balance 13,000.00 USD."
+ },
+ "57b4d28c84ac": {
+  "alt": "Trade receivables row: G/L account 1200000, period balance 13,000.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "2a1182a6424b": {
+  "alt": "Fiori launchpad tile: Manage Journal Entries (new version, recommended).",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "8aed3c311fa7": {
+  "alt": "Motown Bikes balances: period 03 shows debit 7,000.00, credit 5,000.00, balance 2,000.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "063b4d4a63b3": {
+  "alt": "Motown Bikes items: 1800000008 open (red) and outlined in red; 1800000007 cleared (green).",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Motown Bikes line items: journal entry 1800000008 is open (red status) and outlined in red; 1800000007 is cleared (green status)."
+ },
+ "cf42f93fc323": {
+  "alt": "Manage Journal Entries: one result for 1800000008, DR (Customer Invoice), 2,000.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Manage Journal Entries filtered on journal entry 1800000008 and fiscal year 2025; one result, DR (Customer Invoice), 2,000.00 USD."
+ },
+ "0dbbddea9eca": {
+  "alt": "Reverse Journal Entries dialog: Reversal Reason \"Reversal in current period\", Posting Date 03/27/2025.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "ac7949b40739": {
+  "alt": "Message: 1 out of 1 journal entries reversed.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "900f6e925137": {
+  "alt": "Fiori launchpad tile: Balance Sheet/Income Statement.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "065700ff8463": {
+  "alt": "Balance Sheet/Income Statement after the reversal: Trade receivables (1200000) period balance now 11,000.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "5d3f191e6e2a": {
+  "alt": "Fiori launchpad tile: Display Customer Balances.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "b48b4b958d64": {
+  "alt": "Philly Bikes balances: period 03 shows debit 7,000.00, credit 3,500.00, balance 3,500.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "957c8f3692a0": {
+  "alt": "Philly Bikes credit line item: payment journal entry 1400000012, type DZ, cleared (green status).",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "043037bf9a6e": {
+  "alt": "Fiori launchpad tile: Reset Cleared Items.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "679e10bb787a": {
+  "alt": "Reset Cleared Items: one clearing entry found for 1400000012, US00, fiscal year 2025.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Reset Cleared Items search for clearing journal entry 1400000012, company code US00, fiscal year 2025; one clearing entry found, posted 03/27/2025."
+ },
+ "cc58a7af2060": {
+  "alt": "Clearing entry 1400000012 for Philly Bikes: two cleared items of 3,500.00; Reset and Reset and Reverse buttons.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Clearing entry 1400000012 details for Philly Bikes (127107), listing two cleared items of 3,500.00 USD each; Reset and Reset and Reverse buttons at the bottom."
+ },
+ "3991027138ab": {
+  "alt": "Success dialog: Clearing 1400000012 reset, with an OK button.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "7c33d500c9ad": {
+  "alt": "Fiori launchpad tile: Display Customer Balances.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "a7d02cb4ef0b": {
+  "alt": "Philly Bikes debit items 1800000010 and 1800000009 are both open again (red), each marked overdue.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Philly Bikes debit line items: journal entries 1800000010 and 1800000009 are both open again (red status), each with an overdue warning."
+ },
+ "706c6a0d62ac": {
+  "alt": "Fiori launchpad tile: Assign Open Items.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "d25d68128eab": {
+  "alt": "Assign Open Items start screen: empty list until filters are set and Go is chosen; New Assignment button.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Assign Open Items start screen: Accounts with Assignments list is empty until filters are set and Go is chosen; New Assignment button at top right."
+ },
+ "ff737480c7bc": {
+  "alt": "Customer search with Customer 127107 (Philly Bikes) and Company Code US00; one result, Philly Bikes, Global Bike Inc.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "5ea865a38c85": {
+  "alt": "Philly Bikes: two debit invoices of 3,500.00 (1800000009, 1800000010) and one credit payment of -3,500.00.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Account with Assignment for 127107 Philly Bikes: Debit (2) lists invoices 1800000009 and 1800000010 at 3,500.00 each; Credit (1) lists payment 1400000012 at -3,500.00."
+ },
+ "a8b2b50c89b9": {
+  "alt": "The second debit row (1800000010) and the only credit row (1400000012) are both selected.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "2b8a66e24be3": {
+  "alt": "Assignment saved, unconfirmed: invoice 1800000010 and payment 1400000012; Confirm and Clear buttons.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Assignment saved but unconfirmed: invoice 1800000010 (3,500.00) and payment 1400000012 (-3,500.00) are assigned; Confirm and Clear buttons at top."
+ },
+ "87b0175eed5d": {
+  "alt": "Success dialog: The assignment has been cleared. Clearing document: 0100000009.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "0c85520c95bf": {
+  "alt": "Fiori launchpad tile: Display Customer Balances.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "0be1cd80712e": {
+  "alt": "Philly Bikes: 1800000010 now cleared (green); 1800000009 still open (red); total 7,000.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Philly Bikes line items: 1800000010 is now cleared (green) by clearing document 100000009, while 1800000009 remains open (red); total 7,000.00 USD."
+ },
+ "35c7238a4c36": {
+  "alt": "Fiori launchpad tile: Display Customer Balances.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "e7e106060e92": {
+  "alt": "Windy City Bikes (130107) balances: period 03 shows debit 4,000.00 and credit 4,000.00, balance 0.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "6593c0ff5c18": {
+  "alt": "Windy City Bikes credit line item: payment journal entry 1400000014, type DZ, cleared (green status).",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "f37199c28dea": {
+  "alt": "Fiori launchpad tile: Balance Sheet/Income Statement.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "e60700d34018": {
+  "alt": "Balance Sheet/Income Statement before the payment reversal: Trade receivables (1200000) period balance 11,000.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "a1c700fbe5a8": {
+  "alt": "Fiori launchpad tile: Reset Cleared Items.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "afe0bc9f6a87": {
+  "alt": "Reset Cleared Items: one clearing entry found for 1400000014, US00, fiscal year 2025.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Reset Cleared Items search for clearing journal entry 1400000014, company code US00, fiscal year 2025; one clearing entry found."
+ },
+ "8f34e863e932": {
+  "alt": "Clearing entry 1400000014 for Windy City Bikes: cleared payment and invoice of 4,000.00; Reset buttons.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Clearing entry 1400000014 details for Windy City Bikes (130107), Chicago, listing the cleared payment and invoice of 4,000.00 USD; Reset and Reset and Reverse buttons at the bottom."
+ },
+ "a904dfbee656": {
+  "alt": "Success dialog: Document 1600000003 was posted in company code US00, with an OK button.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "9614772be347": {
+  "alt": "Fiori launchpad tile: Display Customer Balances.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "56c5a9adf06d": {
+  "alt": "Windy City Bikes balances after the reversal: period 03 shows debit 8,000.00, credit 4,000.00, balance 4,000.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "2c2345f81a80": {
+  "alt": "Windy City Bikes: invoice 1800000013 open again (red); reversal document 1600000003 cleared (green).",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Windy City Bikes line items: invoice 1800000013 (DR) is open again (red status); reversal document 1600000003 (DA) is cleared (green)."
+ },
+ "c86bd199fec1": {
+  "alt": "Fiori launchpad tile: Balance Sheet/Income Statement.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "4a171b973048": {
+  "alt": "After the reversal, the Trade receivables row (1200000), outlined in red, shows 15,000.00 USD.",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true,
+  "description": "Balance Sheet/Income Statement after the reversal; the Trade receivables row (1200000), outlined in red, now shows 15,000.00 USD."
+ },
+ "2cc9ddcd89f8": {
+  "alt": "Go",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "5eff2ffbee38": {
+  "alt": "Adapt Filters",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "2960ee160ee9": {
+  "alt": "Expand section (arrow)",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "08b4dc95ceed": {
+  "alt": "OK",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "90fe26c26714": {
+  "alt": "Show details (arrow)",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "91ac0c4d3965": {
+  "alt": "Edit",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "7be11f19d003": {
+  "alt": "Show details (arrow)",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "cb2e95fac5a6": {
+  "alt": "Value help",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "9df90df59c8a": {
+  "alt": "Value help",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "3e979093968f": {
+  "alt": "Apply",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "3f94546dbf18": {
+  "alt": "Apply",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "a28dc6cf8943": {
+  "alt": "Save",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "3974c9b14a47": {
+  "alt": "SAP Home",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "5cb29c778ff2": {
+  "alt": "Confirm (checkmark)",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "49230b839554": {
+  "alt": "Company Code",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "fa96ca6f0160": {
+  "alt": "Company Code",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "84773fbceddf": {
+  "alt": "Go",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "11cd9e5dd968": {
+  "alt": "Simulate",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "56d44269c11c": {
+  "alt": "Post",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "fac0bf2caeda": {
+  "alt": "Value help",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "866e9b028422": {
+  "alt": "Post",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "8e6db36f5999": {
+  "alt": "SAP Home",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "f5c22dff9541": {
+  "alt": "Value help",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "e924067e6554": {
+  "alt": "Dropdown arrow",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "b1e086f38ec6": {
+  "alt": "Propose Items",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "9d52ffdb189a": {
+  "alt": "Clear",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "510243c64ae9": {
+  "alt": "Balance: 0.00 USD",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "014783a80b9c": {
+  "alt": "Display",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "5d470f38fd9a": {
+  "alt": "OK",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "0104c6ec18c7": {
+  "alt": "Clear",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "f5011cb658e5": {
+  "alt": "Balance: 0.00 USD",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "ad2aa771d691": {
+  "alt": "Post Next Payment",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "4e0ffd83cb16": {
+  "alt": "Balance: 0.00 USD",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "54ba7f03f34b": {
+  "alt": "Post",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "c833ae5a6f0f": {
+  "alt": "Post",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "bafc2c62111c": {
+  "alt": "Balance: 0.00 USD",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "459a88e47775": {
+  "alt": "Post",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "a9a504fd3cd6": {
+  "alt": "SAP Home",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "df96838c6055": {
+  "alt": "Value help",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "c72e991e6cf1": {
+  "alt": "Show filters (down arrow)",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "4942350250bc": {
+  "alt": "Go",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "ac7a45c7b280": {
+  "alt": "Expand all",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "717b57d71a47": {
+  "alt": "7,000.00",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "e27e87ca3fb3": {
+  "alt": "Reverse",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "d0cce6359fa5": {
+  "alt": "Reverse",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "fa3a82ec067c": {
+  "alt": "Go",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "4ba68f4bd61e": {
+  "alt": "Expand all",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "8db9dedf2350": {
+  "alt": "Reset",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "c8a00a09c186": {
+  "alt": "New Assignment",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "0c56e3ae6588": {
+  "alt": "Create New Assignment",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "341ba7146d67": {
+  "alt": "Confirm",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "e57ad904c506": {
+  "alt": "Clear",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "666d7e5d0e45": {
+  "alt": "SAP Home",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "ebb453f5561f": {
+  "alt": "SAP Home",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "573072bf51af": {
+  "alt": "Reset and Reverse",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "2db44e894fad": {
+  "alt": "OK",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ },
+ "e63c9334ad46": {
+  "alt": "Expand all",
+  "decorative": false,
+  "source": "ai-draft",
+  "needs_review": true
+ }
+}

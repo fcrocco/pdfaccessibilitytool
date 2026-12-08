@@ -1,0 +1,55 @@
+// Accessibility check of the web app's own pages: axe-core (WCAG 2.0/2.1 A + AA) and 320 px reflow.
+// Usage: node tests/a11y/check_app_pages.js http://localhost:8000 <job_id> out.json
+// Needs: npm install in tools/ (axe-core, playwright-core) and a Chrome/Chromium (CHROME=/path).
+const path = require('path');
+const fs = require('fs');
+const toolsDir = path.join(__dirname, '..', '..', 'tools', 'node_modules');
+const { chromium } = require(path.join(toolsDir, 'playwright-core'));
+const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
+
+(async () => {
+  const [base, jobId, out] = process.argv.slice(2);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+  const page = await ctx.newPage();
+  const pages = ['/', '/jobs', '/about', '/nope-404'];
+  if (jobId) for (const p of ['', '/review', '/report', '/download', '/ai-log']) pages.push(`/jobs/${jobId}${p}`);
+  const results = {};
+  async function check(label) {
+    await page.addScriptTag({ path: axePath });
+    const r = await page.evaluate(async () => (await axe.run(document, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } })).violations
+      .map(v => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.length, sample: v.nodes.slice(0, 3).map(n => n.target.join(' ')) })));
+    await page.setViewportSize({ width: 320, height: 800 });
+    const reflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+    await page.setViewportSize({ width: 1100, height: 900 });
+    results[label] = { violations: r, reflow320: reflow };
+  }
+  for (const p of pages) {
+    await page.goto(base + p);
+    await check(p);
+  }
+  // Error states: upload with no file, and approving an image with empty alt text
+  await page.goto(base + '/');
+  await page.click('button[type=submit]');
+  await page.waitForLoadState();
+  await check('/ (upload error)');
+  if (jobId) {
+    await page.goto(base + `/jobs/${jobId}/review`);
+    if (await page.$('#alt_0')) {
+      await page.fill('#alt_0', '');
+      await page.check('#decorative_0').catch(() => {});
+      await page.uncheck('#decorative_0').catch(() => {});
+      await page.check('#approved_0');
+      await page.click('.actions button');
+      await page.waitForLoadState();
+      await check('/review (error)');
+    }
+  }
+  await browser.close();
+  fs.writeFileSync(out, JSON.stringify(results, null, 1));
+  const bad = Object.entries(results).filter(([, v]) => v.violations.length || !v.reflow320);
+  for (const [k, v] of Object.entries(results)) console.log(`${v.violations.length === 0 && v.reflow320 ? 'PASS' : 'FAIL'} ${k}` +
+    (v.violations.length ? ' ' + v.violations.map(x => `${x.id}(${x.nodes}): ${x.sample.join(' | ')}`).join('; ') : '') + (v.reflow320 ? '' : ' [needs sideways scrolling at 320px]'));
+  process.exit(bad.length ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });

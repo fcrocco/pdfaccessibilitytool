@@ -1,0 +1,369 @@
+"""The pilot web app: upload -> queue -> review -> content check -> download.
+
+Run:  uvicorn webapp.main:app --host 0.0.0.0 --port 8000
+"""
+from __future__ import annotations
+import base64
+import datetime
+import hmac
+import json
+import logging
+import os
+import secrets
+import time
+import uuid
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from . import db, jobs, worker
+from .config import settings
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ALT_MAX = 120
+
+MESSAGES = {
+    "uploaded": "Your PDF was uploaded and is waiting in line to be remediated.",
+    "saved": "Your review was saved.",
+    "rebuilding": "Your review was saved. The document is being rebuilt with your changes; this page updates when it is done.",
+    "retry": "The document was put back in line.",
+    "deleted": "The document and all its files were deleted.",
+}
+
+
+@asynccontextmanager
+async def lifespan(app):
+    db.init()
+    if settings.start_workers:
+        worker.start()
+    yield
+    worker.stop()
+
+
+app = FastAPI(title=settings.site_name, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
+templates = Jinja2Templates(directory=os.path.join(HERE, "templates"))
+
+
+def _fmt_time(ts):
+    if not ts:
+        return ""
+    return datetime.datetime.fromtimestamp(ts).strftime("%b %d, %Y %I:%M %p").replace(" 0", " ")
+
+
+templates.env.filters["when"] = _fmt_time
+templates.env.globals["STATUS_LABELS"] = db.STATUS_LABELS
+templates.env.globals["settings"] = settings
+
+
+# ---------------------------------------------------------------- security: sign-in and form tokens
+@app.middleware("http")
+async def security(request: Request, call_next):
+    if settings.username and request.url.path != "/healthz":
+        ok = False
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("basic "):
+            try:
+                u, _, p = base64.b64decode(auth[6:]).decode().partition(":")
+                ok = hmac.compare_digest(u, settings.username) and hmac.compare_digest(p, settings.password)
+            except Exception:
+                ok = False
+        if not ok:
+            return Response("Sign-in required.", status_code=401,
+                            headers={"WWW-Authenticate": 'Basic realm="PDF accessibility pilot"'})
+    token = request.cookies.get("csrf") or secrets.token_urlsafe(24)
+    request.state.csrf = token
+    response = await call_next(request)
+    if "csrf" not in request.cookies:
+        response.set_cookie("csrf", token, httponly=True, samesite="strict")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    return response
+
+
+def check_csrf(request: Request, token: str):
+    if not token or not hmac.compare_digest(token, request.cookies.get("csrf", "")):
+        raise HTTPException(400, "This form expired. Go back, reload the page, and try again.")
+
+
+def page(request, name, status_code=200, **ctx):
+    ctx.setdefault("message", MESSAGES.get(request.query_params.get("msg", "")))
+    ctx["csrf"] = request.state.csrf
+    return templates.TemplateResponse(request, name, ctx, status_code=status_code)
+
+
+def get_job(job_id):
+    try:
+        jobs.job_dir(job_id)
+    except ValueError:
+        raise HTTPException(404, "No such document.")
+    job = db.get(job_id)
+    if not job:
+        raise HTTPException(404, "No such document. It may have been deleted.")
+    return job
+
+
+def ai_available() -> bool:
+    from pdfa11y.providers import from_env
+    return settings.allow_ai and from_env().name != "none"
+
+
+# ---------------------------------------------------------------- pages
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request):
+    from pdfa11y.providers import describe_config
+    return page(request, "upload.html", title="Upload a PDF", ai_available=ai_available(),
+                ai=describe_config(), recent=db.all_jobs(5), errors=[])
+
+
+@app.post("/upload")
+async def upload(request: Request, file: UploadFile = File(None), ai_allowed: str = Form(""),
+                 submitter: str = Form(""), course: str = Form(""), csrf: str = Form("")):
+    check_csrf(request, csrf)
+    errors = []
+    data = await file.read(settings.max_upload_mb * 1024 * 1024 + 1) if file and file.filename else b""
+    if not data:
+        errors.append(("file", "Choose a PDF file to upload."))
+    elif len(data) > settings.max_upload_mb * 1024 * 1024:
+        errors.append(("file", f"That file is larger than the {settings.max_upload_mb} MB limit."))
+    elif not data[:1024].lstrip().startswith(b"%PDF"):
+        errors.append(("file", "That file isn't a PDF. Choose a file that ends in .pdf."))
+    if errors:
+        from pdfa11y.providers import describe_config
+        return page(request, "upload.html", status_code=400, title="Upload a PDF (error)",
+                    ai_available=ai_available(), ai=describe_config(), recent=db.all_jobs(5), errors=errors,
+                    form={"submitter": submitter, "course": course, "ai_allowed": ai_allowed})
+    job_id = uuid.uuid4().hex
+    os.makedirs(jobs.job_dir(job_id))
+    with open(jobs.source_path(job_id), "wb") as f:
+        f.write(data)
+    name = os.path.basename(file.filename)
+    db.create(job_id, name, jobs.short_name(name), bool(ai_allowed) and ai_available(),
+              submitter.strip()[:100], course.strip()[:100])
+    return RedirectResponse(f"/jobs/{job_id}?msg=uploaded", status_code=303)
+
+
+@app.get("/jobs", response_class=HTMLResponse)
+def job_list(request: Request):
+    return page(request, "jobs.html", title="All documents", jobs=db.all_jobs())
+
+
+@app.get("/jobs/{job_id}", response_class=HTMLResponse)
+def job_page(request: Request, job_id: str):
+    job = get_job(job_id)
+    result = jobs.load_result(job)
+    review = jobs.load_review(job_id)
+    status = jobs.review_status(job, result, review) if result else None
+    return page(request, "job.html", title=job["original_name"], job=job, result=result, status=status,
+                position=db.queue_position(job_id) if job["status"] == "queued" else None,
+                outputs=jobs.outputs(job))
+
+
+@app.get("/jobs/{job_id}/status.json")
+def job_status(job_id: str):
+    job = get_job(job_id)
+    return JSONResponse({"status": job["status"], "label": db.STATUS_LABELS.get(job["status"], job["status"]),
+                         "position": db.queue_position(job_id) if job["status"] == "queued" else None,
+                         "run_no": job["run_no"]})
+
+
+@app.post("/jobs/{job_id}/retry")
+def retry(request: Request, job_id: str, csrf: str = Form("")):
+    check_csrf(request, csrf)
+    job = get_job(job_id)
+    if job["status"] == "failed":
+        db.update(job_id, status="queued", error="")
+    return RedirectResponse(f"/jobs/{job_id}?msg=retry", status_code=303)
+
+
+@app.post("/jobs/{job_id}/delete")
+def delete(request: Request, job_id: str, csrf: str = Form("")):
+    check_csrf(request, csrf)
+    job = get_job(job_id)
+    if job["status"] == "running":
+        raise HTTPException(409, "This document is being processed right now. Try again when it finishes.")
+    jobs.remove(job_id)
+    db.delete(job_id)
+    return RedirectResponse("/jobs?msg=deleted", status_code=303)
+
+
+# ---------------------------------------------------------------- review
+def _image_index(job):
+    p = os.path.join(jobs.run_dir(job["id"], job["run_no"]), "images", "index.json")
+    if os.path.exists(p):
+        with open(p) as f:
+            return json.load(f)
+    return {}
+
+
+def _review_items(job, result, review):
+    idx = _image_index(job)
+    contexts = result.get("contexts") or {}
+    items = []
+    for i, (key, v) in enumerate(review["alts"].items()):
+        items.append({"i": i, "key": key, **v, "image": idx.get(key), "context": contexts.get(key, "")})
+    return items
+
+
+@app.get("/jobs/{job_id}/review", response_class=HTMLResponse)
+def review_page(request: Request, job_id: str):
+    job = get_job(job_id)
+    result = jobs.load_result(job)
+    if not result:
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    review = jobs.load_review(job_id)
+    return page(request, "review.html", title=f"Review: {job['original_name']}", job=job, result=result,
+                review=review, items=_review_items(job, result, review),
+                suspects=result.get("ocr_suspects") or [], status=jobs.review_status(job, result, review),
+                errors=[], alt_max=ALT_MAX, busy=job["status"] in ("queued", "running"))
+
+
+@app.post("/jobs/{job_id}/review")
+async def review_save(request: Request, job_id: str):
+    form = await request.form()
+    check_csrf(request, form.get("csrf", ""))
+    job = get_job(job_id)
+    if job["status"] in ("queued", "running"):
+        raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then review it again.")
+    result = jobs.load_result(job)
+    review = jobs.load_review(job_id)
+    errors = []
+    keys = list(review["alts"].keys())
+    for i, key in enumerate(keys):
+        if form.get(f"key_{i}") != key:
+            continue
+        v = review["alts"][key]
+        v["alt"] = " ".join(str(form.get(f"alt_{i}", "")).split())
+        v["description"] = str(form.get(f"desc_{i}", "")).strip()
+        v["decorative"] = bool(form.get(f"decorative_{i}"))
+        if v.get("kind") == "equation":
+            v["latex"] = str(form.get(f"latex_{i}", "")).strip()
+        approved = bool(form.get(f"approved_{i}"))
+        if approved and not v["decorative"] and not v["alt"]:
+            errors.append((f"alt_{i}", f"Image {i + 1}: write alt text or mark it decorative before approving it."))
+            approved = False
+        if approved and v.get("source") in ("ai-draft", "missing", ""):
+            v["source"] = "reviewer"
+        v["approved"] = approved
+    # OCR corrections: suspects list + free-form rows
+    fixes = {}
+    for j in range(int(form.get("suspect_count", 0) or 0)):
+        w, fix = str(form.get(f"suspect_word_{j}", "")), str(form.get(f"suspect_fix_{j}", "")).strip()
+        if w and fix and fix != w:
+            fixes[w] = fix
+    for j in range(int(form.get("extra_count", 0) or 0)):
+        a, b = str(form.get(f"extra_from_{j}", "")).strip(), str(form.get(f"extra_to_{j}", "")).strip()
+        if a and b and a != b:
+            fixes[a] = b
+        elif a and not b:
+            errors.append((f"extra_to_{j}", f"Correction row {j + 1}: type what “{a}” should be, or clear the row."))
+    review["fixes"] = fixes
+    review["ocr_reviewed"] = bool(form.get("ocr_reviewed"))
+    jobs.save_review(job_id, review)
+    if errors:
+        return page(request, "review.html", status_code=400, title=f"Review (errors): {job['original_name']}",
+                    job=job, result=result, review=review, items=_review_items(job, result, review),
+                    suspects=result.get("ocr_suspects") or [], status=jobs.review_status(job, result, review),
+                    errors=errors, alt_max=ALT_MAX, busy=False)
+    if jobs.inputs_hash(review) != job["inputs_hash"]:
+        db.update(job_id, status="queued")
+        return RedirectResponse(f"/jobs/{job_id}?msg=rebuilding", status_code=303)
+    st = jobs.review_status(job, result, review)
+    db.update(job_id, status="ready" if st["complete"] else "review")
+    return RedirectResponse(f"/jobs/{job_id}?msg=saved", status_code=303)
+
+
+@app.get("/jobs/{job_id}/images/{fn}")
+def image(job_id: str, fn: str):
+    job = get_job(job_id)
+    if fn not in set(_image_index(job).values()):
+        raise HTTPException(404)
+    return FileResponse(os.path.join(jobs.run_dir(job_id, job["run_no"]), "images", fn), media_type="image/png")
+
+
+# ---------------------------------------------------------------- report, AI log, downloads
+@app.get("/jobs/{job_id}/report", response_class=HTMLResponse)
+def report_page(request: Request, job_id: str):
+    job = get_job(job_id)
+    result = jobs.load_result(job)
+    if not result:
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    return page(request, "report.html", title=f"Check report: {job['original_name']}", job=job, result=result,
+                status=jobs.review_status(job, result, jobs.load_review(job_id)))
+
+
+@app.get("/jobs/{job_id}/ai-log", response_class=HTMLResponse)
+def ai_log_page(request: Request, job_id: str):
+    job = get_job(job_id)
+    runs = []
+    for n in range(1, job["run_no"] + 1):
+        p = os.path.join(jobs.run_dir(job_id, n), f"{job['short_name']}_ai_log.json")
+        if os.path.exists(p):
+            with open(p) as f:
+                runs.append((n, json.load(f)))
+    return page(request, "ai_log.html", title=f"AI use: {job['original_name']}", job=job, runs=runs)
+
+
+@app.get("/jobs/{job_id}/download", response_class=HTMLResponse)
+def download_page(request: Request, job_id: str):
+    job = get_job(job_id)
+    result = jobs.load_result(job)
+    if not result:
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    return page(request, "download.html", title=f"Download: {job['original_name']}", job=job, result=result,
+                outputs=jobs.outputs(job), status=jobs.review_status(job, result, jobs.load_review(job_id)))
+
+
+DOWNLOAD_NAMES = {"html": "{n} - accessible.html", "pdf": "{n} - accessible.pdf",
+                  "parts_zip": "{n} - split for LMS.zip", "report": "{n} - content check report.html"}
+MEDIA = {"html": "text/html", "pdf": "application/pdf", "parts_zip": "application/zip", "report": "text/html"}
+
+
+@app.get("/jobs/{job_id}/files/{label}")
+def download_file(job_id: str, label: str):
+    job = get_job(job_id)
+    out = jobs.outputs(job)
+    if label not in out:
+        raise HTTPException(404, "That file isn't available for this document.")
+    base = os.path.splitext(job["original_name"])[0]
+    return FileResponse(out[label], media_type=MEDIA[label], filename=DOWNLOAD_NAMES[label].format(n=base))
+
+
+@app.get("/jobs/{job_id}/preview")
+def preview(job_id: str):
+    """The remediated HTML in the browser, sandboxed so its content can't run scripts in this app."""
+    job = get_job(job_id)
+    out = jobs.outputs(job)
+    if "html" not in out:
+        raise HTTPException(404)
+    with open(out["html"], "rb") as f:
+        body = f.read()
+    return Response(body, media_type="text/html", headers={"Content-Security-Policy": "sandbox"})
+
+
+@app.get("/about", response_class=HTMLResponse)
+def about(request: Request):
+    from pdfa11y.providers import describe_config
+    return page(request, "about.html", title="About this tool", ai=describe_config(), ai_available=ai_available())
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True, "time": time.time()}
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    if request.url.path.endswith(".json"):
+        return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+    if not hasattr(request.state, "csrf"):
+        request.state.csrf = ""
+    detail = "That page doesn't exist." if exc.status_code == 404 and exc.detail == "Not Found" else exc.detail
+    return page(request, "error.html", status_code=exc.status_code, title="Something went wrong",
+                detail=detail, code=exc.status_code)

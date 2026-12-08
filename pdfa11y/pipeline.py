@@ -1,0 +1,247 @@
+"""End-to-end: audit -> remediate -> render -> verify -> report.
+
+Usage:  python -m pdfa11y.pipeline input.pdf outdir [--alt reviewed.alt.json]
+"""
+from __future__ import annotations
+import argparse
+import json
+import os
+import re
+import hashlib
+import time
+
+from .audit import audit_pdf
+from . import alt_text, render, verify
+
+
+def apply_fixes(doc, fixes: dict) -> int:
+    """Proofreading corrections for OCR misreads. Keys match literally on word boundaries where they start/end
+    with a letter or digit."""
+    import html as _h
+    n = 0
+
+    def sub(t):
+        nonlocal n
+        if not t:
+            return t
+        for wrong, right in fixes.items():
+            if not isinstance(right, str):
+                continue
+            pat = (r"(?<![\w])" if wrong[:1].isalnum() else "") + re.escape(wrong) + (r"(?![\w])" if wrong[-1:].isalnum() else "")
+            t, k = re.subn(pat, lambda m: right, t)
+            if k:
+                for _ in range(k):
+                    doc.corrections.append({"category": "reviewer proofreading correction (restores printed text)",
+                                            "before": wrong, "after": re.sub(r"\[\^(\w+)\]", r"\1", right)})
+            n += k
+        return t
+
+    def sub_html(t):
+        if not t:
+            return t
+        esc = {_h.escape(k, quote=False): _h.escape(v, quote=False) for k, v in fixes.items() if isinstance(v, str)}
+        out = t
+        for wrong, right in esc.items():
+            pat = (r"(?<![\w])" if wrong[:1].isalnum() else "") + re.escape(wrong) + (r"(?![\w])" if wrong[-1:].isalnum() else "")
+            out, k = re.subn(pat, lambda m: right, out)
+            for _ in range(k):
+                doc.corrections.append({"category": "reviewer proofreading correction (restores printed text)",
+                                        "before": _h.unescape(wrong), "after": re.sub(r"\[\^(\w+)\]", r"\1", _h.unescape(right))})
+        return out
+    trans = fixes.pop("__transcriptions__", []) if isinstance(fixes, dict) else []
+    for b in doc.blocks:
+        b.text = sub(b.text)
+        if getattr(b, "html", None):
+            b.html = sub_html(b.html)
+        if b.caption:
+            b.caption = sub(b.caption)
+        if b.items:
+            b.items = [sub_html(x) for x in b.items]
+    # handwriting OCR cannot read, typed in by the reviewer, placed before the paragraph it precedes on the page
+    from .model import Block
+    for t in trans:
+        k = next((i for i, b in enumerate(doc.blocks) if b.text and t["before"] in b.text), None)
+        if k is None:
+            continue
+        nb = Block("para", text=t["text"], page=doc.blocks[k].page)
+        nb.label = t.get("label", "Handwritten note")
+        doc.blocks.insert(k, nb)
+        doc.corrections.append({"category": "reviewer transcription of handwriting OCR could not read",
+                                "before": "", "after": t["text"]})
+        n += 1
+    return n
+
+
+def suspect_words(doc, limit: int = 200):
+    """Words OCR produced that are not in the dictionary: a proofreading list for the reviewer."""
+    from .audit import _SPELL
+    seen = {}
+    for b in doc.blocks:
+        txt = " ".join([b.text or ""] + [re.sub("<[^>]+>", " ", x) for x in (b.items or [])] + [b.caption or ""])
+        for m in re.finditer(r"[A-Za-z][A-Za-z'’]{1,}", txt):
+            w = m.group(0).strip("'’")
+            lw = w.lower().replace("’", "'")
+            if lw in _SPELL or (lw.endswith("'s") and lw[:-2] in _SPELL) or (w[:1].isupper() and len(w) > 3):
+                continue
+            seen.setdefault(w, txt[max(0, m.start() - 40):m.end() + 40].replace("\n", " "))
+    return [{"word": w, "context": c} for w, c in list(seen.items())[:limit]]
+
+
+def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | None = None,
+              max_words: int = 3000, fixes_json: str | None = None, ai: bool = True) -> dict:
+    """ai=False keeps the document entirely on this server: no image or text is sent to any AI model,
+    and images without reviewed alt text get a placeholder that a person must fill in."""
+    os.makedirs(outdir, exist_ok=True)
+    name = name or os.path.splitext(os.path.basename(src))[0]
+    t0 = time.time()
+    before = audit_pdf(src)
+    scanned = before["info"].get("scanned_pages", 0) >= 0.5 * before["info"]["pages"]
+
+    if scanned:
+        from .extract_scan import build_document
+        doc = build_document(src, os.path.basename(src))
+        icons = {}
+    else:
+        from . import extract_digital
+        extract_digital.ICON_STORE.clear()
+        doc = extract_digital.build_document(src, os.path.basename(src))
+        icons = dict(extract_digital.ICON_STORE)
+
+    # ---- reviewer corrections ("wrong": "right"), applied as whole-text replacements
+    applied_fixes = apply_fixes(doc, json.load(open(fixes_json))) if fixes_json else 0
+    if applied_fixes:
+        doc.notes.append(f"Applied {applied_fixes} proofreading corrections from the reviewer's fixes file.")
+    suspects = suspect_words(doc) if scanned else []
+
+    # ---- alt text
+    images, contexts, kinds = {}, {}, {}
+    for b in doc.blocks:
+        if b.kind == "figure":
+            images[b.img_id] = b.img_bytes
+            contexts[b.img_id] = (b.caption + " | " if b.caption else "") + (b.review_note or "")
+            kinds[b.img_id] = "figure"
+        elif b.kind == "equation":
+            images[b.img_id] = b.img_bytes
+            contexts[b.img_id] = f"Equation ({b.caption}); text layer reads: {b.text}"
+            kinds[b.img_id] = "equation"
+    for key, png in icons.items():
+        images[key] = png
+        kinds[key] = "icon"
+        ctx = next((x.text for x in doc.blocks if x.html and f"\x00ICON:{key}\x00" in x.html), "")
+        if not ctx:
+            ctx = next((" ".join(str(c) for r in x.rows for c in r) for x in doc.blocks
+                        if x.kind == "table" and any(f"\x00ICON:{key}\x00" in (c or "") for r in x.rows for c in r)), "")
+        contexts[key] = ctx[:400]
+    from .providers import NoAI, from_env
+    provider = from_env() if ai else NoAI()
+    ai_log: list = []
+    alts = alt_text.resolve(images, alt_json, contexts, kinds, provider=provider, ai_log=ai_log)
+    with open(os.path.join(outdir, f"{name}_ai_log.json"), "w") as f:
+        json.dump({"ai_allowed": ai, "provider": provider.name, "model": getattr(provider, "model", ""),
+                   "requests": ai_log}, f, indent=1)
+
+    # ---- render
+    html_str = render.render_html(doc, alts, icons)
+    html_path = os.path.join(outdir, f"{name}_accessible.html")
+    pdf_path = os.path.join(outdir, f"{name}_accessible.pdf")
+    with open(html_path, "w") as f:
+        f.write(html_str)
+    # ---- long documents: also write a split set of pages under the LMS word limit
+    parts_out = []
+    parts = render.split_parts(doc, max_words, alts) if max_words else []
+    if parts:
+        import copy, html as H
+        from .model import Block
+        n = len(parts)
+        h1 = next((b for b in doc.blocks if b.kind == "heading" and b.level == 1), None)
+        h1_text = re.sub("<[^>]+>", "", h1.text) if h1 else doc.title
+        fnames = [f"{name}_part{i + 1}.html" for i in range(n)]
+        for i, (ptitle, blocks) in enumerate(parts):
+            pd = copy.copy(doc)
+            pblocks = list(blocks)
+            if not any(b.kind == "heading" and b.level == 1 for b in pblocks):
+                hb = Block("heading", text=f"{h1_text}: {ptitle}", level=1, page=pblocks[0].page)
+                hb.added = True                              # a page title for this part (navigation aid)
+                pblocks.insert(0, hb)
+            pd.blocks = pblocks
+            pd.title = f"{doc.title} (part {i + 1} of {n}: {ptitle})"
+            lis = "".join(
+                (f'<li><span aria-current="page">{H.escape(t)}</span></li>' if j == i else
+                 f'<li><a href="{fnames[j]}">{H.escape(t)}</a></li>') for j, (t, _) in enumerate(parts))
+            nav = f'<nav class="parts" data-a11y="added" aria-label="Document parts"><p>Part {i + 1} of {n}</p><ol>{lis}</ol></nav>'
+            ph = render.render_html(pd, alts, icons, part_nav=nav)
+            pp = os.path.join(outdir, fnames[i])
+            with open(pp, "w") as f:
+                f.write(ph)
+            parts_out.append({"file": pp, "title": ptitle, "lms": verify.lms_checks(ph, max_words),
+                              "axe": verify.axe_html(pp, pp.replace(".html", "_axe.json"))})
+
+    # ---- content fidelity: the copy must say what the original says (see verify.content_check)
+    orig_lines = doc.raw_lines if scanned else verify.original_pdf_lines(src)
+    content = verify.content_check(orig_lines, html_str, doc.dispositions, doc.corrections)
+    parts_content = None
+    if parts_out:
+        parts_html = [open(p["file"]).read() for p in parts_out]
+        parts_content = verify.content_check(orig_lines, parts_html, doc.dispositions, doc.corrections)
+
+    has_math = any(b.kind == "equation" for b in doc.blocks)
+    pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
+    render.render_pdf(pdf_html, pdf_path, doc.title)
+    pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
+
+    # ---- verify (independent of the remediation code paths)
+    axe = verify.axe_html(html_path, os.path.join(outdir, f"{name}_axe.json"), os.path.join(outdir, f"{name}_html_view.png"))
+    after = audit_pdf(pdf_path)
+    struct = verify.pdf_structure_check(pdf_path)
+    fid = None if scanned else verify.fidelity(src, verify.html_visible_text(html_str))
+    from .audit import ocr_quality
+    ocr_after = ocr_quality(verify.html_visible_text(html_str)) if scanned else None
+
+    result = {
+        "name": name, "source": os.path.basename(src), "title": doc.title, "kind": doc.source_kind,
+        "before": before, "after_pdf": after, "axe": axe, "pdf_structure": struct, "fidelity": fid,
+        "ocr_before": before["info"].get("word_validity"), "ocr_after": ocr_after,
+        "notes": doc.notes, "alts": {k: {kk: vv for kk, vv in v.items()} for k, v in alts.items()},
+        "alt_kinds": kinds, "contexts": contexts,
+        "low_conf_words": getattr(doc, "low_conf_words", [])[:80],
+        "ocr_suspects": suspects, "fixes_applied": applied_fixes,
+        "content_check": content, "parts_content_check": parts_content, "pdf_text_check": pdf_text,
+        "corrections": doc.corrections, "dispositions": doc.dispositions, "html": html_path,
+        "low_conf_count": len(getattr(doc, "low_conf_words", [])),
+        "outputs": {"html": html_path, "pdf": pdf_path},
+        "lms": verify.lms_checks(html_str, max_words),
+        "parts": [{"file": p["file"], "title": p["title"], "lms": p["lms"],
+                   "axe_violations": len(p["axe"].get("violations", [])) if isinstance(p["axe"], dict) else None}
+                  for p in parts_out],
+        "seconds": round(time.time() - t0, 1),
+        "ai": {"allowed": ai, "provider": provider.name, "requests": len(ai_log)},
+        "blocks": {k: sum(1 for b in doc.blocks if b.kind == k) for k in
+                   ("heading", "para", "list", "table", "figure", "aside", "toc")},
+    }
+    with open(os.path.join(outdir, f"{name}_result.json"), "w") as f:
+        json.dump(result, f, indent=1, default=str)
+    # images as files, for the review screen (key -> file name in images/)
+    imgdir = os.path.join(outdir, "images")
+    os.makedirs(imgdir, exist_ok=True)
+    manifest = {}
+    for key, png in images.items():
+        if not png:
+            continue
+        fn = hashlib.sha1(key.encode()).hexdigest()[:16] + ".png"
+        with open(os.path.join(imgdir, fn), "wb") as f:
+            f.write(png)
+        manifest[key] = fn
+    with open(os.path.join(imgdir, "index.json"), "w") as f:
+        json.dump(manifest, f, indent=1)
+    return result
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("pdf"); ap.add_argument("outdir"); ap.add_argument("--alt"); ap.add_argument("--name")
+    ap.add_argument("--max-words", type=int, default=3000, help="also write a split set when longer (0 = never)")
+    ap.add_argument("--fixes", help="JSON of proofreading corrections {\"misread\": \"correct\"}")
+    ap.add_argument("--no-ai", action="store_true", help="never send anything to an AI model for this document")
+    a = ap.parse_args()
+    r = remediate(a.pdf, a.outdir, a.alt, a.name, a.max_words, a.fixes, ai=not a.no_ai)
+    print(json.dumps({k: r[k] for k in ("name", "title", "blocks", "seconds")}, indent=1))

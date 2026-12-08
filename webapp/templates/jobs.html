@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% from "_macros.html" import job_table %}
+{% block content %}
+<h1>All documents</h1>
+{% if jobs %}
+{{ job_table(jobs, "Uploaded documents, newest first") }}
+{% else %}
+<p>Nothing has been uploaded yet. <a href="/">Upload a PDF</a>.</p>
+{% endif %}
+{% endblock %}

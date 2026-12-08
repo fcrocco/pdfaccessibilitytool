@@ -1,0 +1,1456 @@
+"""Born-digital PDF -> document model.
+
+Recovers logical structure from layout: reading order (XY-cut for multi-column pages),
+headings (type size/weight), lists, ruled and unruled tables, links, figures, inline icons
+(tiny images and emoji/symbol glyphs that extract as blanks), margin notes, highlights,
+and running headers/footers (dropped as artifacts).
+"""
+from __future__ import annotations
+import hashlib
+import html
+import re
+from collections import Counter, defaultdict
+
+import pdfplumber
+import pymupdf
+
+from .model import Block, Document
+from .symbols import fix_text, span_text_with_spaces
+
+BULLETS = "•▪●◦–‣⁃■o-"
+ICON_FONTS = re.compile(r"emoji|wingding|webding|symbol(?!mt)|zapf", re.I)
+
+
+def _rgb(v):
+    return ((v >> 16) & 255, (v >> 8) & 255, v & 255)
+
+
+class Item:
+    """A layout item placed on a page: a text line, table, figure, or inline icon."""
+    __slots__ = ("kind", "bbox", "page", "data", "order")
+
+    def __init__(self, kind, bbox, page, data, order=0):
+        self.kind, self.bbox, self.page, self.data, self.order = kind, pymupdf.Rect(bbox), page, data, order
+
+
+# ------------------------------------------------------------------ reading order
+def xy_cut(items, depth=0):
+    """Recursive XY-cut: columns before rows when a real column gutter exists."""
+    if len(items) <= 1 or depth > 300:
+        return sorted(items, key=lambda it: (it.bbox.y0, it.bbox.x0))
+    # vertical gutters
+    xs = sorted(items, key=lambda it: it.bbox.x0)
+    reach, vcuts = xs[0].bbox.x1, []
+    for it in xs[1:]:
+        if it.bbox.x0 - reach >= 9:
+            vcuts.append((reach + it.bbox.x0) / 2)
+        reach = max(reach, it.bbox.x1)
+    band_h = max(it.bbox.y1 for it in items) - min(it.bbox.y0 for it in items)
+    for c in vcuts:
+        left = [it for it in items if it.bbox.x1 <= c]
+        right = [it for it in items if it.bbox.x0 >= c]
+        lh = (max(i.bbox.y1 for i in left) - min(i.bbox.y0 for i in left)) if left else 0
+        rh = (max(i.bbox.y1 for i in right) - min(i.bbox.y0 for i in right)) if right else 0
+        if left and right and lh > 0.35 * band_h and rh > 0.35 * band_h and len(left) >= 2 and len(right) >= 2:
+            top_l, top_r = min(i.bbox.y0 for i in left), min(i.bbox.y0 for i in right)
+            if abs(top_l - top_r) < 30 or not _has_hgap(items):
+                return xy_cut(left, depth + 1) + xy_cut(right, depth + 1)
+    # horizontal cut at the widest clear gap (classic XY-cut), then recurse
+    ys = sorted(items, key=lambda it: it.bbox.y0)
+    bottom, best, at = ys[0].bbox.y1, 0, None
+    for k, it in enumerate(ys[1:], 1):
+        g = it.bbox.y0 - bottom
+        if g > 1.5 and g > best:
+            best, at = g, k
+        bottom = max(bottom, it.bbox.y1)
+    if at is None:
+        return sorted(items, key=lambda it: (round(it.bbox.y0 / 3), it.bbox.x0))
+    return xy_cut(ys[:at], depth + 1) + xy_cut(ys[at:], depth + 1)
+
+
+def _has_hgap(items):
+    ys = sorted(items, key=lambda it: it.bbox.y0)
+    bottom = ys[0].bbox.y1
+    for it in ys[1:]:
+        if it.bbox.y0 - bottom > 1.5:
+            return True
+        bottom = max(bottom, it.bbox.y1)
+    return False
+
+
+# ------------------------------------------------------------------ helpers
+BOLD_RE = re.compile(r"bold|black|heavy|semibold|demi|[-,](?:B|Bd|SB|BI|BoldIt)$", re.I)
+ITAL_RE = re.compile(r"italic|oblique|[-,](?:I|It|BI|Ita)$", re.I)
+
+
+def is_bold(s):
+    return bool(s["flags"] & 16) or bool(BOLD_RE.search(s["font"].split("+")[-1]))
+
+
+def _span_html(s, link=None, mark=False):
+    t = html.escape(s["text"])
+    bold = is_bold(s)
+    ital = s["flags"] & 2 or ITAL_RE.search(s["font"].split("+")[-1])
+    if bold and t.strip():
+        t = f"<strong>{t}</strong>"
+    if ital and t.strip():
+        t = f"<em>{t}</em>"
+    if mark and t.strip():
+        t = f"<mark>{t}</mark>"
+    return t
+
+
+def _clean(t):
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _unspace(t):
+    """'a r t i c l e  i n f o' -> 'article info' (letter-spaced display text)."""
+    if not re.search(r"(?:\b\w ){4,}\w\b", t):
+        return t
+    words = re.split(r"\s{2,}", t.strip())
+    if len(words) == 1:
+        toks = t.split(" ")
+        if all(len(x) <= 1 for x in toks if x):
+            # single spaces everywhere: fall back to dictionary-free join on known pattern
+            return "".join(toks)
+    return " ".join(w.replace(" ", "") if all(len(x) <= 1 for x in w.split(" ")) else w for w in words)
+
+
+def _render_clip(page, rect, dpi=110):
+    pix = page.get_pixmap(clip=rect, dpi=dpi, alpha=False)
+    return pix.tobytes("png")
+
+
+# ------------------------------------------------------------------ main
+def build_document(path: str, source_name: str) -> Document:
+    doc = pymupdf.open(path)
+    plum = pdfplumber.open(path)
+    notes = []
+    DISPOSITIONS.clear()
+    npages = len(doc)
+
+    # ---------- pass 1: raw lines with spans (spacing rebuilt from glyphs, symbol fonts repaired)
+    counters_glob = Counter()
+    page_lines = []
+    size_chars = Counter()
+    for pno, page in enumerate(doc):
+        d = page.get_text("rawdict", sort=False)
+        lines = []
+        for bi, b in enumerate(d["blocks"]):
+            if b["type"] != 0:
+                continue
+            for l in b["lines"]:
+                if abs(l["dir"][1]) > 0.1:
+                    continue
+                new_spans = []
+                for s in l["spans"]:
+                    for s2 in _split_at_tabs(s):
+                        raw = span_text_with_spaces(s2)
+                        s2["text"] = fix_text(s2["font"], raw)
+                        if s2["text"] != raw:
+                            counters_glob["symbols"] += sum(1 for a, b2 in zip(raw, s2["text"]) if a != b2) or 1
+                        s2.pop("chars", None)
+                        new_spans.append(s2)
+                l["spans"] = new_spans
+                spans = [s for s in l["spans"] if s["text"] != ""]
+                if not spans:
+                    continue
+                text = "".join(s["text"] for s in spans)
+                icon_spans = [s for s in spans if ICON_FONTS.search(s["font"]) and not s["text"].strip()]
+                if not text.strip() and not icon_spans:
+                    continue
+                lines.append({"bbox": pymupdf.Rect(l["bbox"]), "spans": spans, "text": text, "block": bi})
+                for s in spans:
+                    if s["text"].strip():
+                        size_chars[round(s["size"], 1)] += len(s["text"])
+        page_lines.append(lines)
+    body = size_chars.most_common(1)[0][0] if size_chars else 11
+    VOCAB.clear()
+    for lines in page_lines:
+        for L in lines:
+            VOCAB.update(w.lower() for w in re.findall(r"[A-Za-z][A-Za-z-]*[A-Za-z]", L["text"]))
+
+    # ---------- running headers / footers
+    def norm(t):
+        return re.sub(r"\d+", "#", _clean(t).lower())
+    zone_count = Counter()
+    for pno, lines in enumerate(page_lines):
+        H = doc[pno].rect.height
+        seen = set()
+        for L in lines:
+            if L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H:
+                seen.add(norm(L["text"]))
+        zone_count.update(seen)
+    repeated = {k for k, v in zone_count.items() if v >= max(2, 0.4 * npages)}
+    # bare page numbers: alone on their baseline, at the same height on many pages
+    num_y = Counter()
+    for pno, lines in enumerate(page_lines):
+        H = doc[pno].rect.height
+        for L in lines:
+            if re.fullmatch(r"(page\s*)?\d+(\s*of\s*\d+)?", _clean(L["text"]), re.I) and \
+                    (L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H) and \
+                    not any(M is not L and abs(M["bbox"].y0 - L["bbox"].y0) < 3 for M in lines):
+                num_y[round(L["bbox"].y0 / 4)] += 1
+    folio_y = {y for y, c in num_y.items() if c >= max(2, 0.4 * npages)}
+    artifacts = 0
+    for pno, lines in enumerate(page_lines):
+        H = doc[pno].rect.height
+        keep = []
+        for L in lines:
+            inzone = L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H
+            edge = L["bbox"].y1 < 0.07 * H or L["bbox"].y0 > 0.92 * H
+            nl = norm(L["text"])
+            alone = not any(M is not L and abs(M["bbox"].y0 - L["bbox"].y0) < 3 for M in lines)
+            is_num = re.fullmatch(r"(page\s*)?[#\s]+(\s*of\s*#+)?", nl) is not None
+            if inzone and is_num:
+                # a bare number is a page number only when it stands alone on its line
+                if alone and (round(L["bbox"].y0 / 4) in folio_y or edge):
+                    artifacts += 1
+                    continue
+            elif inzone and nl in repeated:
+                artifacts += 1
+                continue
+            keep.append(L)
+        page_lines[pno] = keep
+    if artifacts:
+        notes.append(f"Marked {artifacts} repeated running headers/footers and page numbers as artifacts "
+                     "(no longer read aloud on every page).")
+
+    # ---------- margin-note column (e.g., values-to-enter sidebar)
+    W = doc[0].rect.width
+    margin_pages = sum(1 for lines in page_lines
+                       if sum(1 for L in lines if L["bbox"].x0 > 0.74 * W and L["bbox"].width < 0.24 * W) >= 2)
+    long_right = sorted(L["bbox"].x1 for lines in page_lines for L in lines if len(L["text"]) > 50)
+    body_right = long_right[int(0.9 * len(long_right))] if long_right else W
+    margin_mode = margin_pages >= max(3, 0.2 * npages) and body_right < 0.76 * W
+
+    # ---------- repeated images (logos, decorations)
+    xref_pages = defaultdict(set)
+    for pno, page in enumerate(doc):
+        for info in page.get_image_info(xrefs=True):
+            xref_pages[info["xref"]].add(pno)
+    repeated_x = {x for x, ps in xref_pages.items() if len(ps) >= max(3, 0.3 * npages)}
+
+    blocks: list[Block] = []
+    counters = Counter()
+    for pno, page in enumerate(doc):
+        H, Wp = page.rect.height, page.rect.width
+        lines = page_lines[pno]
+        links = [(pymupdf.Rect(lk["from"]), lk["uri"]) for lk in page.get_links() if lk.get("uri")]
+        hl_rects = []
+        for dr in page.get_drawings():
+            f = dr.get("fill")
+            if f and f[0] > 0.9 and f[1] > 0.85 and f[2] < 0.35 and dr["rect"].height < 25:
+                hl_rects.append(dr["rect"])
+        items = []
+
+        # display equations: numbered "(n)" at the column's right edge + the indented math lines around it
+        eq_items, eq_lines, eq_extra = _find_equations(page, lines, body)
+        for it in eq_items:
+            it.page = pno
+            items.append(it)
+            counters["equations"] += 1
+        lines = [L for L in lines if id(L) not in eq_lines]
+
+        # tables (ruled) via pdfplumber
+        ppage = plum.pages[pno]
+        table_rects = []
+        tables = _ruled_tables(ppage)
+        for t in tables:
+            rows = t.extract()
+            if len(rows) < 2 or max(len(r) for r in rows) < 2:
+                continue
+            r = pymupdf.Rect(t.bbox)
+            table_rects.append(r)
+            cells = [[(pymupdf.Rect(c) if c else None) for c in row.cells] for row in t.rows]
+            items.append(Item("table", r, pno, {"rows": rows, "cells": cells}))
+        # unruled tables via column alignment
+        free = [L for L in lines if not any(L["bbox"].intersects(tr) for tr in table_rects)]
+        hrules = _join_rules([d_["rect"] for d_ in page.get_drawings() if d_["rect"].height < 1.6 and d_["rect"].width > 3])
+        for r, rows, hspans in _aligned_tables(free, body, hrules):
+            table_rects.append(r)
+            items.append(Item("table", r, pno, {"rows": rows, "hspans": hspans}))
+
+        small_imgs = [pymupdf.Rect(i["bbox"]) for i in page.get_image_info() if pymupdf.Rect(i["bbox"]).height < 2.4 * body]
+        lines = _merge_baseline_fragments(lines, table_rects, Wp, margin_mode, small_imgs)
+
+        # images
+        for info in page.get_image_info(xrefs=True):
+            r = pymupdf.Rect(info["bbox"]) & page.rect
+            if r.is_empty or r.width < 3 or r.height < 3:
+                continue
+            if any(abs(r & tr) > 0.5 * abs(r) for tr in table_rects):
+                continue
+            x = info["xref"]
+            if r.y1 < 0.08 * H or r.y0 > 0.93 * H or (margin_mode and r.x0 > 0.74 * Wp):
+                counters["decorative_images"] += 1
+                continue
+            on_line = [L for L in lines if L["bbox"].y0 - 3 <= (r.y0 + r.y1) / 2 <= L["bbox"].y1 + 3
+                       and L["bbox"].x0 - r.width - 30 <= r.x0 <= L["bbox"].x1 + 30]
+            if r.height < 2.4 * body and on_line:
+                L = min(on_line, key=lambda L: abs((L["bbox"].y0 + L["bbox"].y1) / 2 - (r.y0 + r.y1) / 2))
+                png = _render_clip(page, r, dpi=150)
+                L.setdefault("inline", []).append((r, png))
+                counters["inline_icons"] += 1
+                continue
+            if x in repeated_x:
+                counters["decorative_images"] += 1
+                continue
+            png = _render_clip(page, r, dpi=110)
+            items.append(Item("figure", r, pno, {"png": png}))
+
+        # emoji / symbol-font glyphs that extract as blanks -> inline icons
+        for L in lines:
+            for s in L["spans"]:
+                if ICON_FONTS.search(s["font"]) and not s["text"].strip():
+                    r = pymupdf.Rect(s["bbox"])
+                    png = _render_clip(page, r, dpi=200)
+                    L.setdefault("inline", []).append((r, png, f"{s['font'].split('+')[-1]}#{s['color']:06x}"))
+                    counters["glyph_icons"] += 1
+
+        # text lines (excluding those inside tables)
+        margin_items = []
+        for L in lines:
+            c = pymupdf.Point((L["bbox"].x0 + L["bbox"].x1) / 2, (L["bbox"].y0 + L["bbox"].y1) / 2)
+            if any(c in tr for tr in table_rects):
+                continue
+            if margin_mode and L["bbox"].x0 > 0.74 * Wp and L["bbox"].width < 0.24 * Wp:
+                margin_items.append(L)
+                continue
+            items.append(Item("line", L["bbox"], pno, L))
+
+        ordered = xy_cut(items)
+
+        # ---------- turn ordered items into blocks
+        para = None
+        prev_line = None
+        pending_bullet = False
+
+        def flush():
+            nonlocal para
+            if para:
+                # short stacked lines (address/credit blocks) keep their line breaks
+                words_per_line = sum(len(re.sub("<[^>]+>", "", h).split()) for h in para.lines_html) / max(1, len(para.lines_html))
+                if getattr(para, "nlines", 1) >= 2 and para.kind == "para" and words_per_line < 4 and (para.max_w < 0.3 * Wp or (
+                        para.max_w < 0.45 * Wp and not any(re.search(r"[a-z,]$", re.sub("<[^>]+>", "", h).strip())
+                                                           for h in para.lines_html[:-1]))):
+                    para.html = "<br>".join(para.lines_html)
+                blocks.append(para)
+            para = None
+
+        for it in ordered:
+            if it.kind == "table":
+                flush()
+                if "cells" in it.data:
+                    rows, bold0 = [], None
+                    for ri, crow in enumerate(it.data["cells"]):
+                        hrow = [(_cell_html(lines, c, links, hl_rects) if c is not None else None) for c in crow]
+                        if not any(h for h in hrow if h):
+                            continue
+                        rows.append(hrow)
+                        if bold0 is None:
+                            bold0 = _cells_bold(lines, [c for c in crow if c is not None])
+                    hdr = 1 if bold0 else 0
+                    blocks.append(Block("table", rows=rows, header_rows=hdr, page=pno + 1))
+                    blocks[-1].html_cells = True
+                    blocks[-1].y = it.bbox.y0
+                else:
+                    rows = [[_clean(c or "") for c in r] for r in it.data["rows"]]
+                    rows = [r for r in rows if any(r)]
+                    hs = it.data.get("hspans")
+                    blocks.append(Block("table", rows=rows, header_rows=0 if hs else 1, page=pno + 1))
+                    blocks[-1].header_spans = hs
+                    blocks[-1].y = it.bbox.y0
+                counters["tables"] += 1
+                prev_line = None
+                continue
+            if it.kind == "equation":
+                flush()
+                blocks.append(Block("equation", img_bytes=it.data["png"], img_id=f"eq:{it.data['num']}",
+                                    text=it.data["text"], page=pno + 1, caption=it.data["num"]))
+                blocks[-1].y = it.bbox.y0
+                prev_line = None
+                continue
+            if it.kind == "figure":
+                flush()
+                ctx = blocks[-1].text if blocks and blocks[-1].kind in ("para", "heading") else ""
+                blocks.append(Block("figure", img_bytes=it.data["png"], img_id=hashlib.sha1(it.data["png"]).hexdigest()[:12],
+                                    page=pno + 1, review_note=ctx[:300]))
+                blocks[-1].y = it.bbox.y0
+                counters["figures"] += 1
+                prev_line = None
+                continue
+            L = it.data
+            lhtml, ltext = _line_html(L, links, hl_rects)
+            lt = _clean(L["text"])
+            sizes = [s["size"] for s in L["spans"] if s["text"].strip()]
+            size = max(sizes) if sizes else body
+            allbold = all(is_bold(s) for s in L["spans"] if s["text"].strip())
+            bullet = re.match(rf"^\s*([{re.escape(BULLETS)}])\s+", L["text"]) or re.match(r"^\s*(\d{1,2}|[a-z])[.)]\s+", L["text"]) \
+                or re.match(r"^\s*\[\d{1,3}\]\s+", L["text"])
+            if bullet and allbold and re.match(r"^\s*\d+(\.\d+)*\.?\s+\S", L["text"]) and len(lt) < 100:
+                bullet = None                       # "2.1. Molecular dynamics" is a numbered heading
+            gap = (L["bbox"].y0 - prev_line["bbox"].y1) if prev_line else 99
+            same_block = prev_line is not None and gap < size * 0.9 and (
+                prev_line["block"] == L["block"]
+                or (gap < size * 0.75 and para is not None and abs(L["bbox"].x0 - para.first_x) < 2 * size
+                    and not para.text.rstrip().endswith((":",))))
+            bullet_only = re.fullmatch(rf"\s*[{re.escape(BULLETS)}]\s*", L["text"]) is not None
+            if bullet_only:
+                pending_bullet = True
+                prev_line = L
+                continue
+            if pending_bullet:
+                bullet = True
+                pending_bullet = False
+            if (not same_block and para is not None and para.kind == "listitem" and prev_line is not None
+                    and gap < size * 0.8 and 0 < L["bbox"].x0 - para.first_x < 5 * size):
+                same_block = True                        # hanging-indent continuation of a list item
+            continuing = (para is not None and para.kind in ("para", "listitem") and same_block and not bullet
+                          and abs(size - para.level_size) < 0.5 and para.allbold == allbold)
+            if continuing:
+                m_h = re.search(r"([A-Za-z0-9]+)-$", para.text)
+                m_n = re.match(r"([A-Za-z0-9]+)", lt)
+                if m_h and m_n:
+                    keep_hy = True if not m_n.group(1)[0].islower() else _keep_hyphen(m_h.group(1), m_n.group(1))
+                    para.text = para.text[:-1] + ("-" if keep_hy else "") + lt
+                    para.html = re.sub(r"-((?:</[a-z]+>)*)\s*$", ("-" if keep_hy else "") + r"\1", para.html) + lhtml
+                else:
+                    para.html += " " + lhtml
+                    para.text += " " + lt
+                para.nlines = getattr(para, "nlines", 1) + 1
+                para.lines_html.append(lhtml)
+                para.max_w = max(para.max_w, L["bbox"].width)
+            else:
+                flush()
+                if bullet:
+                    t = re.sub(rf"^\s*[{re.escape(BULLETS)}]\s+", "", lt)
+                    h = re.sub(rf"^\s*(?:<[^>]+>)*\s*[{re.escape(BULLETS)}]\s*(?:</[^>]+>)*\s*", "", lhtml)
+                    para = Block("listitem", text=t, html=h, page=pno + 1, ordered=bool(re.match(r"^\s*\d", L["text"])))
+                else:
+                    para = Block("para", text=lt, html=lhtml, page=pno + 1)
+                para.level_size = size
+                para.allbold = allbold
+                para.first_x = L["bbox"].x0
+                para.lines_html = [lhtml]
+                para.max_w = L["bbox"].width
+                para.y = L["bbox"].y0
+            prev_line = L
+        flush()
+
+        # margin notes: attach to nearest preceding main block on this page by y
+        if margin_items:
+            groups = []
+            Hp = page.rect.height
+            for L in sorted(margin_items, key=lambda L: L["bbox"].y0):
+                if re.fullmatch(r"(page\s*)?\d{1,3}(\s*(of|/)\s*\d{1,3})?", _clean(L["text"]).strip(), re.I) and L["bbox"].y0 > 0.85 * Hp:
+                    counters["artifacts_margin_folio"] = counters.get("artifacts_margin_folio", 0) + 1
+                    continue                       # the page number printed in the margin: an artifact
+                if groups and L["bbox"].y0 - groups[-1][-1]["bbox"].y1 < body * 1.2:
+                    groups[-1].append(L)
+                else:
+                    groups.append([L])
+            page_blocks = [b for b in blocks if b.page == pno + 1]
+            for g in groups:
+                txt = "\n".join(_clean(x["text"]) for x in g)        # keep the note's own line breaks
+                notes_block = Block("aside", text=txt, page=pno + 1)
+                notes_block.y = g[0]["bbox"].y0
+                counters["margin_notes"] += 1
+                blocks.append(notes_block)   # placed later by y
+            _place_asides(blocks, pno + 1, ordered, margin_items)
+
+    # ---------- post-process: headings, lists
+    blocks = _merge_split_tables(blocks)
+    blocks = _fix_headerless_tables(blocks)
+    blocks = _letterspaced(blocks)
+    blocks = _merge_continued(blocks)
+    blocks = _classify_headings(blocks, body)
+    blocks = _join_across_footnotes(blocks)
+    blocks = _group_lists(blocks)
+    blocks = _continue_refs(blocks)
+    blocks = _rejoin_split_words(blocks)
+    blocks = _toc_headings(blocks, doc.get_toc())
+    blocks = _captions(blocks)
+    blocks = _label_value_groups(blocks)
+    blocks = _drop_toc_leaders(blocks)
+    if counters_glob["symbols"]:
+        notes.append(f"Repaired {counters_glob['symbols']} math/symbol glyphs that the PDF mapped to the wrong characters "
+                     "(e.g., ‘ð’→‘(’, ‘¼’→‘=’, ‘b’→‘β’, ‘C@O’→‘C=O’).")
+    if counters["inline_icons"] or counters["glyph_icons"]:
+        notes.append(f"Converted {counters['inline_icons'] + counters['glyph_icons']} inline icons "
+                     f"(buttons, emoji/symbol glyphs that extracted as blank spaces) into images with text alternatives.")
+    if margin_mode:
+        notes.append(f"Moved {counters['margin_notes']} margin notes into the reading order next to the step they belong to.")
+    if counters["equations"]:
+        notes.append(f"Converted {counters['equations']} numbered display equations to MathML (HTML) and tagged formulas with spoken alt text (PDF).")
+    if counters["tables"]:
+        notes.append(f"Rebuilt {counters['tables']} table{'s' if counters['tables'] != 1 else ''} with real header cells.")
+    if counters["decorative_images"]:
+        notes.append(f"Marked {counters['decorative_images']} repeated logos/decorations as decorative.")
+
+    title = (doc.metadata or {}).get("title", "").strip()
+    first_h = next((b.text for b in blocks if b.kind == "heading"), "")
+    if not title or re.search(r"[Œ�]", title) or len(title) < 4:
+        title = first_h or source_name
+    _d = Document(title=_clean(title), lang="en", blocks=blocks, source_name=source_name,
+                  source_kind="born-digital", notes=notes)
+    _d.dispositions = list(DISPOSITIONS)
+    return _d
+
+
+# ------------------------------------------------------------------ line -> html
+def _script_kind(s, main):
+    """'sup' / 'sub' / None from a span's size and baseline relative to the line's main text."""
+    if main is None or s["size"] > 0.86 * main["size"] or not s["text"].strip():
+        return None
+    dy = s["origin"][1] - main["origin"][1]
+    if dy < -0.18 * main["size"]:
+        return "sup"
+    if dy > 0.08 * main["size"]:
+        return "sub"
+    return None
+
+
+def _line_html(L, links, hl_rects):
+    parts = []
+    big = [s for s in L["spans"] if s["text"].strip() and "origin" in s]
+    main = max(big, key=lambda s: (s["size"], len(s["text"]))) if big else None
+    inline = sorted(L.get("inline", []), key=lambda t: t[0].x0)
+    used = set()
+    out = []
+    cur_link = None
+    for s in L["spans"]:
+        r = pymupdf.Rect(s["bbox"])
+        # inline images/icons that sit before this span
+        for k, icon in enumerate(inline):
+            if k not in used and icon[0].x0 <= r.x0 + 1:
+                out.append(("icon", icon)); used.add(k)
+        if ICON_FONTS.search(s["font"]) and not s["text"].strip():
+            for k, icon in enumerate(inline):
+                if k not in used and len(icon) == 3 and abs(icon[0].x0 - r.x0) < 1:
+                    out.append(("icon", icon)); used.add(k)
+            continue
+        uri = next((u for lr, u in links if abs(lr & r) > 0.5 * abs(r)), None)
+        mark = any(abs(hr & r) > 0.5 * abs(r) for hr in hl_rects)
+        out.append(("span", s, uri, mark))
+    for k, icon in enumerate(inline):
+        if k not in used:
+            out.append(("icon", icon))
+    html_parts, text_parts = [], []
+    i = 0
+    while i < len(out):
+        o = out[i]
+        if o[0] == "icon":
+            icon = o[1]
+            key = icon[2] if len(icon) == 3 else hashlib.sha1(icon[1]).hexdigest()[:12]
+            html_parts.append(f"\x00ICON:{key}\x00")
+            ICON_STORE[key] = icon[1]
+            text_parts.append(" ")
+            i += 1
+            continue
+        _, s, uri, mark = o
+        if uri:
+            group = [s]
+            j = i + 1
+            while j < len(out) and out[j][0] == "span" and out[j][2] == uri:
+                group.append(out[j][1]); j += 1
+            inner = "".join(_span_html(g, mark=mark) for g in group)
+            html_parts.append(f'<a href="{html.escape(uri)}">{inner}</a>')
+            text_parts.append("".join(g["text"] for g in group))
+            i = j
+            continue
+        h1 = _span_html(s, mark=mark)
+        k = _script_kind(s, main) if "origin" in s else None
+        if k:
+            trail = " " if h1.endswith(" ") else ""        # the word space after a script run is text
+            h1 = f"<{k}>{h1.strip()}</{k}>{trail}"
+            if html_parts and html_parts[-1].endswith(" "):
+                html_parts[-1] = html_parts[-1].rstrip()
+        html_parts.append(h1)
+        text_parts.append(s["text"])
+        i += 1
+    h = re.sub(r"\s+", " ", "".join(html_parts)).strip()
+    h = h.replace("</strong><strong>", "").replace("</em><em>", "").replace("</mark><mark>", "")
+    h = h.replace("</sup><sup>", "").replace("</sub><sub>", "")
+    return h, _clean("".join(text_parts))
+
+
+ICON_STORE: dict = {}
+VOCAB: set = set()
+
+
+def _keep_hyphen(a, b):
+    """Line-end hyphen between a and b: a real compound ('self-assembly') or a syllable break ('deter-mined')?"""
+    from .audit import _SPELL
+    j, h = (a + b).lower(), f"{a}-{b}".lower()
+    if h in VOCAB and j not in VOCAB:
+        return True                                   # the compound appears unbroken elsewhere
+    if j in _SPELL or j in VOCAB:
+        return False
+    return a.lower() in _SPELL and b.lower() in _SPELL and len(a) > 2 and len(b) > 2
+
+
+def _merge_continued(blocks):
+    """Rejoin paragraphs split by a column or page break (no terminal punctuation, next starts lowercase)."""
+    out = []
+    for b in blocks:
+        prev = next((x for x in reversed(out) if x.kind not in ("figure", "aside", "equation")), None)
+        if (b.kind == "para" and prev is not None and prev.kind == "para" and b.text[:1].islower()
+                and not re.search(r"[.!?:;]$", prev.text.rstrip()) and b.page - prev.page <= 1
+                and not getattr(prev, "allbold", False)):
+            m_h = re.search(r"([A-Za-z0-9]+)-$", prev.text)
+            m_n = re.match(r"([A-Za-z0-9]+)", b.text)
+            if m_h and m_n:
+                keep = True if not m_n.group(1)[0].islower() else _keep_hyphen(m_h.group(1), m_n.group(1))
+                prev.text = prev.text[:-1] + ("-" if keep else "") + b.text
+                prev.html = re.sub(r"-((?:</[a-z]+>)*)\s*$", ("-" if keep else "") + r"\1", prev.html) + (b.html or "")
+            else:
+                prev.text += " " + b.text
+                prev.html = (prev.html or "") + " " + (b.html or "")
+            continue
+        out.append(b)
+    return out
+
+
+# ------------------------------------------------------------------ tables
+def _first_row_is_header(data, rows):
+    t = data.get("src")
+    if t is not None:
+        try:
+            r0 = t.rows[0]
+            chars = [c for c in t.page.chars if r0.bbox[1] <= c["top"] <= r0.bbox[3]]
+            if chars and sum("Bold" in c["fontname"] for c in chars) > 0.6 * len(chars):
+                return True
+        except Exception:
+            pass
+    if rows and all(len(c) < 40 for c in rows[0] if c):
+        return True
+    return False
+
+
+def _split_at_tabs(span):
+    """Split one text run where its glyphs jump by a tab-sized gap (Word tables often store
+    'Windy City Bikes<tab>Inv: Bike & Accessories' as a single run)."""
+    chars = span.get("chars") or []
+    if len(chars) < 2:
+        return [span]
+    parts, cur = [], [chars[0]]
+    for a, b in zip(chars, chars[1:]):
+        gap = b["bbox"][0] - a["bbox"][2]
+        # a tab stop shows up as a jump after the space glyph (ordinary word spaces abut the next glyph)
+        if gap > 1.6 * span["size"] or (a["c"] == " " and b["c"] != " " and gap > 0.3 * span["size"]):
+            parts.append(cur); cur = []
+        cur.append(b)
+    parts.append(cur)
+    if len(parts) == 1:
+        return [span]
+    out = []
+    for p in parts:
+        if not p:
+            continue
+        s2 = dict(span)
+        s2["tab"] = bool(out)
+        s2["chars"] = p
+        s2["bbox"] = (p[0]["bbox"][0], span["bbox"][1], p[-1]["bbox"][2], span["bbox"][3])
+        s2["origin"] = (p[0]["origin"][0], span["origin"][1]) if "origin" in p[0] else span.get("origin")
+        out.append(s2)
+    return out or [span]
+
+
+def _merge_iv(ivs, tol=2):
+    ivs = sorted([tuple(v) for v in ivs])
+    out = []
+    for x0, x1 in ivs:
+        if out and x0 <= out[-1][1] + tol:
+            out[-1][1] = max(out[-1][1], x1)
+        else:
+            out.append([x0, x1])
+    return out
+
+
+def _ov(a0, a1, b0, b1):
+    return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def _aligned_tables(lines, body, hrules=()):
+    """Borderless/booktabs tables: >=3 consecutive rows whose cells fall into shared column intervals
+    (works for left-, right- and centre-aligned columns). Header rows above the body may wrap or span
+    columns; spans come from the table's own rules (cmidrule) or the nearest group label."""
+    def span_cells(L):
+        cs = []
+        for s in L["spans"]:
+            if not s["text"].strip():
+                continue
+            # words of one phrase stay together; a gap wider than ~1.5 spaces may be a column gap
+            if cs and not s.get("tab") and s["bbox"][0] - cs[-1][2] < 0.45 * s["size"]:
+                sep = " " if s["bbox"][0] - cs[-1][2] > 0.1 * s["size"] and not cs[-1][1].endswith(" ") else ""
+                cs[-1][1] += sep + s["text"]; cs[-1][2] = s["bbox"][2]
+            else:
+                cs.append([s["bbox"][0], s["text"], s["bbox"][2], s["bbox"][1]])
+        for c in cs:
+            c[1] = c[1].rstrip()
+        return cs
+
+    rows = []
+    for L in sorted(lines, key=lambda L: (L["bbox"].y0 + L["bbox"].y1) / 2):
+        yc = (L["bbox"].y0 + L["bbox"].y1) / 2
+        if rows and abs(rows[-1]["yc"] - yc) < 3:
+            rows[-1]["lines"].append(L)
+        else:
+            rows.append({"yc": yc, "lines": [L]})
+    for r in rows:
+        r["cells"] = sorted([c for L in r["lines"] for c in span_cells(L)], key=lambda c: c[0])
+        r["rect"] = pymupdf.Rect(r["lines"][0]["bbox"])
+        for L in r["lines"]:
+            r["rect"] |= L["bbox"]
+
+    def prose(r):
+        multi = [c[1].strip() for c in r["cells"] if len(c[1].split()) >= 3]
+        return bool(multi) and sum(1 for t in multi if t[:1].islower()) > 0.3 * len(multi)
+
+    found, i = [], 0
+    while i < len(rows):
+        if len(rows[i]["cells"]) < 3 or prose(rows[i]):
+            i += 1; continue
+        group = [rows[i]]
+        cols = _merge_iv([(c[0], c[2]) for c in rows[i]["cells"]])
+        j = i + 1
+        while j < len(rows):
+            r = rows[j]
+            if r["rect"].y0 - group[-1]["rect"].y1 >= body * 1.5 or prose(r):
+                break
+            hit = sum(1 for c in r["cells"] if any(_ov(c[0], c[2], a, b) > 0 for a, b in cols))
+            if len(r["cells"]) >= 2 and hit >= min(3, len(r["cells"])):
+                group.append(r)
+                cols = _merge_iv(cols + [(c[0], c[2]) for c in r["cells"]])
+                j += 1
+            else:
+                break
+        cols = _columns_by_coverage(group) or cols
+        if len(group) < 3 or len(cols) < 3:
+            i += 1; continue
+        lens = [len(c[1].strip()) for g in group for c in g["cells"]]
+        if sum(lens) / len(lens) > 30 or sum(1 for x in lens if x > 60) > 0.2 * len(lens) or max(lens) > 90:
+            i += 1; continue                             # long running text in columns, not a data table
+        # leading text-only rows of a numeric table are header rows
+        numf = lambda g: sum(1 for c in g["cells"] if re.fullmatch(r"[\d.,\u2013\u2212\-+\u00d7%()\s]+", c[1].strip())) / max(1, len(g["cells"]))
+        inner = []
+        while len(group) > 2 and numf(group[0]) < 0.3 and any(numf(g) >= 0.5 for g in group[1:]):
+            inner.append(group.pop(0))
+        ncol = len(cols)
+
+        def col_of(c):
+            return max(range(ncol), key=lambda k: _ov(c[0], c[2], *cols[k]) or -abs((c[0] + c[2]) / 2 - sum(cols[k]) / 2))
+        body_rows = []
+        for g in group:
+            row = [""] * ncol
+            for c in g["cells"]:
+                k = col_of(c)
+                row[k] = (row[k] + " " + c[1]).strip()
+            body_rows.append(row)
+        # continuation lines: a row with only 1-2 cells directly under a full row continues its cells
+        merged_rows = []
+        for g, row in zip(group, body_rows):
+            filled = sum(1 for c in row if c)
+            if merged_rows and filled <= 2 and filled < ncol - 1 and not row[0] and \
+                    g["rect"].y0 - merged_rows[-1][1].y1 < body * 0.6:
+                prev = merged_rows[-1][0]
+                for k in range(ncol):
+                    if row[k]:
+                        prev[k] = (prev[k] + " " + row[k]).strip()
+                merged_rows[-1] = (prev, merged_rows[-1][1] | g["rect"])
+            else:
+                merged_rows.append((row, pymupdf.Rect(g["rect"])))
+        body_rows = [r for r, _ in merged_rows]
+        refnums = sum(1 for r in body_rows for c in r if re.fullmatch(r"\[\d+\]", c))
+        if len(body_rows) < 3 or refnums >= 2 or max(len(c) for r in body_rows for c in r) > 150:
+            i += 1; continue                             # two-column reference list / wrapped prose, not a table
+        rect = pymupdf.Rect(group[0]["rect"])
+        for g in group:
+            rect |= g["rect"]
+        for g in inner:
+            rect |= g["rect"]
+        # header rows above
+        hrows, top = [], rect.y0
+        for r in reversed(rows[max(0, i - 6):i]):
+            if not (-body * 1.6 <= top - r["rect"].y1 < body * 1.6):
+                break
+            c0 = r["cells"]
+            if (len(c0) == 1 and (c0[0][2] - c0[0][0]) > 0.5 * rect.width) or re.match(r"^\s*table\s+\d+", c0[0][1], re.I) \
+                    or prose(r):
+                break
+            hrows.insert(0, r)
+            rect |= r["rect"]
+            top = r["rect"].y0
+        hrows = hrows + inner
+        merged_h = []
+        for r in hrows:
+            if merged_h and r["rect"].y0 < merged_h[-1]["rect"].y1 - 1:
+                m = merged_h[-1]
+                merged_h[-1] = {"yc": m["yc"], "lines": m["lines"] + r["lines"],
+                                "cells": sorted(m["cells"] + r["cells"], key=lambda c: c[0]), "rect": m["rect"] | r["rect"]}
+            else:
+                merged_h.append(r)
+        hrows = merged_h
+        hspans = _header_spans(hrows, cols, hrules) if hrows else None
+        found.append((rect, body_rows, hspans))
+        i = j
+    return found
+
+
+def _columns_by_coverage(group):
+    """Column boundaries where most rows have no text (tolerates a few cells that run into the next column)."""
+    xs = [(c[0], c[2]) for g in group for c in g["cells"]]
+    if not xs:
+        return None
+    x0, x1 = int(min(a for a, _ in xs)), int(max(b for _, b in xs)) + 1
+    n = len(group)
+    cov = [0] * (x1 - x0 + 1)
+    for g in group:
+        seen = set()
+        for a, b, in [(c[0], c[2]) for c in g["cells"]]:
+            for x in range(int(a), int(b) + 1):
+                seen.add(x)
+        for x in seen:
+            cov[x - x0] += 1
+    cols, start, gap = [], None, 0
+    for i, c in enumerate(cov):
+        busy = c > 0.25 * n
+        if busy:
+            if start is None:
+                start = i
+            gap = 0
+            end = i
+        elif start is not None:
+            gap += 1
+            if gap >= 3:
+                cols.append([start + x0, end + x0]); start = None; gap = 0
+    if start is not None:
+        cols.append([start + x0, end + x0])
+    return cols if len(cols) >= 3 else None
+
+
+def _header_spans(hrows, cols, hrules=()):
+    """Header rows -> [[(text, first_col, colspan), ...], ...], wrapped rows merged."""
+    ncol = len(cols)
+    centers = [(a + b) / 2 for a, b in cols]
+    out = []
+    for ri, r in enumerate(hrows):
+        cells = r["cells"]
+        row = []
+        lower_has_more = any(len(h["cells"]) > len(cells) for h in hrows[ri + 1:]) or len(cells) < ncol - 1
+        for ci, (x0, txt, x1, *_y) in enumerate(cells):
+            cov = [k for k in range(ncol) if _ov(x0, x1, *cols[k]) > 0.3 * (cols[k][1] - cols[k][0])
+                   or x0 <= centers[k] <= x1]
+            # a rule drawn just under the label marks exactly the grouped columns
+            rule = next((h for h in hrules if 0 <= h.y0 - r["rect"].y1 < 6 and h.x0 - 2 <= (x0 + x1) / 2 <= h.x1 + 2
+                         and h.width < 0.9 * (cols[-1][1] - cols[0][0])), None)
+            if rule is not None:
+                cov = [k for k in range(ncol) if rule.x0 - 3 <= centers[k] <= rule.x1 + 3] or cov
+            elif lower_has_more and len(cells) > 1:
+                # group label: take the columns nearer to it than to its neighbouring labels
+                mids = [(c[0] + c[2]) / 2 for c in cells]
+                me = mids[ci]
+                lo = (mids[ci - 1] + me) / 2 if ci > 0 else x0 - (cols[0][1] - cols[0][0])
+                hi = (mids[ci + 1] + me) / 2 if ci + 1 < len(cells) else 1e9
+                cov = [k for k in range(ncol) if lo <= centers[k] < hi and centers[k] >= x0 - 0.6 * (cols[k][1] - cols[k][0])] or cov
+            if not cov:
+                cov = [min(range(ncol), key=lambda k: abs(centers[k] - (x0 + x1) / 2))]
+            words = txt.split()
+            y = cells[ci][3] if len(cells[ci]) > 3 else 0
+            stacked = any(o is not cells[ci] and len(o) > 3 and o[3] < y - 2 and
+                          (len(cov) > 1 and _ov(o[0], o[2], *cols[cov[1]]) > 0) for o in cells)
+            if len(words) == 2 and len(cov) == 2 and rule is None and (len(hrows) > 1 or stacked):
+                row.append([words[0], cov[0], 1, y]); row.append([words[1], cov[1], 1, y])
+                continue
+            row.append([txt.strip(), cov[0], cov[-1] - cov[0] + 1, y])
+        # several labels landing in the same column of one row (stacked header text) read top to bottom
+        byk = {}
+        for t, k, sp, y in sorted(row, key=lambda v: (v[1], v[3])):
+            if k in byk and sp == 1 and byk[k][2] == 1:
+                byk[k][0] = byk[k][0] + " " + t
+            elif k not in byk:
+                byk[k] = [t, k, sp]
+        row = sorted(byk.values(), key=lambda v: v[1])
+        out.append(row)
+    # group-label rows: a label reaches to where the next label starts
+    for row in out:
+        if len(row) < ncol and len(row) > 1:
+            for a, b2 in zip(row, row[1:]):
+                if a[1] + a[2] < b2[1]:
+                    a[2] = b2[1] - a[1]
+    merged = []
+    for row in out:
+        sig = [(k, sp) for _, k, sp in row]
+        if merged:
+            prev = merged[-1]
+            psig = [(k, sp) for _, k, sp in prev]
+            if sig == psig or set(sig) <= set(psig) or (all(sp == 1 for _, _, sp in row) and all(sp == 1 for _, _, sp in prev)):
+                byk = {k: list(v) for v in prev for k in [v[1]]}
+                for t, k, sp in row:
+                    if k in byk:
+                        byk[k][0] = (byk[k][0] + " " + t).strip()
+                    else:
+                        byk[k] = [t, k, sp]
+                merged[-1] = sorted(byk.values(), key=lambda v: v[1])
+                continue
+        merged.append(row)
+    return [[tuple(c) for c in row] for row in merged]
+
+
+# ------------------------------------------------------------------ structure passes
+def _place_asides(blocks, pageno, ordered, margin_items):
+    """Move this page's margin notes right after the main block that starts closest above them."""
+    page_idx = [k for k, b in enumerate(blocks) if b.page == pageno]
+    if not page_idx:
+        return
+    asides = [blocks[k] for k in page_idx if blocks[k].kind == "aside"]
+    seq = [blocks[k] for k in page_idx if blocks[k].kind != "aside"]
+    for a in sorted(asides, key=lambda a: a.y):
+        idx = 0
+        for k, b in enumerate(seq):
+            if b.kind != "aside" and getattr(b, "y", 0) <= a.y + 4:
+                idx = k + 1
+            elif b.kind == "aside" and b.y <= a.y:
+                idx = k + 1
+        seq.insert(idx, a)
+    first = page_idx[0]
+    rest = [b for k, b in enumerate(blocks) if k not in set(page_idx)]
+    blocks[:] = rest[:first] + seq + rest[first:]
+
+
+def _classify_headings(blocks, body):
+    cands = []
+    for b in blocks:
+        if b.kind != "para":
+            continue
+        size = getattr(b, "level_size", body)
+        t = b.text
+        if len(t) > 110 or len(t) < 2 or t.endswith((".", ",", ";")) and size < body + 2:
+            continue
+        nlines = getattr(b, "nlines", 1)
+        caps = sum(c.isupper() for c in t if c.isalpha()) > 0.9 * max(1, sum(c.isalpha() for c in t))
+        if (size >= body + 1.4
+                or (size >= body + 0.6 and nlines <= 2)
+                or (getattr(b, "allbold", False) and nlines == 1 and len(t) < 80 and not t.endswith(":"))
+                or (caps and nlines == 1 and 2 <= len(t.split()) <= 9 and len(t) < 70 and not re.search(r"\d{3}", t))
+                or (nlines == 1 and len(t) < 80 and re.match(r"^\d+(\.\d+)+\.?\s+[A-Z][^.]*$", t))):
+            cands.append((b, round(size * 2) / 2 + (0.25 if getattr(b, "allbold", False) else 0)))
+    sizes = sorted({s for _, s in cands}, reverse=True)
+    level = {s: min(i + 1, 4) for i, s in enumerate(sizes)}
+    for b, s in cands:
+        b.kind = "heading"
+        b.level = level[s]
+    # normalize: one H1 (the first/largest), no skipped levels, same rank -> same level within a run
+    prev, assigned, seen_h1 = 0, {}, False
+    for b in blocks:
+        if b.kind != "heading":
+            continue
+        rank = b.level
+        if not seen_h1:
+            b.level, seen_h1, prev = 1, True, 1
+            assigned = {rank: 1}
+            continue
+        if rank in assigned:
+            lvl = max(2, assigned[rank])                     # one H1 per document; same-rank peers become H2
+        else:
+            lvl = max(2, min(rank, prev + 1))
+        assigned = {r: l for r, l in assigned.items() if r < rank}
+        assigned[rank] = lvl
+        b.level = lvl
+        prev = lvl
+    # style consistency: when section titles are ALL CAPS, an ALL-CAPS title at nearly the same size is a peer
+    def caps(t):
+        a = [c for c in re.sub("<[^>]+>", "", t) if c.isalpha()]
+        return bool(a) and sum(c.isupper() for c in a) > 0.9 * len(a)
+    h2 = [b for b in blocks if b.kind == "heading" and b.level == 2]
+    if len(h2) >= 3 and sum(caps(b.text) for b in h2) >= 0.7 * len(h2):
+        sz = sorted(getattr(b, "level_size", body) for b in h2)[len(h2) // 2]
+        for b in blocks:
+            if b.kind == "heading" and b.level > 2 and caps(b.text) and abs(getattr(b, "level_size", body) - sz) <= 1.2:
+                b.level = 2
+    return blocks
+
+
+def _group_lists(blocks):
+    out = []
+    for b in blocks:
+        if b.kind == "listitem":
+            if out and out[-1].kind == "list" and out[-1].page in (b.page, b.page - 1) and out[-1].ordered == b.ordered:
+                out[-1].items.append(b.html or html.escape(b.text))
+            else:
+                out.append(Block("list", items=[b.html or html.escape(b.text)], ordered=b.ordered, page=b.page))
+        else:
+            out.append(b)
+    return out
+
+
+_NOTE_CUE = re.compile(r"^\s*(\*|†|‡|§|\d{1,2}\s|E-mail|https?:|©|\d{4}-\d{3}[\dX]/|Received|Available online)")
+
+
+def _join_across_footnotes(blocks):
+    """A paragraph that breaks at the bottom of a column (often mid-word, 'driv-') continues after the
+    footnotes printed there ('ing forces...'). Join the two halves and put the notes after the paragraph."""
+    out = list(blocks)
+    i = 0
+    while i < len(out):
+        a = out[i]
+        ta = (a.text or "").rstrip()
+        if a.kind == "para" and ta and not ta.endswith((".", "!", "?", ":", ";", '"', "”", ")")):
+            for k in range(i + 2, min(i + 7, len(out))):
+                b = out[k]
+                mid = out[i + 1:k]
+                if not all(x.kind == "para" and x.text and len(x.text) < 600 for x in mid) or \
+                        not any(_NOTE_CUE.match(x.text) for x in mid):
+                    if not all(x.kind == "para" for x in mid):
+                        break
+                    continue
+                if b.kind == "para" and b.text and b.page in (a.page, a.page + 1) and re.match(r"[a-z]", b.text) \
+                        and not _NOTE_CUE.match(b.text):
+                    w1 = re.findall(r"(\w+)-$", ta)
+                    w2 = re.match(r"\w+", b.text).group(0)
+                    if w1 and not _keep_hyphen(w1[0], w2):
+                        a.text = ta[:-1] + b.text                         # driv- + ing -> driving
+                        if a.html and b.html:
+                            a.html = re.sub(r"-\s*((?:</[a-z]+>)*)\s*$", r"\1", a.html.rstrip()) + b.html
+                    elif w1:
+                        a.text = ta + b.text
+                        if a.html and b.html:
+                            a.html = a.html.rstrip() + b.html
+                    else:
+                        a.text = ta + " " + b.text
+                        if a.html and b.html:
+                            a.html = a.html.rstrip() + " " + b.html
+                    out = out[:i + 1] + mid + out[k + 1:]           # the notes follow the paragraph
+                    break
+        i += 1
+    return out
+
+
+def _continue_refs(blocks):
+    """A reference whose last line was pushed into a new paragraph (e.g., by a stacked sub/superscript
+    such as UO2 2+) is joined back onto its list item."""
+    out = []
+    for b in blocks:
+        prev = out[-1] if out else None
+        if b.kind == "para" and prev is not None and prev.kind == "list" and prev.items and \
+                re.match(r"^\s*(?:<[^>]+>)*\s*\[\d+\]", prev.items[0]) and \
+                not re.search(r"[.)]\s*(?:</a>)?\s*$", re.sub(r"<(?!/a)[^>]+>", "", prev.items[-1])) and \
+                not re.match(r"^\s*\[\d+\]", b.text or "") and b.page in (prev.page, prev.page + 1):
+            last = prev.items[-1]
+            cont = b.html or html.escape(b.text)
+            m = re.match(r"^\s*(\d)\s+", cont)
+            if m and re.search(r"<sup>[^<]*</sup>\s*$", last):     # stacked subscript: UO<sup>2+</sup> + "2" -> UO<sub>2</sub><sup>2+</sup>
+                last = re.sub(r"(<sup>[^<]*</sup>)\s*$", f"<sub>{m.group(1)}</sub>\\1", last)
+                cont = cont[m.end():]
+            prev.items[-1] = last.rstrip() + " " + cont
+            continue
+        out.append(b)
+    return out
+
+
+def _rejoin_split_words(blocks):
+    """Rejoin words that letter-spacing split in two ('h omepage' -> 'homepage'): only when the joined form is a
+    dictionary word and one of the pieces is not."""
+    from .audit import _SPELL
+
+    def fix(t):
+        def j(m):
+            a, b = m.group(1), m.group(2)
+            w = (a + b).lower()
+            if w in _SPELL and (b.lower() not in _SPELL or (len(a) > 1 and a.lower() not in _SPELL)):
+                return a + b
+            return m.group(0)
+        # text nodes only, never inside tags or URLs
+        return re.sub(r"(?<![\w/.:-])([A-Za-z]{1,12}) ([a-z]{2,15})(?![\w/.-])", j, t)
+
+    def fix_html(h):
+        return re.sub(r">([^<]+)<", lambda m: ">" + fix(m.group(1)) + "<", ">" + h + "<")[1:-1]
+    for b in blocks:
+        if b.kind in ("para", "heading") and b.text:
+            b.text = fix(b.text)
+            if b.html:
+                b.html = fix_html(b.html)
+        elif b.kind == "list":
+            b.items = [fix_html(x) for x in b.items]
+    return blocks
+
+
+def _drop_toc_leaders(blocks):
+    """Collapse dot-leader table-of-contents lines into a single TOC list."""
+    out = []
+    for b in blocks:
+        if b.kind == "para" and re.search(r"\.{6,}\s*\d+\s*$", b.text):
+            entries = [f"{lab.strip()} – page {num}" for lab, num in
+                       re.findall(r"(.+?)\s*\.{4,}\s*(\d+)\s*", b.text)] or [re.sub(r"\s*\.{4,}\s*", " – page ", b.text)]
+            if out and out[-1].kind == "toc":
+                out[-1].items.extend(entries)
+            else:
+                out.append(Block("toc", items=entries, page=b.page))
+        else:
+            out.append(b)
+    return out
+
+
+def _ruled_tables(ppage):
+    """pdfplumber tables using only thin rules (ignores cell shading / highlight boxes)."""
+    thin = [r for r in ppage.rects if r["width"] < 2.5 or r["height"] < 2.5]
+    v = [e for r in thin for e in pdfplumber.utils.rect_to_edges(r) if e["orientation"] == "v"]
+    h = [e for r in thin for e in pdfplumber.utils.rect_to_edges(r) if e["orientation"] == "h"]
+    v += [e for e in ppage.edges if e["object_type"] == "line" and e["orientation"] == "v"]
+    h += [e for e in ppage.edges if e["object_type"] == "line" and e["orientation"] == "h"]
+    if len(v) < 2 or len(h) < 2:
+        return []
+    try:
+        return ppage.find_tables({"vertical_strategy": "explicit", "horizontal_strategy": "explicit",
+                                  "explicit_vertical_lines": v, "explicit_horizontal_lines": h,
+                                  "snap_tolerance": 3, "join_tolerance": 3})
+    except Exception:
+        return []
+
+
+def _cell_html(lines, rect, links, hl_rects):
+    inside = [L for L in lines
+              if pymupdf.Point((L["bbox"].x0 + L["bbox"].x1) / 2, (L["bbox"].y0 + L["bbox"].y1) / 2) in rect]
+    inside.sort(key=lambda L: (round(L["bbox"].y0), L["bbox"].x0))
+    paras, items, out = [], [], []
+    prev = None
+    cur = None
+    pending = False
+    for L in inside:
+        h, t = _line_html(L, links, hl_rects)
+        if re.fullmatch(rf"\s*[{re.escape(BULLETS)}]\s*", L["text"]):
+            pending = True; continue
+        is_b = pending or re.match(rf"^\s*[{re.escape(BULLETS)}]\s+", L["text"])
+        h = re.sub(rf"^\s*(?:<[^>]+>)*\s*[{re.escape(BULLETS)}]\s*(?:</[^>]+>)*\s*", "", h) if is_b else h
+        gap = L["bbox"].y0 - prev["bbox"].y1 if prev else 0
+        if is_b:
+            cur = ["li", h]; out.append(cur)
+        elif cur is not None and gap < 6 and not (cur[0] == "li" and L["bbox"].x0 < prev["bbox"].x0 - 4):
+            cur[1] = _join_html(cur[1], h)
+        else:
+            cur = ["p", h]; out.append(cur)
+        pending = False
+        prev = L
+    html_out, k = "", 0
+    while k < len(out):
+        if out[k][0] == "li":
+            lis = []
+            while k < len(out) and out[k][0] == "li":
+                lis.append(f"<li>{out[k][1]}</li>"); k += 1
+            html_out += "<ul>" + "".join(lis) + "</ul>"
+        else:
+            html_out += (f"<p>{out[k][1]}</p>" if len(out) > 1 else out[k][1]); k += 1
+    return html_out
+
+
+def _join_html(a, b):
+    """Join two wrapped lines of inline HTML, resolving a line-end hyphen."""
+    ta = re.sub("<[^>]+>", "", a).rstrip()
+    tb = re.sub("<[^>]+>", "", b).lstrip()
+    m_h = re.search(r"([A-Za-z0-9]+)-$", ta)
+    m_n = re.match(r"([A-Za-z0-9]+)", tb)
+    if m_h and m_n:
+        keep = True if not m_n.group(1)[0].islower() else _keep_hyphen(m_h.group(1), m_n.group(1))
+        return re.sub(r"-((?:</[a-z]+>)*)\s*$", ("-" if keep else "") + r"\1", a.rstrip()) + b.lstrip()
+    return a + " " + b
+
+
+def _cells_bold(lines, rects):
+    spans = [s for L in lines for s in L["spans"] if s["text"].strip()
+             and any(pymupdf.Point((s["bbox"][0] + s["bbox"][2]) / 2, (s["bbox"][1] + s["bbox"][3]) / 2) in r for r in rects)]
+    return bool(spans) and all(is_bold(s) for s in spans)
+
+
+DISPOSITIONS = []
+
+
+def _merge_split_tables(blocks):
+    out = []
+    for b in blocks:
+        prev = out[-1] if out else None
+        if (b.kind == "table" and prev is not None and prev.kind == "table"
+                and b.page == getattr(prev, "last_page", prev.page) + 1 and len(b.rows[0]) == len(prev.rows[0])):
+            rows = b.rows
+            strip = lambda r: [re.sub("<[^>]+>", "", c or "").strip().lower() for c in r]
+            if prev.header_rows and strip(rows[0]) == strip(prev.rows[0]):
+                DISPOSITIONS.append({"category": "table header row repeated after a page break",
+                                     "text": " ".join(re.sub("<[^>]+>", " ", html.unescape(c or "")) for c in rows[0]),
+                                     "page": b.page})
+                rows = rows[1:]                         # repeated header row
+            if rows and not strip(rows[0])[0] and prev.rows:
+                last = prev.rows[-1]                    # a cell that broke across the page
+                prev.rows[-1] = [((a or "") + " " + (c or "")).strip() for a, c in zip(last, rows[0])]
+                rows = rows[1:]
+            prev.rows.extend(rows)
+            prev.last_page = b.page
+            prev.continued = getattr(prev, "continued", 1) + 1
+            continue
+        out.append(b)
+    return out
+
+
+def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=()):
+    """Join line pieces that share a baseline and are separated by a small gap (e.g. around an inline icon)."""
+    def in_table(L):
+        c = pymupdf.Point((L["bbox"].x0 + L["bbox"].x1) / 2, (L["bbox"].y0 + L["bbox"].y1) / 2)
+        return any(c in tr for tr in table_rects)
+    keep = [L for L in lines if in_table(L) or (margin_mode and L["bbox"].x0 > 0.74 * W)]
+    free = sorted([L for L in lines if L not in keep],
+                  key=lambda L: (round((L["bbox"].y0 + L["bbox"].y1) / 2), L["bbox"].x0))
+    out = []
+    for L in free:
+        if out:
+            A = out[-1]
+            ya, yb = (A["bbox"].y0 + A["bbox"].y1) / 2, (L["bbox"].y0 + L["bbox"].y1) / 2
+            gap = L["bbox"].x0 - A["bbox"].x1
+            size = max((s["size"] for s in A["spans"]), default=10)
+            icon_between = any(r.x0 >= A["bbox"].x1 - 2 and r.x1 <= L["bbox"].x0 + 2 and abs((r.y0 + r.y1) / 2 - ya) < size
+                               for r in small_imgs)
+            if abs(ya - yb) < 3 and -1 <= gap and (gap < 1.3 * size or (icon_between and gap < 90)):
+                A = dict(A)
+                last = dict(A["spans"][-1])
+                if not last["text"].endswith(" ") and not L["spans"][0]["text"].startswith(" ") and gap > 0.1 * size:
+                    last["text"] = last["text"] + " "
+                A["spans"] = A["spans"][:-1] + [last] + L["spans"]
+                A["text"] = A["text"] + " " + L["text"]
+                A["bbox"] = pymupdf.Rect(A["bbox"]) | L["bbox"]
+                out[-1] = A
+                continue
+        out.append(L)
+    return out + keep
+
+
+GRADE = re.compile(r"^[A-F][+\-\u2013]?$")
+
+
+def _fix_headerless_tables(blocks):
+    """Data tables need header cells. Grade-scale grids (A | 93-100 | A- | 90-<93 ...) are reshaped into
+    a two-column table with headers; other header-less tables get row headers and a review flag."""
+    for b in blocks:
+        if b.kind != "table" or b.header_rows:
+            continue
+        txt = lambda c: re.sub("<[^>]+>", "", c or "").strip()
+        cells = [[txt(c) for c in r if txt(c)] for r in b.rows]
+        flat = [c for r in cells for c in r]
+        labels = flat[0::2]
+        if flat and len(flat) % 2 == 0 and all(GRADE.match(x) for x in labels) and \
+                all(re.search(r"\d", x) for x in flat[1::2]):
+            # keep the grid exactly as printed; each grade label becomes the header of the score beside it
+            b.pair_headers = True
+            b.review_note = "Grade-scale grid: each grade is marked as the header for the score next to it."
+        else:
+            b.row_headers = True
+            b.needs_review = True
+            b.review_note = "Table had no header row; first column marked as row headers. Verify."
+    return blocks
+
+
+def _label_value_groups(blocks):
+    """Runs of >=3 (short heading + short values) on one page, e.g. a cover sidebar
+    (Product / Level / Authors ...), become a definition list instead of a stack of headings."""
+    out, i = [], 0
+    while i < len(blocks):
+        groups, j = [], i
+        while j < len(blocks) and blocks[j].kind == "heading" and blocks[j].level >= 2 and len(blocks[j].text) <= 25:
+            vals, k = [], j + 1
+            while k < len(blocks) and blocks[k].kind == "para" and len(blocks[k].text) <= 60 and blocks[k].page == blocks[j].page:
+                vals.append(blocks[k].html or html.escape(blocks[k].text)); k += 1
+            if not vals or k - j > 4:
+                break
+            groups.append((re.sub("<[^>]+>", "", blocks[j].text).strip(), vals))
+            j = k
+        if len(groups) >= 3:
+            dl = Block("dl", items=groups, page=blocks[i].page)
+            out.append(dl)
+            i = j
+        else:
+            out.append(blocks[i]); i += 1
+    return out
+
+
+def _find_equations(page, lines, body):
+    """Numbered display equations: a "(n)" line at a column's right edge plus the indented/math lines
+    around it. Returns (items, consumed line ids)."""
+    W = page.rect.width
+    items, used = [], set()
+    # an equation number sharing a line with math: split it off when separated by a wide gap
+    extra = []
+    for L in lines:
+        sp = [s for s in L["spans"] if s["text"].strip()]
+        if len(sp) >= 2 and re.fullmatch(r"\(\d{1,3}[a-z]?\)", sp[-1]["text"].strip()) \
+                and sp[-1]["bbox"][0] - sp[-2]["bbox"][2] > 3 * body:
+            N = {"bbox": pymupdf.Rect(sp[-1]["bbox"]), "spans": [sp[-1]], "text": sp[-1]["text"].strip(), "block": L["block"]}
+            L["spans"] = [s for s in L["spans"] if s is not sp[-1]]
+            L["text"] = "".join(s["text"] for s in L["spans"])
+            L["bbox"] = pymupdf.Rect(L["spans"][0]["bbox"])
+            for s in L["spans"]:
+                L["bbox"] |= s["bbox"]
+            extra.append(N)
+    lines = lines + extra
+    nums = [L for L in lines if re.fullmatch(r"\(\d{1,3}[a-z]?\)", _clean(L["text"]))]
+    for N in nums:
+        right_col = (N["bbox"].x0 + N["bbox"].x1) / 2 > W / 2
+        col_lines = [L for L in lines if ((L["bbox"].x0 + L["bbox"].x1) / 2 > W / 2) == right_col
+                     and (L["bbox"].x1 < W / 2 + 12 if not right_col else L["bbox"].x0 > W / 2 - 12)]
+        if not col_lines:
+            continue
+        cx0 = min(L["bbox"].x0 for L in col_lines)
+        cx1 = max(L["bbox"].x1 for L in col_lines)
+        cw = cx1 - cx0
+
+        prose_blocks = {L["block"] for L in col_lines if L["bbox"].width > 0.7 * cw}
+
+        def mathy(L):
+            return L is not N and L["bbox"].width < 0.7 * cw and L["block"] not in prose_blocks \
+                and not re.fullmatch(r"\(\d{1,3}[a-z]?\)", _clean(L["text"]))
+
+        seq = col_lines
+        band = [L for L in col_lines if mathy(L) and L["bbox"].y1 > N["bbox"].y0 - 2.5 * body
+                and L["bbox"].y0 < N["bbox"].y1 + 2.5 * body]
+        if not band:
+            continue
+        rect = pymupdf.Rect(N["bbox"])
+        for L in band:
+            rect |= L["bbox"]
+        for _ in range(2):                              # pull in stacked parts (numerator, limits, operator)
+            grow = pymupdf.Rect(rect.x0 - 2, rect.y0 - 1.2 * body, rect.x1 + 2, rect.y1 + 1.2 * body)
+            for L in seq:
+                if L not in band and L["bbox"].intersects(grow) and mathy(L):
+                    band.append(L); rect |= L["bbox"]
+        band.append(N)
+        body_rect = pymupdf.Rect(rect.x0 - 2, rect.y0 - 2, N["bbox"].x0 - 4, rect.y1 + 2)
+        if body_rect.width < 10 or body_rect.height < 5:
+            continue
+        png = page.get_pixmap(clip=body_rect, dpi=220, alpha=False).tobytes("png")
+        lin = " ".join(_clean(L["text"]) for L in band if L is not N)
+        num = _clean(N["text"]).strip("()")
+        items.append(Item("equation", rect, 0, {"png": png, "num": num, "text": lin}))
+        used |= {id(L) for L in band}
+    return items, used, extra
+
+
+def _captions(blocks):
+    """'Fig. N.' paragraphs become the caption of the nearest figure on the page;
+    'Table N' (+ its caption text) becomes the caption of the next table."""
+    out = []
+    i = 0
+    while i < len(blocks):
+        b = blocks[i]
+        t = b.text or ""
+        if b.kind == "para" and re.match(r"^(fig\.?|figure)\s*\d+", t, re.I):
+            # nearest figure on same page without a caption, prefer the one before
+            cand = [x for x in out[::-1] if x.kind == "figure" and x.page == b.page and not x.caption]
+            if not cand:
+                cand = [x for x in blocks[i + 1:] if x.kind == "figure" and x.page == b.page and not x.caption]
+            if cand:
+                cand[0].caption = t
+                cand[0].caption_html = b.html
+                i += 1
+                continue
+        m = re.match(r"^table\s+(\d+)\b\.?\s*(.*)$", t, re.I) if b.kind in ("para", "heading") else None
+        if m:
+            cap = t
+            j = i + 1
+            if not m.group(2) and j < len(blocks) and blocks[j].kind == "para":
+                cap = f"{t.strip()} {blocks[j].text}"          # join as printed: no punctuation added
+                j += 1
+            nxt = next((x for x in blocks[j:j + 3] if x.kind == "table"), None)
+            if nxt is not None:
+                nxt.caption = cap
+                i = j
+                continue
+        out.append(b)
+        i += 1
+    return out
+
+
+def _segment(word):
+    """Split a run-together word into dictionary words (for letter-spaced headings)."""
+    from .audit import _SPELL
+    n = len(word)
+    best = [None] * (n + 1)
+    best[0] = []
+    for e in range(1, n + 1):
+        for st in range(max(0, e - 20), e):
+            if best[st] is not None and (word[st:e].lower() in _SPELL or e - st == 1 and word[st:e] in "aI"):
+                cand = best[st] + [word[st:e]]
+                if best[e] is None or len(cand) < len(best[e]):
+                    best[e] = cand
+    return " ".join(best[n]) if best[n] else word
+
+
+def _letterspaced(blocks):
+    for b in blocks:
+        if b.kind in ("para", "heading") and re.fullmatch(r"(?:\S ){3,}\S", (b.text or "").strip()):
+            b.text = _segment(b.text.replace(" ", ""))
+            b.html = html.escape(b.text)
+            b.letterspaced = True
+    return blocks
+
+
+def _toc_headings(blocks, toc):
+    """Use the PDF's own bookmark outline as the authority for section headings."""
+    if not toc:
+        return blocks
+    key = lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower())
+    tk = {key(t): lvl for lvl, t, _ in toc if key(t)}
+    seen_levels = {}
+    i = 0
+    while i < len(blocks):
+        b = blocks[i]
+        if b.kind in ("para", "heading") and key(b.text) not in tk:
+            run, acc = [b], key(b.text)
+            k2 = i + 1
+            while k2 < len(blocks) and len(run) < 4 and any(t.startswith(acc) for t in tk) and acc:
+                nb = blocks[k2]
+                if nb.kind == "figure":
+                    k2 += 1; continue
+                if nb.kind not in ("para", "heading"):
+                    break
+                run.append(nb); acc += key(nb.text)
+                k2 += 1
+                if acc in tk:
+                    b.text = " ".join(x.text for x in run if x.kind != "figure")
+                    b.html = html.escape(b.text)
+                    for x in run[1:]:
+                        x.kind = "_drop"
+                    break
+        i += 1
+    blocks[:] = [b for b in blocks if b.kind != "_drop"]
+    for b in blocks:
+        if b.kind not in ("para", "heading", "list"):
+            continue
+        txt = b.text if b.kind != "list" else re.sub("<[^>]+>", "", b.items[0]) if len(b.items) == 1 else ""
+        k = key(txt)
+        if k in tk:
+            b.kind, b.level = "heading", tk[k]
+            if not b.text:
+                b.text = txt
+            b.html = b.html or html.escape(txt)
+            seen_levels[k] = tk[k]
+    cur = 1
+    for b in blocks:
+        if b.kind != "heading":
+            continue
+        k = key(b.text)
+        if k in tk:
+            cur = b.level
+            continue
+        if re.match(r"^\d+\.\d+\.?\s", b.text or "") or getattr(b, "letterspaced", False):
+            b.level = min(cur + 1, 6)                  # numbered subsection under the current section
+        else:
+            b.kind = "para"                             # banner/author lines etc. are not sections
+    return blocks
+
+
+def _join_rules(rects):
+    """Join horizontal rule segments drawn piecewise (one per column) into whole rules."""
+    out = []
+    for r in sorted(rects, key=lambda r: (round(r.y0, 1), r.x0)):
+        if out and abs(out[-1].y0 - r.y0) < 0.6 and r.x0 - out[-1].x1 < 3:
+            out[-1] = out[-1] | r
+        else:
+            out.append(pymupdf.Rect(r))
+    return [r for r in out if r.width > 15]

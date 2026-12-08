@@ -1,0 +1,46 @@
+# Development
+
+## Layout
+
+| Path | What it does |
+|---|---|
+| `pdfa11y/pipeline.py` | One document end to end: audit → extract → alt text → render → verify → result JSON |
+| `pdfa11y/providers.py` | AI providers for alt text (none / Claude API / OpenAI-compatible). Add new ones here |
+| `webapp/main.py` | Routes: upload, job pages, review, report, AI log, downloads, preview |
+| `webapp/worker.py` | Background threads that run the engine in a subprocess per job, plus retention cleanup |
+| `webapp/jobs.py` | Job folders, review state (`review.json`), engine sidecars for rebuilds, review status |
+| `webapp/db.py` | SQLite job table |
+| `webapp/templates/` | Jinja templates (accessible markup: labels, error summary, live status) |
+
+A job's review lives in `data/jobs/<id>/review.json`. Saving the review writes the engine's sidecar files
+(`reviewed.alt.json`, `fixes.json`) into a new run folder and re-runs the engine, which never calls AI again for
+images that already have an entry. Approvals alone don't trigger a rebuild.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt && (cd tools && npm install)
+python -m pytest                                   # unit + end-to-end web app tests (generated PDF, ~10 s)
+SAMPLES_DIR=/path/to/samples python -m pytest tests/regression -v   # the six pilot samples (~10 min)
+```
+
+The regression suite asserts, for each sample: content check identical (single page, split set, PDF), zero axe
+violations, 320 px reflow, clean PDF re-audit with PDF/UA marker/title/language and alt on every figure, only
+advisory LMS findings, no AI requests, and no drift from `tests/regression/baseline.json`. After an intended
+change, re-run with `UPDATE_BASELINE=1` and review the baseline diff.
+
+The app's own accessibility check (needs the app running and one processed job):
+
+```bash
+uvicorn webapp.main:app --port 8000 &
+node tests/a11y/check_app_pages.js http://localhost:8000 <job_id> /tmp/a11y.json
+```
+
+## Rules for changes
+
+- **Content fidelity.** Never change a document's text unless an accessibility requirement needs it, and mark
+  every such change (`data-a11y="added"` or `data-a11y-original`) so `verify.content_check` can account for it.
+  See `docs/ENGINE.md`.
+- **Never commit PDFs.** Sample documents are copyrighted.
+- When Panorama flags something new, add the rule to `verify.lms_checks` and the fix to the renderer, then run
+  the regression suite.

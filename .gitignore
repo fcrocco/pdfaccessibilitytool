@@ -1,0 +1,14 @@
+# Course PDFs are copyrighted: never commit them. Keep samples outside the repository (see tests/regression).
+*.pdf
+# Uploaded documents, outputs and the job database
+data/
+# Secrets
+.env
+# Python / Node
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+tools/package-lock.json

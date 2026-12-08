@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field, job_table %}
+{% block content %}
+<h1>Upload a PDF</h1>
+<p>Upload a course PDF. The tool finds its accessibility problems, fixes them, and checks its own work. You then review the alt text (and, for scans, the text read from the page) before downloading an accessible HTML page and a tagged PDF.</p>
+{% set form = form or {} %}
+<form action="/upload" method="post" enctype="multipart/form-data" class="stack" novalidate>
+  {{ csrf_field(csrf) }}
+  {% set ferr = (errors | selectattr(0, 'equalto', 'file') | list) %}
+  <div class="field {% if ferr %}has-error{% endif %}">
+    <label for="file">PDF file</label>
+    <p class="hint" id="file-hint">Up to {{ settings.max_upload_mb }} MB. Scanned readings take a few minutes; other documents take about a minute.</p>
+    {% if ferr %}<p class="field-error" id="file-error"><span class="visually-hidden">Error:</span> {{ ferr[0][1] }}</p>{% endif %}
+    <input type="file" id="file" name="file" accept="application/pdf,.pdf" required aria-describedby="file-hint{% if ferr %} file-error{% endif %}" {% if ferr %}aria-invalid="true"{% endif %}>
+  </div>
+  <div class="field">
+    <label for="course">Course <span class="optional">(optional)</span></label>
+    <p class="hint" id="course-hint">For example, COM 110. Helps you find the document later.</p>
+    <input type="text" id="course" name="course" maxlength="100" autocomplete="off" aria-describedby="course-hint" value="{{ form.course or '' }}">
+  </div>
+  <div class="field">
+    <label for="submitter">Your name <span class="optional">(optional)</span></label>
+    <input type="text" id="submitter" name="submitter" maxlength="100" autocomplete="name" value="{{ form.submitter or '' }}">
+  </div>
+  {% if ai_available %}
+  <fieldset class="field">
+    <legend>AI-drafted alt text</legend>
+    <div class="checkbox">
+      <input type="checkbox" id="ai_allowed" name="ai_allowed" value="1" aria-describedby="ai-hint" {% if form.ai_allowed %}checked{% endif %}>
+      <label for="ai_allowed">Let AI draft alt text for this document's images</label>
+    </div>
+    <p class="hint" id="ai-hint">Leave this off for library-licensed readings (journal articles, e-book chapters) unless the license allows AI tools. When on, each image and the text around it is sent to {{ ai.provider }}{% if ai.model %} ({{ ai.model }}){% endif %}. Everything else stays on this server. Either way, a person approves every description.</p>
+  </fieldset>
+  {% else %}
+  <p class="hint">AI alt text is turned off on this server, so nothing leaves it. You'll write alt text for each image on the review screen.</p>
+  {% endif %}
+  <button type="submit" class="button">Upload and remediate</button>
+</form>
+
+{% if recent %}
+<h2>Recent documents</h2>
+{{ job_table(recent, "Your five most recent uploads") }}
+<p><a href="/jobs">See all documents</a></p>
+{% endif %}
+{% endblock %}

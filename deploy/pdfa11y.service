@@ -1,0 +1,20 @@
+[Unit]
+Description=PDF accessibility remediation pilot
+After=network.target
+
+[Service]
+User=pdfa11y
+Group=pdfa11y
+WorkingDirectory=/opt/pdfa11y
+EnvironmentFile=/etc/pdfa11y.env
+ExecStart=/opt/pdfa11y/.venv/bin/uvicorn webapp.main:app --host 127.0.0.1 --port 8000 --proxy-headers
+Restart=on-failure
+RestartSec=5
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/pdfa11y
+
+[Install]
+WantedBy=multi-user.target

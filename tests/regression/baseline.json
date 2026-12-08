@@ -1,0 +1,139 @@
+{
+ "castells": {
+  "blocks": {
+   "aside": 0,
+   "figure": 0,
+   "heading": 11,
+   "list": 1,
+   "para": 58,
+   "table": 0,
+   "toc": 0
+  },
+  "images": 0,
+  "issues_before": [
+   "bookmarks",
+   "heading-skip",
+   "image-of-text",
+   "poor-ocr",
+   "tags-on-bad-text"
+  ],
+  "kind": "scanned",
+  "original_tokens": 11135,
+  "parts": 5
+ },
+ "modest": {
+  "blocks": {
+   "aside": 0,
+   "figure": 0,
+   "heading": 3,
+   "list": 1,
+   "para": 48,
+   "table": 0,
+   "toc": 0
+  },
+  "images": 0,
+  "issues_before": [
+   "doc-lang",
+   "doc-title",
+   "image-of-text",
+   "no-text-layer",
+   "untagged"
+  ],
+  "kind": "scanned",
+  "original_tokens": 5433,
+  "parts": 3
+ },
+ "molliq": {
+  "blocks": {
+   "aside": 0,
+   "figure": 11,
+   "heading": 13,
+   "list": 1,
+   "para": 34,
+   "table": 3,
+   "toc": 0
+  },
+  "images": 14,
+  "issues_before": [
+   "contrast",
+   "doc-title",
+   "figure-alt",
+   "math-unstructured",
+   "symbol-mapping",
+   "tab-order",
+   "untagged"
+  ],
+  "kind": "born-digital",
+  "original_tokens": 11340,
+  "parts": 4
+ },
+ "sap_fi_ar": {
+  "blocks": {
+   "aside": 101,
+   "figure": 102,
+   "heading": 18,
+   "list": 7,
+   "para": 179,
+   "table": 1,
+   "toc": 1
+  },
+  "images": 159,
+  "issues_before": [
+   "bookmarks",
+   "doc-lang",
+   "doc-title",
+   "figure-alt",
+   "heading-skip",
+   "table-untagged"
+  ],
+  "kind": "born-digital",
+  "original_tokens": 6345,
+  "parts": 3
+ },
+ "shirky": {
+  "blocks": {
+   "aside": 0,
+   "figure": 1,
+   "heading": 4,
+   "list": 0,
+   "para": 70,
+   "table": 0,
+   "toc": 0
+  },
+  "images": 1,
+  "issues_before": [
+   "bookmarks",
+   "doc-lang",
+   "doc-title",
+   "figure-alt",
+   "image-of-text",
+   "no-headings",
+   "two-up-spread"
+  ],
+  "kind": "scanned",
+  "original_tokens": 9617,
+  "parts": 4
+ },
+ "syllabus": {
+  "blocks": {
+   "aside": 0,
+   "figure": 1,
+   "heading": 17,
+   "list": 3,
+   "para": 38,
+   "table": 3,
+   "toc": 0
+  },
+  "images": 2,
+  "issues_before": [
+   "bookmarks",
+   "highlight-color",
+   "icon-glyph-blank",
+   "image-untagged",
+   "tab-order"
+  ],
+  "kind": "born-digital",
+  "original_tokens": 4093,
+  "parts": 2
+ }
+}

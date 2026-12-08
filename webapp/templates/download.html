@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Download: {{ job.original_name }}</h1>
+<p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
+{% if not status.complete %}
+<div class="panel panel-warn">
+  <h2>These are drafts</h2>
+  <p>The review isn't finished: {{ status.alts_pending }} image{{ '' if status.alts_pending == 1 else 's' }} still need approval{% if status.ocr_pending %}, and the OCR proofreading hasn't been confirmed{% endif %}. Don't post these files for students until the <a href="/jobs/{{ job.id }}/review">review</a> is done.</p>
+</div>
+{% else %}
+<div class="notice"><p>The review is complete. These are the final files.</p></div>
+{% endif %}
+<ul class="downloads">
+  {% if outputs.html %}<li><a href="/jobs/{{ job.id }}/files/html" download>Accessible HTML page</a>
+    <span class="hint">One self-contained file. Upload it to Moodle as a File, or paste it into a Page. <a href="/jobs/{{ job.id }}/preview">Preview it in the browser</a>.</span></li>{% endif %}
+  {% if outputs.parts_zip %}<li><a href="/jobs/{{ job.id }}/files/parts_zip" download>Split for LMS (zip of {{ result.parts|length }} parts)</a>
+    <span class="hint">Each part is under {{ settings.max_words }} words, the limit Panorama checks. Upload all parts together into one Moodle Folder so the links between them work.</span></li>{% endif %}
+  {% if outputs.pdf %}<li><a href="/jobs/{{ job.id }}/files/pdf" download>Tagged PDF (PDF/UA)</a>
+    <span class="hint">Same content as the HTML, as a single-column tagged PDF.</span></li>{% endif %}
+  {% if outputs.report %}<li><a href="/jobs/{{ job.id }}/files/report" download>Content check report</a>
+    <span class="hint">Evidence that the text is unchanged, for your records.</span></li>{% endif %}
+</ul>
+{% endblock %}

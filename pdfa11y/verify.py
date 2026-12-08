@@ -1,0 +1,568 @@
+"""Independent verification of remediated outputs."""
+from __future__ import annotations
+import json
+import os
+import re
+import subprocess
+from collections import Counter
+from difflib import SequenceMatcher
+
+import pymupdf
+
+from .audit import audit_pdf
+
+TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
+
+
+def axe_html(html_path: str, out_json: str, shot: str | None = None) -> dict:
+    cmd = ["node", os.path.join(TOOLS, "axe_check.js"), os.path.abspath(html_path), os.path.abspath(out_json)] + \
+          ([os.path.abspath(shot)] if shot else [])
+    r = subprocess.run(cmd, cwd=TOOLS, capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        return {"error": r.stderr[-800:]}
+    with open(out_json) as f:
+        return json.load(f)
+
+
+def pdf_structure_check(pdf_path: str) -> dict:
+    """Tag-level checks on the output PDF beyond the generic audit."""
+    import pikepdf
+    pdf = pikepdf.open(pdf_path)
+    counts = Counter()
+    fig_alt, fig_total, th = 0, 0, 0
+    seen = set()
+
+    def rec(e):
+        nonlocal fig_alt, fig_total, th
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                rec(x)
+            return
+        if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
+            return
+        try:
+            if e.objgen in seen:
+                return
+            seen.add(e.objgen)
+        except Exception:
+            pass
+        s = str(e.S)
+        counts[s] += 1
+        if s == "/Figure":
+            fig_total += 1
+            if "/Alt" in e and str(e.Alt).strip():
+                fig_alt += 1
+        if "/K" in e:
+            rec(e.K)
+
+    rec(pdf.Root.StructTreeRoot.K)
+    meta = pdf.open_metadata()
+    return {"tags": dict(counts.most_common(14)), "figures": fig_total, "figures_with_alt": fig_alt,
+            "pdfua_identifier": "pdfuaid:part" in str(meta) or "pdfuaid" in pdf.Root.Metadata.read_bytes().decode("latin1"),
+            "lang": str(pdf.Root.get("/Lang", "")), "display_doc_title": bool(pdf.Root.get("/ViewerPreferences", {}).get("/DisplayDocTitle", False)),
+            "title": str(pdf.docinfo.get("/Title", "")), "bookmarks": len(pymupdf.open(pdf_path).get_toc())}
+
+
+def _words(t):
+    return re.findall(r"[a-z0-9]+", t.lower().replace("’", "'"))
+
+
+def fidelity(source_pdf: str, html_text: str, drop_lines: set | None = None) -> dict:
+    """How much of the source's text survives, in order. Source headers/footers excluded."""
+    from .symbols import fix_text, span_text_with_spaces
+    doc = pymupdf.open(source_pdf)
+    npages = len(doc)
+    pages = []
+    zone_count = Counter()
+    norm = lambda t: re.sub(r"\d+", "#", re.sub(r"\s+", " ", t).strip().lower())
+    for page in doc:
+        H = page.rect.height
+        lines, seen = [], set()
+        for b in page.get_text("rawdict")["blocks"]:
+            for l in b.get("lines", []):
+                t = " ".join(fix_text(s["font"], span_text_with_spaces(s)) for s in l["spans"])
+                y0, y1 = l["bbox"][1], l["bbox"][3]
+                inzone = y1 < 0.09 * H or y0 > 0.85 * H
+                edge = y1 < 0.07 * H or y0 > 0.92 * H
+                lines.append((t, inzone, edge, l["bbox"][1]))
+                if inzone:
+                    seen.add(norm(t))
+        zone_count.update(seen)
+        pages.append(lines)
+    repeated = {k for k, v in zone_count.items() if v >= max(2, 0.4 * npages)}
+    num_y = Counter()
+    for lines in pages:
+        for t, inzone, edge, y0 in lines:
+            if inzone and re.fullmatch(r"(page\s*)?#+(\s*of\s*#+)?", norm(t)) and \
+                    not any(abs(y0 - y2) < 3 and t2 is not t for t2, _, _, y2 in lines):
+                num_y[round(y0 / 4)] += 1
+    folio_y = {y for y, c in num_y.items() if c >= max(2, 0.4 * npages)}
+    src = []
+    for lines in pages:
+        for t, inzone, edge, y0 in lines:
+            nl = norm(t)
+            if inzone and re.fullmatch(r"[#\s]+", nl) and round(y0 / 4) in folio_y:
+                continue
+            # running headers/footers and page numbers are intentionally artifacted, same rule as extraction
+            if inzone and ((nl in repeated and (edge or not re.fullmatch(r"[#\s]+", nl))) or
+                           (edge and re.fullmatch(r"(page\s*)?#+(\s*of\s*#+)?", nl))):
+                continue
+            src.append(t)
+    from .audit import _SPELL
+    joined = "\n".join(src)
+    # line-end hyphenation: "deter- mined" -> "determined" (compounds like "self- assembly" keep the hyphen)
+    vocab = set(w.lower() for w in re.findall(r"[A-Za-z][A-Za-z-]*[A-Za-z]", joined))
+
+    def _hy(m):
+        a, b = m.group(1), m.group(2)
+        j = (a + b).lower()
+        if f"{a}-{b}".lower() in vocab and j not in vocab:
+            return a + "-" + b
+        if j in _SPELL or j in vocab:
+            return a + b
+        return a + "-" + b if (a.lower() in _SPELL and b.lower() in _SPELL and len(a) > 2 and len(b) > 2) else a + b
+    joined = re.sub(r"([A-Za-z]+)-\s*\n\s*([a-z]+)", _hy, joined)          # only hyphens at line ends
+    sw, ow = _words(joined), _words(html_text)
+    sc, oc = Counter(sw), Counter(ow)
+    covered = sum(min(sc[w], oc[w]) for w in sc)
+    sm = SequenceMatcher(None, sw, ow, autojunk=False)
+    matched = sum(b.size for b in sm.get_matching_blocks())
+    missing = [w for w in sc if oc[w] == 0][:25]
+    return {"source_words": len(sw), "output_words": len(ow),
+            "word_coverage": covered / max(1, len(sw)), "in_order": matched / max(1, len(sw)),
+            "missing_sample": missing}
+
+
+def html_visible_text(html_str: str) -> str:
+    t = re.sub(r"<style.*?</style>", " ", html_str, flags=re.S)
+    t = re.sub(r"<footer.*?</footer>", " ", t, flags=re.S)
+    t = re.sub(r'<span class="sr-only">.*?</span>', " ", t)
+    t = re.sub(r'<p class="margin-note"><span class="label">Margin note:</span>', " ", t)
+    t = re.sub(r"<[^>]+>", " ", t)
+    import html as h
+    return h.unescape(t)
+
+
+def lms_checks(html_str: str, max_words: int = 3000) -> list:
+    """Rules that LMS accessibility checkers (YuJa Panorama, Anthology Ally) apply beyond axe-core."""
+    import html as H
+    issues = []
+    body = re.sub(r"<style.*?</style>", "", html_str, flags=re.S)
+    tables = re.findall(r"<table\b.*?</table>", body, flags=re.S)
+    nocap = sum(1 for t in tables if "<caption" not in t)
+    if nocap:
+        issues.append({"rule": "table-caption", "severity": "major", "count": nocap, "message": "Table does not have a caption"})
+    links = re.findall(r'<a href="([^"]*)"[^>]*>(.*?)</a>', body, flags=re.S)
+    url_text = [u for u, t in links if re.match(r"\s*(https?://|www\.)", re.sub("<[^>]+>", "", t), re.I)]
+    if url_text:
+        issues.append({"rule": "link-text-url", "severity": "major", "count": len(url_text),
+                       "message": "Link text is a raw URL; it should describe the destination", "sample": url_text[:3]})
+    vague = [t for u, t in links if re.sub("<[^>]+>", "", t).strip().lower() in ("here", "click here", "link", "this link", "more", "read more")]
+    if vague:
+        issues.append({"rule": "link-text-vague", "severity": "major", "count": len(vague), "message": "Link text is not descriptive"})
+    # consecutive links (in reading order) to the same URL with little or no text between them
+    adj = []
+    seq = list(re.finditer(r'<a\b[^>]*href="([^"]+)"[^>]*>(.*?)</a>', body, re.S))
+    for a, b in zip(seq, seq[1:]):
+        between = H.unescape(re.sub(r"<[^>]+>", " ", body[a.end():b.start()])).strip()
+        if a.group(1) == b.group(1) and not a.group(1).startswith("#") and len(between) <= 30:
+            adj.append(a.group(1))
+    if adj:
+        issues.append({"rule": "adjacent-same-url", "severity": "minor", "count": len(adj), "message": "Adjacent links contain the same URL"})
+    bad_mail = [u for u, _ in links if u.lower().startswith("mailto:") and "@" not in u]
+    if bad_mail:
+        issues.append({"rule": "invalid-mailto", "severity": "review", "count": len(bad_mail),
+                       "message": "Email link has no valid address (carried over from the source)", "sample": bad_mail[:3]})
+    empty = [u for u, t in links if not re.sub("<[^>]+>", "", t).strip() and "alt=" not in t]
+    if empty:
+        issues.append({"rule": "link-empty", "severity": "severe", "count": len(empty), "message": "Link has no text"})
+    long_alt = [a for a in re.findall(r'<img[^>]*\salt="([^"]*)"', body) if len(H.unescape(a)) > 120]
+    if long_alt:
+        issues.append({"rule": "alt-too-long", "severity": "minor", "count": len(long_alt),
+                       "message": "Alternative description longer than 120 characters"})
+    words = len(H.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<footer.*?</footer>", "", body, flags=re.S))).split())
+    if words > max_words:
+        issues.append({"rule": "content-length", "severity": "minor", "count": words,
+                       "message": f"Content longer than {max_words} words ({words})"})
+    return issues
+
+
+# ---------------------------------------------------------------------------------------------
+# Content-fidelity check: the remediated copy must carry the original's text unchanged, except for
+# changes that accessibility requires. Additions are marked in the HTML (data-a11y="added"); text that
+# had to be replaced keeps its original in data-a11y-original. Everything else must match the original.
+# ---------------------------------------------------------------------------------------------
+TOKEN_RE = re.compile(r"\w+|[^\w\s]", re.U)
+BULLETS = "•▪●◦‣∙■□➢✓✔❖►–-*"
+
+
+def tokens(t: str) -> list:
+    import unicodedata
+    t = unicodedata.normalize("NFC", t).replace("­", "")
+    return TOKEN_RE.findall(t)
+
+
+def _visible_text(soup) -> str:
+    """Text as a reader meets it: inline markup (sub, sup, em, a) adds no space; block boundaries do."""
+    from bs4 import NavigableString
+    BLOCK = {"p", "div", "li", "td", "th", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "caption", "figcaption",
+             "dt", "dd", "br", "section", "article", "nav", "table", "ul", "ol", "dl", "figure", "details",
+             "summary", "aside", "header", "footer", "main", "blockquote", "pre"}
+    for el in soup.find_all(BLOCK):
+        el.insert_before(NavigableString("\n"))
+        el.append(NavigableString("\n"))
+    return soup.get_text("")
+
+
+def remediated_text(html_str: str) -> str:
+    """Visible text of a remediated page with accessibility additions taken out and replaced text
+    put back to its original wording."""
+    from bs4 import BeautifulSoup, NavigableString
+    soup = BeautifulSoup(html_str, "lxml")
+    for t in soup(["style", "script", "head", "title"]):
+        t.decompose()
+    for t in soup.select('[data-a11y="added"]'):
+        t.decompose()
+    for t in soup.select("[data-a11y-original]"):
+        t.replace_with(NavigableString(t["data-a11y-original"]))
+    return _visible_text(soup)
+
+
+def original_pdf_lines(path: str) -> list:
+    """Every text line of a born-digital PDF, in page order, with the glyph-encoding repairs that make the
+    text match what is printed (symbol fonts, ligatures). [(page, y0, y1, page_height, text)]"""
+    from .symbols import fix_text, span_text_with_spaces
+    out = []
+    for pno, page in enumerate(pymupdf.open(path), 1):
+        H = page.rect.height
+        for b in page.get_text("rawdict")["blocks"]:
+            for l in b.get("lines", []):
+                t = "".join(fix_text(s["font"], span_text_with_spaces(s)) for s in l["spans"])
+                if t.strip():
+                    out.append((pno, l["bbox"][1], l["bbox"][3], H, t))
+    return out
+
+
+def _dehyphenate(lines, out_vocab, joins=None):
+    """Join hyphens at line ends (layout, not content). Either reading is accepted later; this picks the
+    one the copy uses most often so alignment stays tight."""
+    joined = "\n".join(lines)
+
+    def j(m):
+        a, b = m.group(1), m.group(2)
+        if joins is not None:
+            joins.add(a + b)
+        return a + b if (a + b) in out_vocab else f"{a}-{b}"
+    return re.sub(r"(\w+)-[ \t]*\n[ \t]*(\w+)", j, joined)
+
+
+def _page_artifacts(lines):
+    """Independent of the remediation: running headers/footers and page numbers (repeated in the top or
+    bottom margin on many pages). These are not document content (PDF/UA artifacts)."""
+    from collections import Counter
+    norm = lambda t: re.sub(r"\d+", "#", re.sub(r"\s+", " ", t).strip().lower())
+    pages = sorted({l[0] for l in lines})
+    npages = max(1, len(pages))
+    zone, numy = Counter(), Counter()
+    inz = lambda l: l[2] < 0.09 * l[3] or l[1] > 0.85 * l[3]
+    edge = lambda l: l[2] < 0.07 * l[3] or l[1] > 0.92 * l[3]
+    alone = lambda i, l: not any(j != i and m[0] == l[0] and abs(m[1] - l[1]) < 3 for j, m in enumerate(lines))
+    isnum = lambda t: re.fullmatch(r"(page\s*)?#+(\s*(of|/)\s*#+)?", norm(t)) is not None
+    for p in pages:
+        zone.update({norm(l[4]) for l in lines if l[0] == p and inz(l) and not isnum(l[4])})
+    for p in pages:
+        numy.update({round(l[1] / 4) for l in lines if l[0] == p and inz(l) and isnum(l[4])})
+    rep = {k for k, v in zone.items() if v >= max(2, 0.4 * npages)}
+    folio = {y for y, c in numy.items() if c >= max(2, 0.4 * npages)}
+    art = set()
+    for i, l in enumerate(lines):
+        if not inz(l):
+            continue
+        if isnum(l[4]):
+            if round(l[1] / 4) in folio or (edge(l) and alone(i, l)):
+                art.add(i)
+        elif norm(l[4]) in rep:
+            art.add(i)
+    return art
+
+
+def _space_lost(a, b):
+    """True when the copy fused two real words ("Corresponding authors" -> "Correspondingauthors") or split one."""
+    if "-" in a or "-" in b:
+        return False                                # a hyphenated form, not a lost space
+    wordy = lambda w: w.isalpha() and len(w) >= 3
+    return sum(map(wordy, a)) != sum(map(wordy, b)) and (sum(map(wordy, a)) >= 2 or sum(map(wordy, b)) >= 2)
+
+
+def _runs(items):
+    items = sorted(items, key=lambda x: x[1])
+    runs, cur = [], []
+    for w, i in items:
+        if cur and i != cur[-1][1] + 1:
+            runs.append(cur); cur = []
+        cur.append((w, i))
+    if cur:
+        runs.append(cur)
+    return runs
+
+
+def leftovers_pos(items, left):
+    from collections import Counter
+    left = Counter(left); out = []
+    for w, i in sorted(items, key=lambda x: x[1]):
+        if left[w] > 0:
+            out.append((w, i)); left[w] -= 1
+    return out
+
+
+def _reconcile_runs(rd, ri, joins, maxlen=6, orig_tok=None, out_tok=None):
+    """Pair stretches of unmatched tokens that hold the same characters: the same words elsewhere
+    (moved), or the same letters spaced, hyphenated at a line end, or a formula's scripts in another order.
+    A space lost or added between two real words is not accepted."""
+    R, E = _runs(rd), _runs(ri)
+    def segs(runs):
+        for run in runs:
+            ml = max(maxlen, 12 if sum(len(w) == 1 for w, _ in run) > len(run) / 2 else maxlen)
+            for L in range(min(ml, len(run)), 0, -1):
+                for s0 in range(0, len(run) - L + 1):
+                    yield run[s0:s0 + L]
+    exact, nohy, srt = {}, {}, {}
+    for e in segs(E):
+        k = "".join(w for w, _ in e)
+        exact.setdefault(k, []).append(e)
+        nohy.setdefault(k.replace("-", ""), []).append(e)
+        if not k.isalpha() and len(k) >= 3:
+            srt.setdefault("".join(sorted(k)), []).append(e)
+    used_d, used_i = set(), set()
+    moved = layout = 0
+    for seg in sorted(segs(R), key=lambda s: -len(s)):
+        if any(i in used_d for _, i in seg):
+            continue
+        key = "".join(w for w, _ in seg)
+        hy = any(w in joins for w, _ in seg) or "-" in key
+        opts = exact.get(key, []) + (nohy.get(key.replace("-", ""), []) if hy else []) + \
+            (srt.get("".join(sorted(key)), []) if not key.isalpha() and len(key) >= 3 else [])
+        for e in opts:
+            if any(i in used_i for _, i in e):
+                continue
+            a_, b_ = [w for w, _ in seg], [w for w, _ in e]
+            if a_ != b_ and _space_lost(a_, b_):
+                continue
+            used_d.update(i for _, i in seg); used_i.update(i for _, i in e)
+            if a_ == b_:
+                moved += len(a_)
+            else:
+                layout += 1
+            break
+    # formulas: stacked scripts read in another order, with a shared token between (UO2 + 2 vs UO22 +)
+    if orig_tok is not None:
+        rdl = [x for x in rd if x[1] not in used_d]
+        ril = [x for x in ri if x[1] not in used_i]
+        espans = {}
+        for w, j in ril:
+            for j2 in range(j, j + 3):
+                if j2 < len(out_tok):
+                    k = "".join(out_tok[j:j2 + 1])
+                    if not k.isalpha():
+                        espans.setdefault("".join(sorted(k)), []).append((j, j2))
+        for w, i in rdl:
+            if i in used_d:
+                continue
+            for i2 in range(i + 1, i + 3):
+                k = "".join(orig_tok[i:i2 + 1])
+                if i2 >= len(orig_tok) or not re.search(r"\d", k):
+                    continue                                  # formulas only (chemical charges, indices)
+                for j, j2 in espans.get("".join(sorted(k)), []):
+                    if any(x in used_i for x in range(j, j2 + 1)):
+                        continue
+                    if _space_lost(orig_tok[i:i2 + 1], out_tok[j:j2 + 1]):
+                        continue
+                    used_d.update(range(i, i2 + 1)); used_i.update(range(j, j2 + 1)); layout += 1
+                    break
+                if i in used_d:
+                    break
+    return ([x for x in rd if x[1] not in used_d], [x for x in ri if x[1] not in used_i], moved, layout)
+
+
+def _char_reconcile(a, b, hy=False):
+    """Within one changed stretch, drop tokens whose characters match the other side exactly once spaces
+    (and, at a line break, hyphens) are ignored. Returns the leftover (index, token) pairs on each side."""
+    def chars(toks):
+        cs, own = [], []
+        for k, w in enumerate(toks):
+            if hy and w == "-":
+                continue
+            for ch in w:
+                cs.append(ch); own.append(k)
+        return "".join(cs), own
+    ca, oa = chars(a)
+    cb, ob = chars(b)
+    sm = SequenceMatcher(None, ca, cb, autojunk=False)
+    cov_a, cov_b = [0] * len(a), [0] * len(b)
+    for blk in sm.get_matching_blocks():
+        if blk.size >= 2 or (blk.size == 1 and len(ca) <= 3):
+            for x in range(blk.a, blk.a + blk.size):
+                cov_a[oa[x]] += 1
+            for x in range(blk.b, blk.b + blk.size):
+                cov_b[ob[x]] += 1
+    # a space between two real words is content: "Corresponding authors" -> "Correspondingauthors" is a change
+    pairs = {}
+    for blk in sm.get_matching_blocks():
+        for x in range(blk.size):
+            pairs.setdefault(("b", ob[blk.b + x]), set()).add(oa[blk.a + x])
+            pairs.setdefault(("a", oa[blk.a + x]), set()).add(ob[blk.b + x])
+    wordy = lambda w: w.isalpha() and len(w) >= 3
+    bad_a, bad_b = set(), set()
+    for (side, k), others in pairs.items():
+        src, dst = (b, a) if side == "b" else (a, b)
+        if len(others) >= 2 and wordy(src[k]) and sum(1 for o in others if wordy(dst[o])) >= 2 and not hy:
+            (bad_b if side == "b" else bad_a).add(k)
+            (bad_a if side == "b" else bad_b).update(others)
+    left_a = [(k, w) for k, w in enumerate(a) if k in bad_a or not (cov_a[k] == len(w) or (hy and w == "-"))]
+    left_b = [(k, w) for k, w in enumerate(b) if k in bad_b or not (cov_b[k] == len(w) or (hy and w == "-"))]
+    return [(k, w) for k, w in left_a], [(k, w) for k, w in left_b]
+
+
+def content_check(original_lines: list, html_str: str, explained: list | None = None,
+                  corrections: list | None = None) -> dict:
+    """Word-for-word comparison of the remediated copy with the original (case and punctuation count).
+
+    original_lines: [(page, y0, y1, H, text)] from the source (for scans: the raw OCR of each page).
+    Allowed, and reported by category, never silently:
+      - accessibility additions, marked data-a11y="added" in the copy (alt text, captions, navigation...)
+      - wording that had to change, carrying its original in data-a11y-original (raw URL link text...)
+      - page artifacts (running heads, page numbers), dot leaders, list bullets that became list markup
+      - line-break hyphens and spacing (layout, not content)
+      - reading-order moves (same words, different position)
+      - explained: [{"category","text"}] original text the remediation reports as rightly absent
+      - corrections: [{"category","before","after"}] OCR fixes that restore the printed text (scans only)
+    Anything else is a change to the content and fails the check."""
+    from collections import Counter
+    cats = Counter()
+    art = _page_artifacts(original_lines)
+    kept = []
+    for i, l in enumerate(original_lines):
+        t = l[4]
+        if i in art:
+            cats["page header/footer/number (artifact)"] += len(tokens(t)); continue
+        t2 = re.sub(r"(?:\s*\.\s*){4,}", " ", t)                       # dot leaders
+        if t2 != t:
+            cats["dot leaders (layout)"] += 1
+        t3 = re.sub(r"^\s*[" + re.escape(BULLETS) + r"]\s+", "", t2)    # bullets -> <ul>
+        if t3 != t2:
+            cats["list bullet → list markup"] += 1
+        kept.append(t3)
+    # numbered lines that became an <ol>: the browser prints the numbers
+    from bs4 import BeautifulSoup
+    htmls = html_str if isinstance(html_str, list) else [html_str]
+    n_ol = sum(len(ol.find_all("li", recursive=False)) for h_ in htmls for ol in BeautifulSoup(h_, "lxml").find_all("ol")
+               if not ol.find_parent(attrs={"data-a11y": "added"}) and "refs" not in (ol.get("class") or []))
+    for k, t in enumerate(kept):
+        if n_ol <= 0:
+            break
+        m = re.match(r"^\s*\d{1,2}[.)]\s+", t)
+        if m:
+            kept[k] = t[m.end():]; n_ol -= 1
+            cats["list number → <ol> numbering"] += 1
+    out_text = "\n".join(remediated_text(h_) for h_ in htmls)
+    out_tok = tokens(out_text)
+    out_vocab = set(out_tok)
+    joins = set()
+    orig_tok = tokens(_dehyphenate(kept, out_vocab, joins))
+
+    # 1) align the two texts
+    sm = SequenceMatcher(None, orig_tok, out_tok, autojunk=False)
+    dele, ins = [], []
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal":
+            continue
+        a, b = orig_tok[i1:i2], out_tok[j1:j2]
+        if op == "replace" and "".join(a) == "".join(b) and not _space_lost(a, b):
+            cats["spacing or sub/superscript markup (layout)"] += 1
+            continue
+        dele += [(w, i1 + k) for k, w in enumerate(a)]
+        ins += [(w, j1 + k) for k, w in enumerate(b)]
+    # 2) stretches found elsewhere (moved) or the same characters laid out differently
+    rd, ri, mv, lay = _reconcile_runs(dele, ins, joins, orig_tok=orig_tok, out_tok=out_tok)
+    if mv:
+        cats["moved (reading order)"] += mv
+    if lay:
+        cats["spacing, line-break hyphen, or script order (layout)"] += lay
+    dc, ic = Counter(w for w, _ in rd), Counter(w for w, _ in ri)
+    # 4) what the remediation itself reported
+    for e in explained or []:
+        tk = Counter(tokens(e["text"]))
+        hit = tk & dc
+        dc -= hit
+        if hit:
+            cats[e["category"]] += sum(hit.values())
+    for c in corrections or []:
+        b_, a_ = Counter(tokens(c["before"])), Counter(tokens(c["after"]))
+        hb, ha = b_ & dc, a_ & ic
+        dc -= hb; ic -= ha
+        if hb or ha:
+            cats[c["category"]] += 1
+
+    dele, ins = rd, ri
+
+    # what is left, with where it is
+    left_d = leftovers_pos(dele, dc)
+    left_i = leftovers_pos(ins, ic)
+    unexplained = ([{"type": "missing from copy", "token": w, "context": " ".join(orig_tok[max(0, i - 7):i + 8])}
+                    for w, i in left_d] +
+                   [{"type": "not in original", "token": w, "context": " ".join(out_tok[max(0, i - 7):i + 8])}
+                    for w, i in left_i])
+    return {
+        "identical": not unexplained,
+        "original_tokens": len(orig_tok), "copy_tokens": len(out_tok),
+        "unexplained_count": sum(dc.values()) + sum(ic.values()),
+        "unexplained": unexplained[:300],
+        "allowed_differences": dict(cats),
+        "sequence_match": round(sum(b.size for b in sm.get_matching_blocks()) / max(1, len(orig_tok)), 4),
+    }
+
+
+def pdf_matches_html(pdf_path: str, html_str: str) -> dict:
+    """The remediated PDF must say exactly what its HTML says. Allowed: list numbers and bullets that the
+    PDF prints as text, table header rows repeated on each PDF page, and reading-order moves."""
+    from collections import Counter
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html_str, "lxml")
+    for t in soup(["style", "script", "head", "title"]):
+        t.decompose()
+    for t in soup.select(".sr-only"):
+        t.decompose()
+    for t in soup.select("math"):
+        t.decompose()
+    heads = [tokens(th.get_text(" ")) for th in soup.select("thead tr")]
+    h = tokens(_visible_text(soup))
+    p = tokens(" ".join(pg.get_text() for pg in pymupdf.open(pdf_path)))
+    sm = SequenceMatcher(None, h, p, autojunk=False)
+    dele, ins = [], []
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal" or "".join(h[i1:i2]) == "".join(p[j1:j2]):
+            continue
+        dele += [(w, i) for i, w in enumerate(h[i1:i2], i1)]
+        ins += [(w, j) for j, w in enumerate(p[j1:j2], j1)]
+    dc, ic = Counter(w for w, _ in dele), Counter(w for w, _ in ins)
+    moved = dc & ic
+    dc, ic = dc - moved, ic - moved
+    marker = Counter()
+    for w in list(ic):
+        if w in ("•", "◦", "▪", "‣", "–") or (w == "." ) or re.fullmatch(r"\d{1,3}", w):
+            marker[w] = ic[w]
+    # numbers/dots that are list markers: only as many as the HTML has list items
+    nli = len(soup.select("ol > li")) + len(soup.select("ul > li"))
+    allowed = Counter()
+    budget = 2 * nli + 5
+    for w, c in marker.items():
+        take = min(c, budget); allowed[w] = take; budget -= take
+    ic -= allowed
+    for hr in heads:
+        hc = Counter(hr)
+        while hc and all(ic[w] >= c for w, c in hc.items()):
+            ic -= hc
+    diffs = [{"type": "only in HTML", "token": w, "count": c} for w, c in dc.most_common(40)] + \
+            [{"type": "only in PDF", "token": w, "count": c} for w, c in ic.most_common(40)]
+    return {"identical": not diffs, "html_tokens": len(h), "pdf_tokens": len(p), "differences": diffs,
+            "allowed": {"list markers printed by the PDF": sum(allowed.values()), "moved": sum(moved.values())}}

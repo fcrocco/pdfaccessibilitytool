@@ -1,0 +1,137 @@
+"""End-to-end test of the web app with a generated PDF (no copyrighted samples needed)."""
+import base64
+import importlib
+import json
+import os
+import re
+
+import pytest
+
+from .conftest import make_pdf
+
+
+@pytest.fixture(scope="module")
+def app_env(tmp_path_factory):
+    data = tmp_path_factory.mktemp("data")
+    os.environ.update({"DATA_DIR": str(data), "START_WORKERS": "0", "ALT_PROVIDER": "none",
+                       "PILOT_USERNAME": "", "PILOT_PASSWORD": ""})
+    import webapp.config
+    importlib.reload(webapp.config)
+    import webapp.db, webapp.jobs, webapp.worker, webapp.main
+    for m in (webapp.db, webapp.jobs, webapp.worker, webapp.main):
+        importlib.reload(m)
+    from fastapi.testclient import TestClient
+    with TestClient(webapp.main.app) as client:
+        yield client, webapp, tmp_path_factory.mktemp("pdfs")
+
+
+def csrf(client):
+    r = client.get("/")
+    return re.search(r'name="csrf" value="([^"]+)"', r.text).group(1)
+
+
+def upload(client, path, **extra):
+    tok = csrf(client)
+    with open(path, "rb") as f:
+        return client.post("/upload", data={"csrf": tok, **extra},
+                           files={"file": (os.path.basename(path), f, "application/pdf")}, follow_redirects=False)
+
+
+def test_upload_rejects_non_pdf_and_missing_token(app_env, tmp_path):
+    client, *_ = app_env
+    bad = tmp_path / "notes.pdf"
+    bad.write_text("not a pdf")
+    r = upload(client, str(bad))
+    assert r.status_code == 400 and "a PDF. Choose a file" in r.text
+    r = client.post("/upload", data={"csrf": "wrong"}, files={"file": ("a.pdf", b"%PDF-1.4", "application/pdf")})
+    assert r.status_code == 400 and "expired" in r.text
+
+
+def test_full_flow_upload_review_rebuild_download(app_env):
+    client, webapp, pdfdir = app_env
+    pdf = make_pdf(str(pdfdir / "handout.pdf"))
+    r = upload(client, pdf, course="TEST 101")
+    assert r.status_code == 303
+    job_id = r.headers["location"].split("/jobs/")[1].split("?")[0]
+    assert client.get(f"/jobs/{job_id}/status.json").json()["status"] == "queued"
+
+    # run the queued job synchronously (the server does this in a background thread)
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    job = webapp.db.get(job_id)
+    assert job["status"] == "review", job["error"]
+
+    result = webapp.jobs.load_result(job)
+    assert result["content_check"]["identical"]
+    assert result["ai"]["requests"] == 0 and result["ai"]["provider"] == "none"
+    assert not result["axe"].get("violations"), result["axe"]
+
+    page = client.get(f"/jobs/{job_id}/review")
+    assert page.status_code == 200 and "Image 1 of 1" in page.text
+    key = re.search(r'name="key_0" value="([^"]+)"', page.text).group(1)
+    img = re.search(rf'/jobs/{job_id}/images/([0-9a-f]+\.png)', page.text).group(1)
+    assert client.get(f"/jobs/{job_id}/images/{img}").headers["content-type"] == "image/png"
+    assert client.get(f"/jobs/{job_id}/images/..%2Fsource.pdf").status_code == 404
+
+    # approving with empty alt text is refused, with an error linked to the field
+    tok = csrf(client)
+    r = client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "approved_0": "1"})
+    assert r.status_code == 400 and 'href="#alt_0"' in r.text
+
+    # downloads are drafts until the review is done
+    assert "These are drafts" in client.get(f"/jobs/{job_id}/download").text
+
+    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
+                    data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "approved_0": "1"})
+    assert r.status_code == 303 and "rebuilding" in r.headers["location"]
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    job = webapp.db.get(job_id)
+    assert job["status"] == "ready" and job["run_no"] == 2
+    html = open(webapp.jobs.outputs(job)["html"]).read()
+    assert 'alt="Gray placeholder box"' in html
+
+    # approvals alone don't rebuild
+    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
+                    data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "approved_0": "1"})
+    assert "msg=saved" in r.headers["location"] and webapp.db.get(job_id)["run_no"] == 2
+
+    for label, ctype in (("html", "text/html"), ("pdf", "application/pdf"), ("report", "text/html")):
+        r = client.get(f"/jobs/{job_id}/files/{label}")
+        assert r.status_code == 200 and r.headers["content-type"].startswith(ctype)
+    assert "final files" in client.get(f"/jobs/{job_id}/download").text
+    assert client.get(f"/jobs/{job_id}/preview").headers["content-security-policy"] == "sandbox"
+    assert "Nothing from this document was sent" in client.get(f"/jobs/{job_id}/ai-log").text
+    assert "Identical" in client.get(f"/jobs/{job_id}/report").text
+
+    # delete removes files and record
+    r = client.post(f"/jobs/{job_id}/delete", data={"csrf": tok}, follow_redirects=False)
+    assert r.status_code == 303 and not os.path.exists(webapp.jobs.job_dir(job_id))
+    assert client.get(f"/jobs/{job_id}").status_code == 404
+
+
+def test_bad_job_ids_are_404(app_env):
+    client, *_ = app_env
+    assert client.get("/jobs/../../etc/passwd").status_code == 404
+    assert client.get("/jobs/notanid/review").status_code == 404
+
+
+def test_basic_auth_when_configured(app_env, monkeypatch):
+    client, webapp, _ = app_env
+    monkeypatch.setattr(webapp.config.settings, "username", "team")
+    monkeypatch.setattr(webapp.config.settings, "password", "s3cret")
+    assert client.get("/").status_code == 401
+    assert client.get("/healthz").status_code == 200
+    ok = base64.b64encode(b"team:s3cret").decode()
+    assert client.get("/", headers={"Authorization": f"Basic {ok}"}).status_code == 200
+
+
+def test_retention_cleanup(app_env):
+    client, webapp, pdfdir = app_env
+    pdf = make_pdf(str(pdfdir / "old.pdf"))
+    job_id = upload(client, pdf).headers["location"].split("/jobs/")[1].split("?")[0]
+    webapp.db.update(job_id, status="review")
+    with webapp.db.connect() as con:
+        con.execute("UPDATE jobs SET created_at=0 WHERE id=?", (job_id,))
+    assert webapp.worker.cleanup_old() >= 1
+    assert webapp.db.get(job_id) is None and not os.path.exists(webapp.jobs.job_dir(job_id))

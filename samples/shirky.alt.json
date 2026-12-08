@@ -1,0 +1,8 @@
+{
+  "scanfig-2-1-1241": {
+    "alt": "Three fully connected networks of 5, 10, and 15 nodes; the lines multiply far faster than the nodes.",
+    "description": "Three circles of lettered nodes, each node joined by a line to every other node. The small group (5 nodes) has 10 lines, the middle group (10 nodes) has 45 lines, and the large group (15 nodes) has 105 lines, so dense that the middle of the circle is almost solid black. The drawing shows that the number of connections grows much faster than the size of the group.",
+    "source": "reviewer",
+    "needs_review": false
+  }
+}

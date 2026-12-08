@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} | {{ settings.site_name }}</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header">
+  <div class="wrap">
+    <p class="site-name"><a href="/">{{ settings.site_name }}</a></p>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Upload</a></li>
+        <li><a href="/jobs" {% if request.url.path == '/jobs' %}aria-current="page"{% endif %}>All documents</a></li>
+        <li><a href="/about" {% if request.url.path == '/about' %}aria-current="page"{% endif %}>About and privacy</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<main id="main" tabindex="-1" class="wrap">
+{% if message %}<div class="notice" role="status"><p>{{ message }}</p></div>{% endif %}
+{% if errors %}
+<div class="error-summary" role="alert" aria-labelledby="error-summary-title" tabindex="-1" id="error-summary">
+  <h2 id="error-summary-title">There {{ 'is a problem' if errors|length == 1 else 'are ' ~ errors|length ~ ' problems' }}</h2>
+  <ul>{% for field, msg in errors %}<li><a href="#{{ field }}">{{ msg }}</a></li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% block content %}{% endblock %}
+</main>
+<footer class="site-footer"><div class="wrap">
+  <p>Files are deleted automatically after {{ settings.retention_days }} days. Automated checks can't judge whether alt text or OCR is accurate, so a person reviews every document.</p>
+</div></footer>
+</body>
+</html>

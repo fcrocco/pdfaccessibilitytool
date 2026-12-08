@@ -1,0 +1,53 @@
+# User guide
+
+## 1. Upload
+
+Go to **Upload**, choose the PDF, and optionally add the course and your name so you can find it later.
+
+**AI-drafted alt text** (only shown if the server has AI set up): tick it to have AI write a first draft of each
+image's alt text. Leave it off for library-licensed readings (journal articles, e-book chapters) unless the
+license allows AI tools. With it off, nothing leaves the server and you write the alt text yourself.
+
+A born-digital document takes about a minute. A scanned reading takes a few minutes. The document's page updates
+by itself when it's done; you can leave and come back.
+
+## 2. Review
+
+Open **Review alt text** from the document's page.
+
+- **Images.** For each image, check the alt text against the image and the text around it. Alt text should say
+  what the image *means here*, in 120 characters or fewer ("Bar chart: enrollment doubled from 2020 to 2024",
+  not "chart"). Put the detail of a chart or diagram in **Longer description**. Tick **Decorative** for images
+  that add nothing (a repeated logo, an ornament). Then tick **Approved**.
+- **Equations** show a spoken form (what a screen reader says) and the LaTeX (which becomes MathML).
+- **Scans: OCR proofreading.** The list shows words that aren't in the dictionary. Compare each with the page.
+  If it's a misread, type what is printed. Use **Other corrections** for misreads that happen to be real words.
+  Only restore what's printed: don't fix the author's spelling or reword anything. Then tick
+  **I have proofread the OCR text**.
+
+**Save review.** If you changed any text, the document is rebuilt with your changes (about a minute). You can
+save partway through and come back.
+
+## 3. Check report
+
+Shows whether the remediated text is identical to the original (it must be, apart from allowed accessibility
+changes such as alt text, table captions and descriptive link names), the automated WCAG results, and what
+still needs a person. Use **Preview** to skim the HTML and check that headings and reading order make sense.
+
+## 4. Download
+
+- **Accessible HTML page**: one file. Upload to Moodle as a File, or paste into a Page.
+- **Split for LMS**: for documents over 3,000 words. Upload all parts together into one Moodle **Folder** so the
+  links between parts work.
+- **Tagged PDF**: same content as the HTML, as a single-column PDF/UA file.
+- **Content check report**: keep it as evidence.
+
+Until every image is approved (and, for scans, the OCR is confirmed), downloads are marked as drafts.
+
+After uploading to Moodle, let Panorama re-check the file as a second opinion.
+
+## Good to know
+
+- The output is reflowed into one column. Content and order are kept; the original page design isn't.
+- Documents and their files are deleted automatically after 30 days (or whatever your server is set to).
+- Post remediated copies only to the course's enrolled students, and keep the original copyright notice.
