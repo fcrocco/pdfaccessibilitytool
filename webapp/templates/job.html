@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_badge, csrf_field %}
+{% from "_macros.html" import status_badge, csrf_field, review_title, review_left %}
 {% block content %}
 <h1>{{ job.original_name }}</h1>
 <dl class="meta">
@@ -30,8 +30,9 @@
   <h2>Next steps</h2>
   <ol class="steps">
     <li class="{{ 'done' if status.complete else 'todo' }}">
-      <a href="/jobs/{{ job.id }}/review">Review alt text{% if status.scanned %} and OCR text{% endif %}</a>
-      <span class="step-state">{% if status.complete %}Done{% else %}{{ status.alts_pending }} of {{ status.alts_total }} image{{ '' if status.alts_total == 1 else 's' }} still to approve{% if status.ocr_pending %}; OCR proofreading not confirmed{% endif %}{% endif %}</span>
+      <a href="/jobs/{{ job.id }}/review">{{ review_title(status) }}</a>
+      <span class="step-state">{% if status.complete %}Done{% else %}{{ review_left(status) }}{% endif %}</span>
+      {% if status.scanned and not status.complete %}<span class="hint">This is a scan, so its words were read from page images by text recognition (OCR), which can misread them. A person checks the text before it goes to students.</span>{% endif %}
     </li>
     <li class="{{ 'done' if status.content_ok and status.axe_ok else 'todo' }}">
       <a href="/jobs/{{ job.id }}/report">Read the check report</a>

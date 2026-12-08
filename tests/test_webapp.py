@@ -245,3 +245,16 @@ def test_folder_filter_and_editing(app_env):
     assert names(client.get("/jobs", params={"course": "BIO 201"}).text) & set(ids) == {ids[2], ids[3]}
     for j in ids:
         webapp.jobs.remove(j); webapp.db.delete(j)
+
+
+def test_review_wording_for_scans_without_images(app_env):
+    _, webapp, _ = app_env
+    m = webapp.main.templates.env.get_template("_macros.html").module
+    st = lambda **k: {"alts_total": 0, "alts_pending": 0, "alts_missing": 0, "scanned": False, "ocr_pending": False, **k}
+    scan = st(scanned=True, ocr_pending=True)
+    assert str(m.review_title(scan)) == "Proofread the scanned text"
+    assert str(m.review_left(scan)) == "Scanned text not yet proofread"          # no "0 of 0 images"
+    both = st(alts_total=2, alts_pending=1, scanned=True, ocr_pending=True)
+    assert str(m.review_title(both)) == "Review alt text and proofread the scanned text"
+    assert str(m.review_left(both)) == "1 of 2 images still to approve; scanned text not yet proofread"
+    assert str(m.review_title(st(alts_total=1, alts_pending=1))) == "Review alt text"

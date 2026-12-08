@@ -19,3 +19,17 @@
   </tbody>
 </table>
 {%- endmacro %}
+{# What the review step covers, e.g. "Review alt text" or "Proofread the scanned text". #}
+{% macro review_title(status) -%}
+{%- if status.alts_total and status.scanned -%}Review alt text and proofread the scanned text
+{%- elif status.scanned -%}Proofread the scanned text
+{%- else -%}Review alt text{%- endif -%}
+{%- endmacro %}
+{# What is still left to do in the review, as one sentence part. Only names images when there are some. #}
+{% macro review_left(status) -%}
+{%- set parts = [] -%}
+{%- if status.alts_pending -%}{%- set _ = parts.append(status.alts_pending ~ " of " ~ status.alts_total ~ " image" ~ ("" if status.alts_total == 1 else "s") ~ " still to approve") -%}{%- endif -%}
+{%- if status.alts_missing and not status.alts_pending -%}{%- set _ = parts.append(status.alts_missing ~ " image" ~ ("" if status.alts_missing == 1 else "s") ~ " still need alt text") -%}{%- endif -%}
+{%- if status.ocr_pending -%}{%- set _ = parts.append("scanned text not yet proofread") -%}{%- endif -%}
+{{- (parts | join("; ")) | capitalize_first -}}
+{%- endmacro %}

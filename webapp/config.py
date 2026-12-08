@@ -24,7 +24,7 @@ class Settings:
     username: str = field(default_factory=lambda: os.environ.get("PILOT_USERNAME", ""))
     password: str = field(default_factory=lambda: os.environ.get("PILOT_PASSWORD", ""))
     start_workers: bool = field(default_factory=lambda: _bool(os.environ.get("START_WORKERS"), True))
-    site_name: str = field(default_factory=lambda: os.environ.get("SITE_NAME", "PDF Accessibility Remediation (pilot)"))
+    site_name: str = field(default_factory=lambda: os.environ.get("SITE_NAME", "PDF Accessibility Tool (beta)"))
 
     @property
     def jobs_dir(self) -> str:

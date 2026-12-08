@@ -1,4 +1,4 @@
-# PDF Accessibility Remediation (pilot)
+# PDF Accessibility Tool (beta)
 
 A web app that finds and fixes accessibility problems in course PDFs so they meet **WCAG 2.1 Level AA**, then
 checks its own work. Built for a university's instructional designers to remediate the PDFs that YuJa Panorama

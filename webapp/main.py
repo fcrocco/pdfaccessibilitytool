@@ -60,6 +60,8 @@ def _fmt_time(ts):
 
 
 templates.env.filters["when"] = _fmt_time
+templates.env.filters["lower_first"] = lambda t: t[:1].lower() + t[1:] if t else t
+templates.env.filters["capitalize_first"] = lambda t: t[:1].upper() + t[1:] if t else t
 templates.env.globals["STATUS_LABELS"] = db.STATUS_LABELS
 templates.env.globals["settings"] = settings
 
@@ -236,6 +238,13 @@ def _review_items(job, result, review):
     return items
 
 
+def _review_label(status) -> str:
+    """Name of the review step; matches review_title in _macros.html."""
+    if status["scanned"]:
+        return "Review alt text and proofread the scanned text" if status["alts_total"] else "Proofread the scanned text"
+    return "Review alt text"
+
+
 @app.get("/jobs/{job_id}/review", response_class=HTMLResponse)
 def review_page(request: Request, job_id: str):
     job = get_job(job_id)
@@ -243,9 +252,10 @@ def review_page(request: Request, job_id: str):
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     review = jobs.load_review(job_id)
-    return page(request, "review.html", title=f"Review: {job['original_name']}", job=job, result=result,
-                review=review, items=_review_items(job, result, review),
-                suspects=result.get("ocr_suspects") or [], status=jobs.review_status(job, result, review),
+    status = jobs.review_status(job, result, review)
+    return page(request, "review.html", title=f"{_review_label(status)}: {job['original_name']}", job=job,
+                result=result, review=review, items=_review_items(job, result, review),
+                suspects=result.get("ocr_suspects") or [], status=status,
                 errors=[], alt_max=ALT_MAX, busy=job["status"] in ("queued", "running"))
 
 
@@ -292,9 +302,11 @@ async def review_save(request: Request, job_id: str):
     review["ocr_reviewed"] = bool(form.get("ocr_reviewed"))
     jobs.save_review(job_id, review)
     if errors:
-        return page(request, "review.html", status_code=400, title=f"Review (errors): {job['original_name']}",
+        status = jobs.review_status(job, result, review)
+        return page(request, "review.html", status_code=400,
+                    title=f"{_review_label(status)} (errors): {job['original_name']}",
                     job=job, result=result, review=review, items=_review_items(job, result, review),
-                    suspects=result.get("ocr_suspects") or [], status=jobs.review_status(job, result, review),
+                    suspects=result.get("ocr_suspects") or [], status=status,
                     errors=errors, alt_max=ALT_MAX, busy=False)
     approve_all = form.get("action") == "approve_all"
     if jobs.inputs_hash(review) != job["inputs_hash"]:
