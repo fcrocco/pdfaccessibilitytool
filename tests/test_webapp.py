@@ -181,3 +181,63 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     client.post("/settings", data={"csrf": tok, "provider": "none"})
     assert not ais.available()
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
+
+
+def test_approve_all(app_env):
+    client, webapp, pdfdir = app_env
+    pdf = make_pdf(str(pdfdir / "approve.pdf"))
+    job_id = upload(client, pdf).headers["location"].split("/jobs/")[1].split("?")[0]
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    tok = csrf(client)
+    key = re.search(r'name="key_0" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
+
+    # an image with no alt text is never approved by "Approve all"
+    page = client.get(f"/jobs/{job_id}/review/approve-all").text
+    assert "still need alt text" in page and "Yes, approve" not in page
+    client.post(f"/jobs/{job_id}/review/approve-all", data={"csrf": tok})
+    assert webapp.jobs.load_review(job_id)["alts"][key]["approved"] is False
+
+    # "Save and approve all" saves the edit first, then asks for confirmation with the AI warning
+    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
+                    data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "action": "approve_all"})
+    assert r.headers["location"] == f"/jobs/{job_id}/review/approve-all"
+    page = client.get(r.headers["location"]).text
+    assert "Yes, approve 1 image" in page and "misread small text" in page
+    assert webapp.jobs.load_review(job_id)["alts"][key]["approved"] is False   # nothing approved yet
+
+    r = client.post(f"/jobs/{job_id}/review/approve-all", data={"csrf": tok}, follow_redirects=False)
+    assert "approved=1" in r.headers["location"]
+    assert "Approved 1 image(s)." in client.get(r.headers["location"]).text
+    v = webapp.jobs.load_review(job_id)["alts"][key]
+    assert v["approved"] and v["source"] == "reviewer"
+    # the edit queued a rebuild; when it finishes the document is ready
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    assert webapp.db.get(job_id)["status"] == "ready"
+    webapp.jobs.remove(job_id); webapp.db.delete(job_id)
+
+
+def test_course_filter_and_editing(app_env):
+    client, webapp, pdfdir = app_env
+    pdf = make_pdf(str(pdfdir / "course.pdf"))
+    ids = []
+    for course in ("COM 110", "com  110", "BIO 201", ""):
+        ids.append(upload(client, pdf, course=course).headers["location"].split("/jobs/")[1].split("?")[0])
+    names = lambda html: set(re.findall(r'href="/jobs/([0-9a-f]{32})"', html))
+
+    page = client.get("/jobs").text
+    assert 'id="course-filter"' in page and "COM 110 (2)" in page and "No course (" in page
+    assert names(client.get("/jobs", params={"course": "com 110"}).text) & set(ids) == {ids[0], ids[1]}
+    assert names(client.get("/jobs", params={"course": "BIO 201"}).text) & set(ids) == {ids[2]}
+    assert ids[3] in names(client.get("/jobs", params={"course": webapp.db.NO_COURSE}).text)
+    assert "No documents match" in client.get("/jobs", params={"course": "ART 999"}).text
+
+    # set the course of a document that had none
+    tok = csrf(client)
+    r = client.post(f"/jobs/{ids[3]}/course", data={"csrf": tok, "course": "  BIO   201 "}, follow_redirects=False)
+    assert r.status_code == 303 and webapp.db.get(ids[3])["course"] == "BIO 201"
+    assert names(client.get("/jobs", params={"course": "BIO 201"}).text) & set(ids) == {ids[2], ids[3]}
+    assert 'list="course-list"' in client.get("/").text
+    for j in ids:
+        webapp.jobs.remove(j); webapp.db.delete(j)

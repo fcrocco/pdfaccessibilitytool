@@ -119,12 +119,88 @@ def _walk_struct(pdf):
 
 
 def _page_is_scanned(page) -> bool:
-    area = abs(page.rect)
+    """A single image covers most of the page (a scan, or a full-page figure: see _figure_alt_pages)."""
+    return _largest_image_share(page) > 0.6
+
+
+def _largest_image_share(page) -> float:
+    area = abs(page.rect) or 1
+    best = 0.0
     for info in page.get_image_info():
         r = pymupdf.Rect(info["bbox"]) & page.rect
-        if abs(r) > 0.6 * area:
-            return True
-    return False
+        best = max(best, abs(r) / area)
+    return best
+
+
+def _figure_alt_pages(pdf) -> set:
+    """0-based indexes of pages holding a tagged /Figure that has alt text."""
+    root = pdf.Root.get("/StructTreeRoot")
+    if root is None:
+        return set()
+    rolemap = {str(k): str(v) for k, v in root.get("/RoleMap", {}).items()}
+    page_index = {}
+    for i, pg in enumerate(pdf.pages):
+        try:
+            page_index[pg.obj.objgen] = i
+        except Exception:
+            pass
+    found, seen = set(), set()
+
+    def std(x):
+        x, hops = str(x), 0
+        while x in rolemap and hops < 5:
+            x = rolemap[x]; hops += 1
+        return x
+
+    def pages_of(e, depth=0):
+        out = set()
+        if depth > 6:
+            return out
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                out |= pages_of(x, depth + 1)
+            return out
+        if isinstance(e, pikepdf.Dictionary):
+            if "/Pg" in e:
+                try:
+                    k = page_index.get(e.Pg.objgen)
+                    if k is not None:
+                        out.add(k)
+                except Exception:
+                    pass
+            if "/K" in e:
+                out |= pages_of(e.K, depth + 1)
+        return out
+
+    def rec(e, inherited_pg=None):
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                rec(x, inherited_pg)
+            return
+        if not isinstance(e, pikepdf.Dictionary):
+            return
+        try:
+            og = e.objgen
+            if og != (0, 0):
+                if og in seen:
+                    return
+                seen.add(og)
+        except Exception:
+            pass
+        pg = inherited_pg
+        if "/Pg" in e:
+            try:
+                pg = page_index.get(e.Pg.objgen, pg)
+            except Exception:
+                pass
+        if "/S" in e and std(e.S) == "/Figure" and str(e.get("/Alt", "")).strip():
+            pgs = pages_of(e) or ({pg} if pg is not None else set())
+            found.update(pgs)
+        if "/K" in e:
+            rec(e.K, pg)
+
+    rec(root.get("/K"))
+    return found
 
 
 def _contrast_failures(page):
@@ -178,19 +254,30 @@ def audit_pdf(path: str) -> dict:
 
     # --- Text layer, scanned pages, OCR quality
     all_text = []
-    scanned_pages, no_text_pages = [], []
+    scanned_pages, no_text_pages, figure_pages = [], [], []
     landscape_scans = []
+    fig_alt = _figure_alt_pages(pdf)
     for i, page in enumerate(doc):
         t = page.get_text()
         all_text.append(t)
-        if _page_is_scanned(page):
+        share = _largest_image_share(page)
+        # A full-page image tagged as a Figure with alt text (a cover, a form shown as a picture) is a figure,
+        # not a scan: its text alternative is the alt text and description, which a person must check.
+        if share > 0.6 and i in fig_alt:
+            figure_pages.append(i + 1)
+            continue
+        if share > 0.6:
             scanned_pages.append(i + 1)
             if page.rect.width > page.rect.height * 1.15:
                 landscape_scans.append(i + 1)
-        if len(t.strip()) < 20:
+        # Little or no text only matters when the page is mostly an image; a reflowed page that ends with a
+        # short line ("9. England.") is fine.
+        if len(t.strip()) < 20 and share > 0.25:
             no_text_pages.append(i + 1)
     text = "\n".join(all_text)
-    info["scanned_pages"] = len(scanned_pages)
+    # routing in the pipeline counts every page that is mostly one image, as before
+    info["scanned_pages"] = len(scanned_pages) + len(figure_pages)
+    info["figure_pages"] = figure_pages
     if no_text_pages:
         issues.append(Issue("no-text-layer", "1.1.1 Non-text Content (A)", "critical",
                             "Pages are images with no readable text layer (screen readers hear nothing).",
@@ -206,6 +293,11 @@ def audit_pdf(path: str) -> dict:
         issues.append(Issue("image-of-text", "1.4.5 Images of Text (AA)", "serious",
                             "Text is presented as a scanned image; it cannot be resized, reflowed, or recolored.",
                             len(scanned_pages), scanned_pages))
+    if figure_pages:
+        issues.append(Issue("image-of-text-review", "1.4.5 Images of Text (AA)", "minor",
+                            "Needs a person: full-page images have alt text. Check that the alt text or "
+                            "description includes all the text shown in the image.",
+                            len(figure_pages), figure_pages))
     if landscape_scans:
         issues.append(Issue("two-up-spread", "1.3.2 Meaningful Sequence (A)", "serious",
                             "Pages are two-page book spreads; reading order runs across facing pages and "

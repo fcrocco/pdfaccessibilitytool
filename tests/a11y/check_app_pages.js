@@ -12,8 +12,8 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
   const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
   const page = await ctx.newPage();
-  const pages = ['/', '/jobs', '/about', '/settings', '/nope-404'];
-  if (jobId) for (const p of ['', '/review', '/report', '/download', '/ai-log']) pages.push(`/jobs/${jobId}${p}`);
+  const pages = ['/', '/jobs', '/jobs?course=COM%20110', '/jobs?course=ART%20999', '/about', '/settings', '/nope-404'];
+  if (jobId) for (const p of ['', '/review', '/review/approve-all', '/report', '/download', '/ai-log']) pages.push(`/jobs/${jobId}${p}`);
   const results = {};
   async function check(label) {
     await page.addScriptTag({ path: axePath });

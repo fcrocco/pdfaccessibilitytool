@@ -34,6 +34,8 @@ MESSAGES = {
     "retry": "The document was put back in line.",
     "deleted": "The document and all its files were deleted.",
     "ai_saved": "AI settings saved. New uploads will use them.",
+    "course_saved": "Course saved.",
+    "approved_all": "Approved {approved} image(s).{missing_note}",
 }
 
 
@@ -94,7 +96,15 @@ def check_csrf(request: Request, token: str):
 
 
 def page(request, name, status_code=200, **ctx):
-    ctx.setdefault("message", MESSAGES.get(request.query_params.get("msg", "")))
+    msg = MESSAGES.get(request.query_params.get("msg", ""))
+    if msg and "{approved}" in msg:
+        def num(k):
+            v = request.query_params.get(k, "0")
+            return int(v) if v.isdigit() else 0
+        m = num("missing")
+        msg = msg.format(approved=num("approved"), missing_note=(
+            f" {m} still need alt text: open the review to write it." if m else ""))
+    ctx.setdefault("message", msg)
     ctx["csrf"] = request.state.csrf
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
@@ -119,7 +129,7 @@ def ai_available() -> bool:
 def home(request: Request):
     describe_config = ai_settings.describe
     return page(request, "upload.html", title="Upload a PDF", ai_available=ai_available(),
-                ai=describe_config(), recent=db.all_jobs(5), errors=[])
+                ai=describe_config(), recent=db.all_jobs(5), errors=[], courses=db.courses()[0])
 
 
 @app.post("/upload")
@@ -137,20 +147,34 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
     if errors:
         describe_config = ai_settings.describe
         return page(request, "upload.html", status_code=400, title="Upload a PDF (error)",
-                    ai_available=ai_available(), ai=describe_config(), recent=db.all_jobs(5), errors=errors,
+                    ai_available=ai_available(), ai=describe_config(), recent=db.all_jobs(5), errors=errors, courses=db.courses()[0],
                     form={"course": course, "ai_allowed": ai_allowed})
     job_id = uuid.uuid4().hex
     os.makedirs(jobs.job_dir(job_id))
     with open(jobs.source_path(job_id), "wb") as f:
         f.write(data)
     name = os.path.basename(file.filename)
-    db.create(job_id, name, jobs.short_name(name), bool(ai_allowed) and ai_available(), "", course.strip()[:100])
+    db.create(job_id, name, jobs.short_name(name), bool(ai_allowed) and ai_available(), "",
+              " ".join(course.split())[:100])
     return RedirectResponse(f"/jobs/{job_id}?msg=uploaded", status_code=303)
 
 
 @app.get("/jobs", response_class=HTMLResponse)
-def job_list(request: Request):
-    return page(request, "jobs.html", title="All documents", jobs=db.all_jobs())
+def job_list(request: Request, course: str = ""):
+    course_list, no_course = db.courses()
+    selected = course.strip()
+    label = ("No course" if selected == db.NO_COURSE else selected) if selected else ""
+    return page(request, "jobs.html", title=f"All documents{': ' + label if label else ''}",
+                jobs=db.all_jobs(course=selected or None), courses=course_list, no_course=no_course,
+                selected=selected, selected_label=label, NO_COURSE=db.NO_COURSE)
+
+
+@app.post("/jobs/{job_id}/course")
+def set_course(request: Request, job_id: str, course: str = Form(""), csrf: str = Form("")):
+    check_csrf(request, csrf)
+    get_job(job_id)
+    db.update(job_id, course=" ".join(course.split())[:100])
+    return RedirectResponse(f"/jobs/{job_id}?msg=course_saved", status_code=303)
 
 
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -160,6 +184,7 @@ def job_page(request: Request, job_id: str):
     review = jobs.load_review(job_id)
     status = jobs.review_status(job, result, review) if result else None
     return page(request, "job.html", title=job["original_name"], job=job, result=result, status=status,
+                courses=db.courses()[0],
                 position=db.queue_position(job_id) if job["status"] == "queued" else None,
                 outputs=jobs.outputs(job))
 
@@ -270,12 +295,61 @@ async def review_save(request: Request, job_id: str):
                     job=job, result=result, review=review, items=_review_items(job, result, review),
                     suspects=result.get("ocr_suspects") or [], status=jobs.review_status(job, result, review),
                     errors=errors, alt_max=ALT_MAX, busy=False)
+    approve_all = form.get("action") == "approve_all"
     if jobs.inputs_hash(review) != job["inputs_hash"]:
         db.update(job_id, status="queued")
+        if approve_all:
+            return RedirectResponse(f"/jobs/{job_id}/review/approve-all", status_code=303)
         return RedirectResponse(f"/jobs/{job_id}?msg=rebuilding", status_code=303)
     st = jobs.review_status(job, result, review)
     db.update(job_id, status="ready" if st["complete"] else "review")
+    if approve_all:
+        return RedirectResponse(f"/jobs/{job_id}/review/approve-all", status_code=303)
     return RedirectResponse(f"/jobs/{job_id}?msg=saved", status_code=303)
+
+
+def _approve_all_plan(review):
+    """Which images "Approve all" would approve, and which it must leave (no alt text yet)."""
+    will, skip = [], []
+    for i, (key, v) in enumerate(review["alts"].items()):
+        if v.get("approved"):
+            continue
+        has_text = v.get("decorative") or (v.get("alt") or "").strip()
+        (will if has_text else skip).append({"i": i, "key": key, "ai": v.get("source") == "ai-draft",
+                                             "kind": v.get("kind", "figure")})
+    return will, skip
+
+
+@app.get("/jobs/{job_id}/review/approve-all", response_class=HTMLResponse)
+def approve_all_confirm(request: Request, job_id: str):
+    job = get_job(job_id)
+    if not jobs.load_result(job):
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    review = jobs.load_review(job_id)
+    will, skip = _approve_all_plan(review)
+    return page(request, "approve_all.html", title=f"Approve all images? {job['original_name']}", job=job,
+                will=will, skip=skip, n_ai=sum(1 for w in will if w["ai"]),
+                total=len(review["alts"]), busy=job["status"] in ("queued", "running"))
+
+
+@app.post("/jobs/{job_id}/review/approve-all")
+def approve_all_do(request: Request, job_id: str, csrf: str = Form("")):
+    check_csrf(request, csrf)
+    job = get_job(job_id)
+    result = jobs.load_result(job)
+    review = jobs.load_review(job_id)
+    will, skip = _approve_all_plan(review)
+    for w in will:
+        v = review["alts"][w["key"]]
+        v["approved"] = True
+        if v.get("source") in ("ai-draft", "missing", ""):
+            v["source"] = "reviewer"
+    jobs.save_review(job_id, review)
+    if job["status"] not in ("queued", "running"):     # a running rebuild sets the status when it finishes
+        st = jobs.review_status(job, result, review)
+        db.update(job_id, status="ready" if st["complete"] else "review")
+    q = f"approved={len(will)}&missing={len(skip)}"
+    return RedirectResponse(f"/jobs/{job_id}?msg=approved_all&{q}", status_code=303)
 
 
 @app.get("/jobs/{job_id}/images/{fn}")
