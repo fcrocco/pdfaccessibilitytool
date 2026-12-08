@@ -63,9 +63,34 @@ class OpenAICompatibleProvider:
         body = {"model": self.model, "max_tokens": max_tokens, "messages": [{"role": "user", "content": [
             {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}},
             {"type": "text", "text": prompt}]}]}
-        r = httpx.post(self.base_url + "/chat/completions", json=body, headers=headers, timeout=self.timeout)
+        # "Thinking" models (Gemma 4, Qwen 3.5, ...) can spend the whole reply on their hidden thinking step and
+        # return blank text. Ask for no thinking; Ollama maps reasoning_effort "none" to think=false. A server
+        # that rejects the field is asked again without it. ALT_REASONING_EFFORT="" stops sending it.
+        effort = os.environ.get("ALT_REASONING_EFFORT", "none").strip()
+        if effort:
+            body["reasoning_effort"] = effort
+        url = self.base_url + "/chat/completions"
+        r = httpx.post(url, json=body, headers=headers, timeout=self.timeout)
+        if r.status_code in (400, 422) and "reasoning_effort" in body:
+            body.pop("reasoning_effort")
+            r = httpx.post(url, json=body, headers=headers, timeout=self.timeout)
         r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"] or ""
+        msg = r.json()["choices"][0]["message"]
+        text = strip_thinking(msg.get("content") or "")
+        if not text:
+            raise RuntimeError("the model returned no text" + (
+                " (it used its reply on a thinking step; try a model without thinking, or a larger reply limit)"
+                if (msg.get("reasoning") or msg.get("reasoning_content")) else ""))
+        return text
+
+
+def strip_thinking(text: str) -> str:
+    """Remove a <think>...</think> block that some models put before their answer."""
+    import re
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    if "<think>" in text:              # reply cut off mid-thought: no answer at all
+        text = text.split("<think>")[0]
+    return text.strip()
 
 
 PROVIDER_LABELS = {"none": "No AI", "anthropic": "Claude (Anthropic API)",
