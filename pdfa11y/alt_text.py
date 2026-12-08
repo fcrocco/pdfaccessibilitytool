@@ -46,14 +46,44 @@ def _unfence(txt: str) -> str:
     return t.strip()
 
 
+_CTRL = re.compile(r"[\x08\x0c]")      # backspace / form feed: what \beta or \frac turn into
+
+
+def _repair_backslashes(t: str) -> str:
+    r"""Models often put raw LaTeX (\sum, \frac, $\beta_0$) inside JSON strings without doubling the
+    backslash. Double every lone backslash that isn't a valid escape we want to keep: \" \/ \uXXXX, and
+    \n \t \r only when not followed by a letter (so \nu, \theta, \rho stay LaTeX). Pairs already written
+    as \\ are left alone."""
+    def fix(m):
+        return m.group(0) if m.group(0) == "\\\\" else "\\\\"
+    return re.sub(r'\\\\|\\(?!["/]|u[0-9a-fA-F]{4}|[ntr](?![A-Za-z]))', fix, t)
+
+
+def _bad_values(js) -> bool:
+    r"""True if parsing silently turned LaTeX into control characters (\frac -> form feed + "rac")."""
+    vals = js.values() if isinstance(js, dict) else []
+    return any(isinstance(v, str) and _CTRL.search(v) for v in vals) or \
+        (isinstance(js, dict) and isinstance(js.get("latex"), str) and re.search(r"[\t\n\r]", js["latex"]))
+
+
 def _json_obj(txt: str) -> dict:
     t = _unfence(txt)
     if "{" not in t or "}" not in t:
         raise BadReply("the reply wasn't the JSON that was asked for")
+    raw = t[t.index("{"):t.rindex("}") + 1]
+    js = None
     try:
-        js = json.loads(t[t.index("{"):t.rindex("}") + 1])
+        js = json.loads(raw)
     except ValueError:
-        raise BadReply("the reply's JSON couldn't be read")
+        pass
+    if js is None or _bad_values(js):
+        try:
+            js = json.loads(_repair_backslashes(raw))
+        except ValueError:
+            raise BadReply("the reply's JSON couldn't be read")
+        if isinstance(js, dict):    # outside LaTeX, "\nThe" was a line break, not \nu
+            js = {k: re.sub(r"\\n(?=[A-Z\s]|$)", "\n", v) if isinstance(v, str) and k != "latex" else v
+                  for k, v in js.items()}
     if not isinstance(js, dict):
         raise BadReply("the reply's JSON wasn't an object")
     return js
