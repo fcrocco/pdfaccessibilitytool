@@ -14,14 +14,14 @@ by itself when it's done; you can leave and come back.
 
 ## 2. Review
 
-Open **Review alt text** from the document's page.
+Open the review step from the document's page. It is called **Review alt text**, or **Proofread the scanned text** for a scan with no images.
 
 - **Images.** For each image, check the alt text against the image and the text around it. Alt text should say
   what the image *means here*, in 120 characters or fewer ("Bar chart: enrollment doubled from 2020 to 2024",
   not "chart"). Put the detail of a chart or diagram in **Longer description**. Tick **Decorative** for images
   that add nothing (a repeated logo, an ornament). Then tick **Approved**.
 - **Equations** show a spoken form (what a screen reader says) and the LaTeX (which becomes MathML).
-- **Scans: OCR proofreading.** The list shows words that aren't in the dictionary. Compare each with the page.
+- **Scans: proofread the scanned text.** A scan's words were read from page images by text recognition (OCR), which can misread them, so a person confirms the text. The list shows words that aren't in the dictionary. Compare each with the page.
   If it's a misread, type what is printed. Use **Other corrections** for misreads that happen to be real words.
   Only restore what's printed: don't fix the author's spelling or reword anything. Then tick
   **I have proofread the OCR text**.

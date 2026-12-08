@@ -60,8 +60,8 @@
 
 <h2>What still needs a person</h2>
 <ul>
-  <li>Whether each image's alt text is accurate: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>
-  {% if status.scanned %}<li>Whether the OCR text matches the printed page: {{ 'confirmed' if not status.ocr_pending else 'not yet confirmed' }}.</li>{% endif %}
+  {% if status.alts_total %}<li>Whether each image's alt text is accurate: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>{% endif %}
+  {% if status.scanned %}<li>Whether the scanned text matches the printed page (text recognition can misread words): {{ 'proofread' if not status.ocr_pending else 'not yet proofread' }}.</li>{% endif %}
   <li>Whether the reading order and headings make sense. Open the <a href="/jobs/{{ job.id }}/preview">HTML preview</a> and skim it.</li>
   <li>A second opinion on the PDF from PAC or veraPDF, and Panorama after you upload to Moodle.</li>
 </ul>
