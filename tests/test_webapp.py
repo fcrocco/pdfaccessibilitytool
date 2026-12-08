@@ -135,3 +135,49 @@ def test_retention_cleanup(app_env):
         con.execute("UPDATE jobs SET created_at=0 WHERE id=?", (job_id,))
     assert webapp.worker.cleanup_old() >= 1
     assert webapp.db.get(job_id) is None and not os.path.exists(webapp.jobs.job_dir(job_id))
+
+
+def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
+    client, webapp, pdfdir = app_env
+    import webapp.ai_settings as ais
+    # nothing configured: the switch is shown but disabled, with a link to AI settings
+    home = client.get("/").text
+    assert 'role="switch"' in home and "disabled" in home.split('id="ai_allowed"')[1].split(">")[0]
+    assert 'href="/settings"' in home and "Your name" not in home
+    tok = csrf(client)
+    # validation errors
+    r = client.post("/settings", data={"csrf": tok, "provider": "openai-compatible", "base_url": "nope"})
+    assert r.status_code == 400 and 'href="#base_url"' in r.text and 'href="#model"' in r.text
+    r = client.post("/settings", data={"csrf": tok, "provider": "anthropic"})
+    assert r.status_code == 400 and 'href="#api_key"' in r.text
+    # save a self-hosted provider
+    r = client.post("/settings", follow_redirects=False, data={"csrf": tok, "provider": "openai-compatible",
+                    "base_url": "http://127.0.0.1:9/v1", "model": "vision-test", "api_key": "secret-key-1234"})
+    assert r.status_code == 303
+    assert oct(os.stat(ais._path()).st_mode & 0o777) == "0o600"
+    page = client.get("/settings").text
+    assert "secret-key-1234" not in page and "•••• 1234" in page
+    home = client.get("/").text
+    assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0]
+    env = ais.env_for_jobs()
+    assert env["ALT_PROVIDER"] == "openai-compatible" and env["ALT_API_KEY"] == "secret-key-1234"
+    # an empty key keeps the saved one
+    client.post("/settings", data={"csrf": tok, "provider": "openai-compatible",
+                                   "base_url": "http://127.0.0.1:9/v1", "model": "vision-test"})
+    assert ais.saved()["api_key"] == "secret-key-1234"
+    # test the connection: nothing listens on port 9, so it fails with a readable message
+    r = client.post("/settings", data={"csrf": tok, "provider": "openai-compatible", "action": "test",
+                                       "base_url": "http://127.0.0.1:9/v1", "model": "vision-test"})
+    assert "Test failed." in r.text
+    # an upload with the switch on is recorded as AI-allowed
+    pdf = make_pdf(str(pdfdir / "ai.pdf"))
+    job_id = upload(client, pdf, ai_allowed="1").headers["location"].split("/jobs/")[1].split("?")[0]
+    assert webapp.db.get(job_id)["ai_allowed"] == 1
+    # locked by IT: page refuses changes
+    monkeypatch.setenv("AI_SETTINGS_LOCKED", "1")
+    assert client.post("/settings", data={"csrf": tok, "provider": "none"}).status_code == 403
+    monkeypatch.delenv("AI_SETTINGS_LOCKED")
+    # back to no AI
+    client.post("/settings", data={"csrf": tok, "provider": "none"})
+    assert not ais.available()
+    webapp.jobs.remove(job_id); webapp.db.delete(job_id)

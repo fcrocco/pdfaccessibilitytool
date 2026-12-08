@@ -2,10 +2,11 @@
 
 ## 1. Upload
 
-Go to **Upload**, choose the PDF, and optionally add the course and your name so you can find it later.
+Go to **Upload**, choose the PDF, and optionally add the course so you can find it later.
 
-**AI-drafted alt text** (only shown if the server has AI set up): tick it to have AI write a first draft of each
-image's alt text. Leave it off for library-licensed readings (journal articles, e-book chapters) unless the
+**AI-drafted alt text**: turn on the switch to have AI write a first draft of each image's alt text. The switch
+is greyed out until an AI service is set up on the **AI settings** page (choose Claude and paste an API key, or
+enter the address of a model on your own server, then press **Save and test the connection**). Leave it off for library-licensed readings (journal articles, e-book chapters) unless the
 license allows AI tools. With it off, nothing leaves the server and you write the alt text yourself.
 
 A born-digital document takes about a minute. A scanned reading takes a few minutes. The document's page updates

@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field %}
+{% macro ferr(name) -%}{% set e = (errors | selectattr(0, 'equalto', name) | list) %}{% if e %}<p class="field-error" id="{{ name }}-error"><span class="visually-hidden">Error:</span> {{ e[0][1] }}</p>{% endif %}{%- endmacro %}
+{% macro invalid(name) -%}{% if (errors | selectattr(0, 'equalto', name) | list) %}aria-invalid="true"{% endif %}{%- endmacro %}
+{% block content %}
+<h1>AI settings</h1>
+<p>Only the alt-text step can use AI. Here you choose which AI service drafts alt text. Choosing one doesn't turn AI on for every document: each upload still has its own switch, and it starts off.</p>
+
+<div class="panel">
+  <h2>Right now</h2>
+  <p>{% if ai_available %}AI alt text is <strong>available</strong>, using {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}{% if ai.base_url %} at {{ ai.base_url }}{% endif %}.{% else %}AI alt text is <strong>not available</strong>: no AI service is set up.{% endif %}
+  {% if using_env and ai_available %}This comes from the server's settings file (.env).{% endif %}</p>
+</div>
+
+{% if test %}
+<div class="{{ 'notice' if test.ok else 'panel panel-error' }}" role="status"><p><strong>{{ 'Test passed.' if test.ok else 'Test failed.' }}</strong> {{ test.message }}</p></div>
+{% endif %}
+
+{% if not allow_ai %}
+<p>Your IT administrator has turned AI off on this server (ALLOW_AI=0), so these settings can't be changed here.</p>
+{% elif locked %}
+<p>Your IT administrator manages these settings in the server's settings file, so they can't be changed here.</p>
+{% else %}
+<form method="post" action="/settings" class="stack" novalidate autocomplete="off">
+  {{ csrf_field(csrf) }}
+  <fieldset class="field">
+    <legend>AI service</legend>
+    <div class="radio"><input type="radio" id="p-none" name="provider" value="none" {% if form.provider in ('none', '', None) %}checked{% endif %}>
+      <label for="p-none">No AI <span class="optional">(nothing is ever sent to an AI service)</span></label></div>
+    <div class="radio"><input type="radio" id="p-anthropic" name="provider" value="anthropic" aria-describedby="p-anthropic-hint" {% if form.provider == 'anthropic' %}checked{% endif %}>
+      <label for="p-anthropic">Claude, through the Anthropic API</label></div>
+    <p class="hint radio-hint" id="p-anthropic-hint">Needs an API key from console.anthropic.com. Use a university account or agreement rather than a personal one.</p>
+    <div class="radio"><input type="radio" id="p-oai" name="provider" value="openai-compatible" aria-describedby="p-oai-hint" {% if form.provider == 'openai-compatible' %}checked{% endif %}>
+      <label for="p-oai">A self-hosted or institutional model</label></div>
+    <p class="hint radio-hint" id="p-oai-hint">A vision model on your own server (for example Ollama or vLLM) or a campus AI gateway that accepts OpenAI-style requests. Nothing goes to an outside company unless that server sends it.</p>
+  </fieldset>
+
+  <div class="field">
+    <label for="api_key">API key <span class="optional">(Claude: required; self-hosted: only if your server asks for one)</span></label>
+    <p class="hint" id="api_key-hint">{% if key_hint %}A key is saved ({{ key_hint }}). Leave this empty to keep it.{% else %}Stored on this server only, and never shown again.{% endif %}</p>
+    {{ ferr('api_key') }}
+    <input type="password" id="api_key" name="api_key" autocomplete="new-password" spellcheck="false" aria-describedby="api_key-hint{% if (errors | selectattr(0, 'equalto', 'api_key') | list) %} api_key-error{% endif %}" {{ invalid('api_key') }}>
+  </div>
+  <div class="field">
+    <label for="base_url">Model server address <span class="optional">(self-hosted only)</span></label>
+    <p class="hint" id="base_url-hint">For example http://localhost:11434/v1 for Ollama on this computer.</p>
+    {{ ferr('base_url') }}
+    <input type="text" id="base_url" name="base_url" value="{{ form.base_url or '' }}" spellcheck="false" inputmode="url" aria-describedby="base_url-hint{% if (errors | selectattr(0, 'equalto', 'base_url') | list) %} base_url-error{% endif %}" {{ invalid('base_url') }}>
+  </div>
+  <div class="field">
+    <label for="model">Model name <span class="optional">(Claude: optional, default claude-sonnet-5-5; self-hosted: required)</span></label>
+    <p class="hint" id="model-hint">For a self-hosted model, the name your model server uses, for example llama3.2-vision.</p>
+    {{ ferr('model') }}
+    <input type="text" id="model" name="model" value="{{ form.model or '' }}" spellcheck="false" aria-describedby="model-hint{% if (errors | selectattr(0, 'equalto', 'model') | list) %} model-error{% endif %}" {{ invalid('model') }}>
+  </div>
+  <div class="actions-inline">
+    <button type="submit" class="button" name="action" value="save">Save</button>
+    <button type="submit" class="button button-plain" name="action" value="test">Save and test the connection</button>
+  </div>
+  <p class="hint">The test sends one small blank square image, nothing from your documents.</p>
+</form>
+{% endif %}
+{% endblock %}

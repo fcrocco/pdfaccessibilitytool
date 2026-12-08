@@ -6,7 +6,7 @@
 <ul>
   <li>Text extraction, OCR, tagging, tables, headings and every check run on this server.</li>
   <li>Files are deleted automatically {{ settings.retention_days }} days after upload. You can delete a document sooner from its page.</li>
-  <li><strong>AI:</strong> {% if ai_available %}this server can draft alt text with {{ ai.provider }}{% if ai.model %} ({{ ai.model }}){% endif %}{% if ai.base_url %} at {{ ai.base_url }}{% endif %}. It's off for every document unless the uploader turns it on. When on, only each image and the text near it are sent, and every request is listed on the document's "AI use" page.{% else %}turned off on this server. Nothing is sent to an AI model; staff write alt text on the review screen.{% endif %}</li>
+  <li><strong>AI:</strong> {% if ai_available %}this server can draft alt text with {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}{% if ai.base_url %} at {{ ai.base_url }}{% endif %}. It's off for every document unless the uploader turns it on. When on, only each image and the text near it are sent, and every request is listed on the document's "AI use" page.{% else %}turned off on this server. Nothing is sent to an AI model; staff write alt text on the review screen.{% endif %}</li>
 </ul>
 <h2>The content rule</h2>
 <p>A remediated copy carries the original's text unchanged. Text is added or replaced only where an accessibility requirement needs it, and every run checks this word for word.</p>

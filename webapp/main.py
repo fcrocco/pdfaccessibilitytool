@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import db, jobs, worker
+from . import ai_settings, db, jobs, worker
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -33,6 +33,7 @@ MESSAGES = {
     "rebuilding": "Your review was saved. The document is being rebuilt with your changes; this page updates when it is done.",
     "retry": "The document was put back in line.",
     "deleted": "The document and all its files were deleted.",
+    "ai_saved": "AI settings saved. New uploads will use them.",
 }
 
 
@@ -110,21 +111,20 @@ def get_job(job_id):
 
 
 def ai_available() -> bool:
-    from pdfa11y.providers import from_env
-    return settings.allow_ai and from_env().name != "none"
+    return ai_settings.available()
 
 
 # ---------------------------------------------------------------- pages
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    from pdfa11y.providers import describe_config
+    describe_config = ai_settings.describe
     return page(request, "upload.html", title="Upload a PDF", ai_available=ai_available(),
                 ai=describe_config(), recent=db.all_jobs(5), errors=[])
 
 
 @app.post("/upload")
 async def upload(request: Request, file: UploadFile = File(None), ai_allowed: str = Form(""),
-                 submitter: str = Form(""), course: str = Form(""), csrf: str = Form("")):
+                 course: str = Form(""), csrf: str = Form("")):
     check_csrf(request, csrf)
     errors = []
     data = await file.read(settings.max_upload_mb * 1024 * 1024 + 1) if file and file.filename else b""
@@ -135,17 +135,16 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
     elif not data[:1024].lstrip().startswith(b"%PDF"):
         errors.append(("file", "That file isn't a PDF. Choose a file that ends in .pdf."))
     if errors:
-        from pdfa11y.providers import describe_config
+        describe_config = ai_settings.describe
         return page(request, "upload.html", status_code=400, title="Upload a PDF (error)",
                     ai_available=ai_available(), ai=describe_config(), recent=db.all_jobs(5), errors=errors,
-                    form={"submitter": submitter, "course": course, "ai_allowed": ai_allowed})
+                    form={"course": course, "ai_allowed": ai_allowed})
     job_id = uuid.uuid4().hex
     os.makedirs(jobs.job_dir(job_id))
     with open(jobs.source_path(job_id), "wb") as f:
         f.write(data)
     name = os.path.basename(file.filename)
-    db.create(job_id, name, jobs.short_name(name), bool(ai_allowed) and ai_available(),
-              submitter.strip()[:100], course.strip()[:100])
+    db.create(job_id, name, jobs.short_name(name), bool(ai_allowed) and ai_available(), "", course.strip()[:100])
     return RedirectResponse(f"/jobs/{job_id}?msg=uploaded", status_code=303)
 
 
@@ -349,8 +348,65 @@ def preview(job_id: str):
 
 @app.get("/about", response_class=HTMLResponse)
 def about(request: Request):
-    from pdfa11y.providers import describe_config
-    return page(request, "about.html", title="About this tool", ai=describe_config(), ai_available=ai_available())
+    return page(request, "about.html", title="About this tool", ai=ai_settings.describe(), ai_available=ai_available())
+
+
+# ---------------------------------------------------------------- AI settings
+def _settings_page(request, status_code=200, errors=None, form=None, test=None):
+    cur = ai_settings.saved() or {}
+    using_env = not ai_settings.saved()
+    return page(request, "settings.html", status_code=status_code, title="AI settings", errors=errors or [],
+                form=form or {"provider": (cur or ai_settings.effective()).get("provider", "none"),
+                              "model": cur.get("model", ""), "base_url": cur.get("base_url", "")},
+                key_hint=ai_settings.masked_key(cur), using_env=using_env, env_cfg=ai_settings.describe() if using_env else None,
+                locked=ai_settings.locked(), allow_ai=settings.allow_ai, ai=ai_settings.describe(),
+                ai_available=ai_available(), test=test)
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request):
+    return _settings_page(request)
+
+
+@app.post("/settings")
+async def settings_save(request: Request):
+    form = await request.form()
+    check_csrf(request, form.get("csrf", ""))
+    if ai_settings.locked() or not settings.allow_ai:
+        raise HTTPException(403, "AI settings are managed by your IT administrator on this server.")
+    choice = str(form.get("provider", "none"))
+    model = str(form.get("model", "")).strip()
+    base_url = str(form.get("base_url", "")).strip().rstrip("/")
+    new_key = str(form.get("api_key", "")).strip()
+    old = ai_settings.saved() or {}
+    keep_key = old.get("api_key", "") if old.get("provider") == choice else ""
+    cfg = {"provider": choice if choice in ("none", "anthropic", "openai-compatible") else "none"}
+    errors = []
+    if cfg["provider"] == "anthropic":
+        cfg.update(model=model or "claude-sonnet-5-5", api_key=new_key or keep_key)
+        if not cfg["api_key"]:
+            errors.append(("api_key", "Enter the API key for Claude. It starts with sk-ant-."))
+    elif cfg["provider"] == "openai-compatible":
+        cfg.update(model=model, base_url=base_url, api_key=new_key or keep_key)
+        if not base_url.startswith(("http://", "https://")):
+            errors.append(("base_url", "Enter the model server's address, starting with http:// or https://."))
+        if not model:
+            errors.append(("model", "Enter the model's name, as the model server lists it."))
+    if errors:
+        return _settings_page(request, 400, errors, {"provider": cfg["provider"], "model": model, "base_url": base_url})
+    ai_settings.save(cfg)
+    test = None
+    if cfg["provider"] != "none" and form.get("action") == "test":
+        test = providers_test()
+    if test is None:
+        return RedirectResponse("/settings?msg=ai_saved", status_code=303)
+    return _settings_page(request, test=test)
+
+
+def providers_test():
+    from pdfa11y.providers import test_provider
+    ok, msg = test_provider(ai_settings.provider())
+    return {"ok": ok, "message": msg}
 
 
 @app.get("/healthz")
