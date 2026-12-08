@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   status TEXT NOT NULL,          -- queued | running | review | ready | failed
   ai_allowed INTEGER NOT NULL DEFAULT 0,
   submitter TEXT DEFAULT '',
-  course TEXT DEFAULT '',
+  course TEXT DEFAULT '',        -- shown as "Folder" in the app (kept as course so existing data carries over)
   run_no INTEGER NOT NULL DEFAULT 0,
   inputs_hash TEXT DEFAULT '',
   error TEXT DEFAULT '',

@@ -102,7 +102,7 @@ Even with a provider configured, AI is off for each upload unless the uploader t
 
 ## Data and privacy summary (for a security review)
 
-- **Stored:** the uploaded PDF, its outputs, reviewer decisions (alt text, OCR corrections), the course
+- **Stored:** the uploaded PDF, its outputs, reviewer decisions (alt text, OCR corrections), the folder
   name if one was typed, and timestamps. No student data is collected by the app, though uploaded course
   files could contain some.
 - **Where:** only in `DATA_DIR` on this server.

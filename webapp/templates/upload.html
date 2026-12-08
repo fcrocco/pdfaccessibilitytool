@@ -14,10 +14,10 @@
     <input type="file" id="file" name="file" accept="application/pdf,.pdf" required aria-describedby="file-hint{% if ferr %} file-error{% endif %}" {% if ferr %}aria-invalid="true"{% endif %}>
   </div>
   <div class="field">
-    <label for="course">Course <span class="optional">(optional)</span></label>
-    <p class="hint" id="course-hint">For example, COM 110. Lets you filter the All documents page by course.</p>
-    <input type="text" id="course" name="course" maxlength="100" autocomplete="off" aria-describedby="course-hint" value="{{ form.course or '' }}"{% if courses %} list="course-list"{% endif %}>
-    {% if courses %}<datalist id="course-list">{% for c, n in courses %}<option value="{{ c }}">{% endfor %}</datalist>{% endif %}
+    <label for="folder">Folder <span class="optional">(optional)</span></label>
+    <p class="hint" id="folder-hint">Any name you like, such as a course, a department, or a project. Lets you filter the All documents page by folder.</p>
+    <input type="text" id="folder" name="folder" maxlength="100" autocomplete="off" aria-describedby="folder-hint" value="{{ form.folder or '' }}"{% if folders %} list="folder-list"{% endif %}>
+    {% if folders %}<datalist id="folder-list">{% for c, n in folders %}<option value="{{ c }}">{% endfor %}</datalist>{% endif %}
   </div>
   <fieldset class="field ai-toggle">
     <legend>AI-drafted alt text</legend>

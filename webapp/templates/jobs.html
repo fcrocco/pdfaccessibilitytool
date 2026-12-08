@@ -2,25 +2,25 @@
 {% from "_macros.html" import job_table %}
 {% block content %}
 <h1>All documents{% if selected_label %}: {{ selected_label }}{% endif %}</h1>
-{% if courses or no_course %}
+{% if folders or no_folder %}
 <form method="get" action="/jobs" class="filter">
-  <label for="course-filter">Show documents for</label>
-  <select id="course-filter" name="course">
-    <option value="" {% if not selected %}selected{% endif %}>All courses</option>
-    {% for c, n in courses %}<option value="{{ c }}" {% if selected|lower == c|lower %}selected{% endif %}>{{ c }} ({{ n }})</option>{% endfor %}
-    {% if no_course %}<option value="{{ NO_COURSE }}" {% if selected == NO_COURSE %}selected{% endif %}>No course ({{ no_course }})</option>{% endif %}
+  <label for="folder-filter">Show documents in</label>
+  <select id="folder-filter" name="folder">
+    <option value="" {% if not selected %}selected{% endif %}>All folders</option>
+    {% for c, n in folders %}<option value="{{ c }}" {% if selected|lower == c|lower %}selected{% endif %}>{{ c }} ({{ n }})</option>{% endfor %}
+    {% if no_folder %}<option value="{{ NO_FOLDER }}" {% if selected == NO_FOLDER %}selected{% endif %}>No folder ({{ no_folder }})</option>{% endif %}
   </select>
   <button type="submit" class="button">Filter</button>
   {% if selected %}<a href="/jobs">Show all</a>{% endif %}
 </form>
 {% endif %}
-<p role="status" class="summary-line">{{ jobs|length }} document{{ '' if jobs|length == 1 else 's' }}{% if selected_label %} for {{ selected_label }}{% endif %}.</p>
+<p role="status" class="summary-line">{{ jobs|length }} document{{ '' if jobs|length == 1 else 's' }}{% if selected_label %} in {{ selected_label }}{% endif %}.</p>
 {% if jobs %}
-{{ job_table(jobs, "Uploaded documents" ~ (" for " ~ selected_label if selected_label else "") ~ ", newest first") }}
+{{ job_table(jobs, "Uploaded documents" ~ (" in " ~ selected_label if selected_label else "") ~ ", newest first") }}
 {% elif selected %}
 <p>No documents match. <a href="/jobs">Show all documents</a>.</p>
 {% else %}
 <p>Nothing has been uploaded yet. <a href="/">Upload a PDF</a>.</p>
 {% endif %}
-<p class="hint">Set or change a document's course on its page.</p>
+<p class="hint">Put a document in a folder, or change its folder, on the document's page.</p>
 {% endblock %}

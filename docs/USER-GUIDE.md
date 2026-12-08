@@ -2,7 +2,7 @@
 
 ## 1. Upload
 
-Go to **Upload**, choose the PDF, and optionally add the course so you can find it later.
+Go to **Upload**, choose the PDF, and optionally type a **folder** name (a course, department, project, or anything else) so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; you can change a document's folder on its page.
 
 **AI-drafted alt text**: turn on the switch to have AI write a first draft of each image's alt text. The switch
 is greyed out until an AI service is set up on the **AI settings** page (choose Claude and paste an API key, or
