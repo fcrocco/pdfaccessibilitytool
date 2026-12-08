@@ -87,7 +87,9 @@ Only the alt-text step can use AI. Text extraction, OCR, tagging, tables and the
   account. Claude is also available through Amazon Bedrock and Google Vertex AI under existing cloud contracts;
   those can be added as providers.
 - `ALT_PROVIDER=openai-compatible` with `ALT_BASE_URL` and `ALT_MODEL`: a self-hosted open-weight vision model
-  (for example under Ollama or vLLM on a GPU server), or an institutional AI gateway.
+  (for example under Ollama or vLLM on a GPU server), or an institutional AI gateway. Requests ask the model not
+  to use a "thinking" step (`reasoning_effort: none`), which thinking models such as Gemma 4 or Qwen 3.5 need in
+  order to return alt text; a server that rejects the setting is asked again without it.
 
 The provider can also be chosen in the app itself, on the **AI settings** page (pick a service, paste an API key
 or a model server address, and test the connection). Settings saved there are stored in `DATA_DIR/ai_settings.json`,
