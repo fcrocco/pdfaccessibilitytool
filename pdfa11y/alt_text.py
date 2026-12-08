@@ -22,6 +22,88 @@ Reply with JSON only: {{"alt": "...", "description": "..."}}
 If the image is purely decorative (logo repeated, ornament), reply exactly: DECORATIVE"""
 
 ALT_MAX = 120
+# Reply length limits. Figures reply with JSON that can carry a 1-4 sentence description, and some
+# self-hosted models are wordy, so they get room; icons answer in a few words. ALT_MAX_TOKENS overrides.
+MAX_TOKENS = {"icon": 100, "figure": 800, "equation": 800}
+
+
+def _max_tokens(kind):
+    try:
+        return int(os.environ["ALT_MAX_TOKENS"])
+    except (KeyError, ValueError):
+        return MAX_TOKENS.get(kind or "figure", 800)
+
+
+class BadReply(Exception):
+    pass
+
+
+def _unfence(txt: str) -> str:
+    """Drop Markdown code fences (```json ... ```) around a reply."""
+    t = txt.strip()
+    t = re.sub(r"^```[a-zA-Z]*\s*", "", t)
+    t = re.sub(r"\s*```\s*$", "", t)
+    return t.strip()
+
+
+def _json_obj(txt: str) -> dict:
+    t = _unfence(txt)
+    if "{" not in t or "}" not in t:
+        raise BadReply("the reply wasn't the JSON that was asked for")
+    try:
+        js = json.loads(t[t.index("{"):t.rindex("}") + 1])
+    except ValueError:
+        raise BadReply("the reply's JSON couldn't be read")
+    if not isinstance(js, dict):
+        raise BadReply("the reply's JSON wasn't an object")
+    return js
+
+
+def _salvage_alt(partial: str) -> str:
+    """From a cut-off JSON reply, the "alt" value if it was complete before the cut."""
+    m = re.search(r'"alt"\s*:\s*"((?:[^"\\]|\\.)*)"', _unfence(partial))
+    if not m:
+        return ""
+    try:
+        return json.loads('"' + m.group(1) + '"').strip()
+    except ValueError:
+        return ""
+
+
+def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
+    """Turn a model reply into an alt-text entry, or raise BadReply. Never stores raw JSON or fences as alt text."""
+    t = _unfence(txt)
+    if kind == "equation":
+        if truncated:
+            raise BadReply("the reply was cut off before the equation was complete")
+        js = _json_obj(t)
+        if not js.get("speech") or not js.get("latex"):
+            raise BadReply("the reply was missing the equation's spoken form or LaTeX")
+        return {"alt": str(js["speech"]).strip(), "latex": str(js["latex"]).strip(), "decorative": False}
+    if t.upper().startswith("DECORATIVE"):
+        return {"alt": "", "decorative": True}
+    if kind == "icon":
+        if truncated or "{" in t or "\n" in t or len(t) > 80:
+            raise BadReply("the reply wasn't a short name for the icon")
+        return {"alt": t.strip(' "\''), "decorative": False}
+    looks_json = t.startswith("{") or '"alt"' in t
+    if truncated:
+        alt = _salvage_alt(t) if looks_json else ""
+        if not alt:
+            raise BadReply("the reply was cut off at the length limit")
+        return {"alt": alt, "decorative": False, "note": "reply was cut off; description dropped"}
+    if looks_json:
+        js = _json_obj(t)
+        alt = str(js.get("alt") or "").strip()
+        if not alt:
+            raise BadReply("the reply had no alt text")
+        out = {"alt": alt, "decorative": False}
+        if str(js.get("description") or "").strip():
+            out["description"] = str(js["description"]).strip()
+        return out
+    if "```" in t or len(t) > 600:
+        raise BadReply("the reply wasn't in the expected form")
+    return {"alt": t, "decorative": False}
 
 
 def short_alt(text: str, limit: int = ALT_MAX) -> str:
@@ -95,26 +177,18 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                                "image_key": key, "kind": kind or "figure", "image_bytes": len(png or b""),
                                "context_sent": contexts.get(key, "")[:600]})
             try:
-                txt = provider.describe(png, prompt, max_tokens=300).strip()
-                if kind == "equation":
-                    js = json.loads(txt[txt.index("{"):txt.rindex("}") + 1])
-                    out[key] = {"alt": js["speech"], "latex": js["latex"], "decorative": False,
-                                "source": "ai-draft", "needs_review": True}
-                    continue
-                dec = txt.upper().startswith("DECORATIVE")
-                alt, desc = txt, ""
-                if not dec and "{" in txt and kind != "icon":
-                    try:
-                        js = json.loads(txt[txt.index("{"):txt.rindex("}") + 1])
-                        alt, desc = js.get("alt", ""), js.get("description", "")
-                    except Exception:
-                        pass
-                out[key] = {"alt": "" if dec else alt, "decorative": dec, "source": "ai-draft", "needs_review": True}
-                if desc:
-                    out[key]["description"] = desc
+                from .providers import Truncated
+                try:
+                    entry = parse_reply(provider.describe(png, prompt, max_tokens=_max_tokens(kind)), kind)
+                except Truncated as t:
+                    entry = parse_reply(t.text, kind, truncated=True)
+                note = entry.pop("note", None)
+                if note and ai_log is not None:
+                    ai_log[-1]["note"] = note
+                out[key] = {**entry, "source": "ai-draft", "needs_review": True}
                 _enforce_length(out[key], kind)
                 continue
-            except Exception as e:  # network/API failure -> placeholder
+            except Exception as e:  # network/API failure, cut-off or unreadable reply -> placeholder
                 if ai_log is not None:
                     ai_log[-1]["error"] = str(e)[:300]
         out[key] = {"alt": "", "decorative": False, "source": "missing", "needs_review": True}

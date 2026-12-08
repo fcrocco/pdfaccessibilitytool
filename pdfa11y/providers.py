@@ -18,6 +18,14 @@ import base64
 import os
 
 
+class Truncated(Exception):
+    """The model hit the reply length limit; .text holds the partial reply."""
+
+    def __init__(self, text: str):
+        super().__init__("the reply was cut off at the length limit")
+        self.text = text
+
+
 class NoAI:
     name = "none"
     model = ""
@@ -41,7 +49,10 @@ class AnthropicProvider:
                 {"type": "image", "source": {"type": "base64", "media_type": "image/png",
                                              "data": base64.b64encode(png).decode()}},
                 {"type": "text", "text": prompt}]}])
-        return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+        text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+        if getattr(msg, "stop_reason", "") == "max_tokens":
+            raise Truncated(text)
+        return text
 
 
 class OpenAICompatibleProvider:
@@ -75,8 +86,11 @@ class OpenAICompatibleProvider:
             body.pop("reasoning_effort")
             r = httpx.post(url, json=body, headers=headers, timeout=self.timeout)
         r.raise_for_status()
-        msg = r.json()["choices"][0]["message"]
+        choice = r.json()["choices"][0]
+        msg = choice["message"]
         text = strip_thinking(msg.get("content") or "")
+        if text and choice.get("finish_reason") == "length":
+            raise Truncated(text)
         if not text:
             raise RuntimeError("the model returned no text" + (
                 " (it used its reply on a thinking step; try a model without thinking, or a larger reply limit)"
@@ -173,7 +187,9 @@ def test_provider(p) -> tuple[bool, str]:
     buf = io.BytesIO()
     Image.new("RGB", (32, 32), (11, 79, 138)).save(buf, "PNG")
     try:
-        reply = p.describe(buf.getvalue(), TEST_PROMPT, max_tokens=10)
+        reply = p.describe(buf.getvalue(), TEST_PROMPT, max_tokens=50)
+    except Truncated as t:          # a wordy answer still proves the connection works
+        reply = t.text
     except Exception as e:
         msg = str(e).strip().splitlines()[0][:300] if str(e).strip() else type(e).__name__
         return False, f"The AI service didn't answer: {msg}"

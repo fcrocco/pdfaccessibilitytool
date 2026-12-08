@@ -1,4 +1,5 @@
 """The alt-text step: per-document AI switch, swappable providers, and the AI request log."""
+import pytest
 from pdfa11y import alt_text, providers
 
 PNG = b"\x89PNG fake"
@@ -132,3 +133,64 @@ def test_reasoning_field_can_be_turned_off(monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda url, json, headers, timeout: sent.append(dict(json)) or _ok("x"))
     providers.OpenAICompatibleProvider(base_url="http://x/v1", model="m").describe(PNG, "p")
     assert "reasoning_effort" not in sent[0]
+
+
+# ---- reply parsing: never store raw JSON, code fences or a cut-off reply as alt text
+COVER_JSON = '{"alt": "Cover of the Journal of Molecular Liquids", "description": "Elsevier cover with the journal title."}'
+
+
+def test_fenced_plain_text_is_unwrapped():
+    assert alt_text.parse_reply("```\nBar chart of enrollment\n```", "figure")["alt"] == "Bar chart of enrollment"
+
+
+def test_fenced_json_is_parsed():
+    out = alt_text.parse_reply("```json\n" + COVER_JSON + "\n```", "figure")
+    assert out["alt"] == "Cover of the Journal of Molecular Liquids"
+    assert out["description"].startswith("Elsevier")
+
+
+def test_cut_off_reply_keeps_a_complete_alt_but_drops_the_rest():
+    partial = '```json\n{"alt": "Cover of the Journal of Molecular Liquids", "description": "Elsevier cover with the jour'
+    out = alt_text.parse_reply(partial, "figure", truncated=True)
+    assert out["alt"] == "Cover of the Journal of Molecular Liquids" and "description" not in out
+
+
+@pytest.mark.parametrize("reply,truncated", [
+    ('```json\n{"alt": "Cover of the Jour', True),          # cut off inside the alt text
+    ('```json\n{"alt": "Cover", "description": "Elsev', False),  # cut off, server didn't say so
+    ('{"alt": ""}', False),                                  # no alt
+    ("Here is a long ramble " * 40, False),                  # not an alt text at all
+])
+def test_unusable_replies_are_rejected(reply, truncated):
+    with pytest.raises(alt_text.BadReply):
+        alt_text.parse_reply(reply, "figure", truncated=truncated)
+
+
+def test_cut_off_reply_from_provider_becomes_placeholder_not_raw_text():
+    class CutOff(FakeProvider):
+        def describe(self, png, prompt, max_tokens=300):
+            self.max_tokens = max_tokens
+            raise providers.Truncated('```json\n{"alt": "Cover of the Jour')
+    p = CutOff("")
+    log = []
+    out = alt_text.resolve({"k": PNG}, None, {}, {"k": "figure"}, provider=p, ai_log=log)
+    assert out["k"] == {"alt": "", "decorative": False, "source": "missing", "needs_review": True}
+    assert "cut off" in log[0]["error"] and p.max_tokens >= 800
+
+
+def test_openai_compatible_reports_length_cutoff(monkeypatch):
+    import httpx
+    resp = _Resp(200, {"choices": [{"finish_reason": "length", "message": {"content": '{"alt": "Cov'}}]})
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: resp)
+    with pytest.raises(providers.Truncated):
+        providers.OpenAICompatibleProvider(base_url="http://x/v1", model="m").describe(PNG, "p")
+
+
+def test_icon_and_equation_replies():
+    assert alt_text.parse_reply("Go button", "icon")["alt"] == "Go button"
+    with pytest.raises(alt_text.BadReply):
+        alt_text.parse_reply('```json\n{"alt": "Go"}\n```', "icon")
+    eq = alt_text.parse_reply('```json\n{"latex": "a=b", "speech": "a equals b"}\n```', "equation")
+    assert eq["latex"] == "a=b" and eq["alt"] == "a equals b"
+    with pytest.raises(alt_text.BadReply):
+        alt_text.parse_reply('{"latex": "a=', "equation", truncated=True)
