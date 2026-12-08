@@ -194,3 +194,29 @@ def test_icon_and_equation_replies():
     assert eq["latex"] == "a=b" and eq["alt"] == "a equals b"
     with pytest.raises(alt_text.BadReply):
         alt_text.parse_reply('{"latex": "a=', "equation", truncated=True)
+
+
+# ---- LaTeX inside JSON: models often forget to double the backslashes
+def test_equation_reply_with_raw_latex_backslashes():
+    reply = '```json\n{"latex": "a = \\frac{1}{n(n-1)} \\sum_{i,j \\in C_n} d(i,j)", "speech": "a equals 1 over n times n minus 1"}\n```'
+    out = alt_text.parse_reply(reply, "equation")
+    assert out["latex"] == r"a = \frac{1}{n(n-1)} \sum_{i,j \in C_n} d(i,j)"
+
+
+def test_latex_that_happens_to_be_valid_json_escapes_is_not_mangled():
+    # \beta, \theta, \nabla, \rho, \frac start with JSON escapes (\b \t \n \r \f): they must stay LaTeX
+    reply = '{"latex": "\\beta_0 + \\theta \\times \\nabla \\rho + \\frac{1}{2}", "speech": "x"}'
+    out = alt_text.parse_reply(reply, "equation")
+    assert out["latex"] == r"\beta_0 + \theta \times \nabla \rho + \frac{1}{2}"
+
+
+def test_correctly_escaped_latex_is_unchanged():
+    reply = '{"latex": "\\\\beta_0 = \\\\nu", "speech": "beta zero equals nu"}'
+    assert alt_text.parse_reply(reply, "equation")["latex"] == r"\beta_0 = \nu"
+
+
+def test_chart_description_with_inline_latex():
+    reply = '{"alt": "Cluster size and Betti number $\\beta_0$ over time", "description": "Two panels.\\nThe $\\beta_1$ curve falls."}'
+    out = alt_text.parse_reply(reply, "figure")
+    assert out["alt"] == r"Cluster size and Betti number $\beta_0$ over time"
+    assert out["description"] == "Two panels.\nThe $\\beta_1$ curve falls."
