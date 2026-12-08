@@ -181,3 +181,38 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     client.post("/settings", data={"csrf": tok, "provider": "none"})
     assert not ais.available()
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
+
+
+def test_approve_all(app_env):
+    client, webapp, pdfdir = app_env
+    pdf = make_pdf(str(pdfdir / "approve.pdf"))
+    job_id = upload(client, pdf).headers["location"].split("/jobs/")[1].split("?")[0]
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    tok = csrf(client)
+    key = re.search(r'name="key_0" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
+
+    # an image with no alt text is never approved by "Approve all"
+    page = client.get(f"/jobs/{job_id}/review/approve-all").text
+    assert "still need alt text" in page and "Yes, approve" not in page
+    client.post(f"/jobs/{job_id}/review/approve-all", data={"csrf": tok})
+    assert webapp.jobs.load_review(job_id)["alts"][key]["approved"] is False
+
+    # "Save and approve all" saves the edit first, then asks for confirmation with the AI warning
+    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
+                    data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "action": "approve_all"})
+    assert r.headers["location"] == f"/jobs/{job_id}/review/approve-all"
+    page = client.get(r.headers["location"]).text
+    assert "Yes, approve 1 image" in page and "misread small text" in page
+    assert webapp.jobs.load_review(job_id)["alts"][key]["approved"] is False   # nothing approved yet
+
+    r = client.post(f"/jobs/{job_id}/review/approve-all", data={"csrf": tok}, follow_redirects=False)
+    assert "approved=1" in r.headers["location"]
+    assert "Approved 1 image(s)." in client.get(r.headers["location"]).text
+    v = webapp.jobs.load_review(job_id)["alts"][key]
+    assert v["approved"] and v["source"] == "reviewer"
+    # the edit queued a rebuild; when it finishes the document is ready
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    assert webapp.db.get(job_id)["status"] == "ready"
+    webapp.jobs.remove(job_id); webapp.db.delete(job_id)

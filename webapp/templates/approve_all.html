@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field %}
+{% block content %}
+<h1>Approve all images?</h1>
+<p><a href="/jobs/{{ job.id }}/review">Back to the review</a></p>
+{% if busy %}<div class="notice" role="status"><p>Your edits were saved and the document is being rebuilt with them. You can still approve now.</p></div>{% endif %}
+
+{% if will %}
+<p>This approves <strong>{{ will|length }} image{{ '' if will|length == 1 else 's' }}</strong> of {{ total }} with the alt text {{ 'it has' if will|length == 1 else 'they have' }} now{% if n_ai %}, including {{ n_ai }} AI draft{{ '' if n_ai == 1 else 's' }} no one has edited{% endif %}.</p>
+
+<div class="panel panel-warn" role="note" aria-labelledby="ai-warn">
+  <h2 id="ai-warn">Before you approve</h2>
+  <ul>
+    <li>AI drafts can misread small text, numbers, chart values, and codes (for example account numbers, chemical formulas, or button labels).</li>
+    <li>For images that contain text, such as screenshots, forms, and charts, check that the alt text or description includes the text a reader needs.</li>
+    <li>You stay responsible for the descriptions. You can still change any of them later on the review screen.</li>
+  </ul>
+</div>
+
+<form method="post" action="/jobs/{{ job.id }}/review/approve-all" class="actions-inline">
+  {{ csrf_field(csrf) }}
+  <button type="submit" class="button">Yes, approve {{ will|length }} image{{ '' if will|length == 1 else 's' }}</button>
+  <a class="button button-plain" href="/jobs/{{ job.id }}/review">No, go back to the review</a>
+</form>
+{% else %}
+<p>There's nothing to approve: every image that has alt text is already approved.</p>
+{% endif %}
+
+{% if skip %}
+<h2>Not included: {{ skip|length }} image{{ '' if skip|length == 1 else 's' }} still need alt text</h2>
+<p>These have no alt text yet, so they stay unapproved. Write their alt text, or mark them decorative, on the review screen.</p>
+<ul>{% for s in skip %}<li><a href="/jobs/{{ job.id }}/review#alt_{{ s.i }}">Image {{ s.i + 1 }}{% if s.kind == 'icon' %} (inline icon){% elif s.kind == 'equation' %} (equation){% endif %}</a></li>{% endfor %}</ul>
+{% endif %}
+{% endblock %}

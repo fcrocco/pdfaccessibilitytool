@@ -108,7 +108,9 @@
   {% endif %}
 
   <div class="actions">
-    <button type="submit" class="button">Save review</button>
+    <button type="submit" class="button" name="action" value="save">Save review</button>
+    {% if status.alts_pending %}<button type="submit" class="button button-plain" name="action" value="approve_all" aria-describedby="approve-all-hint">Save and approve all…</button>
+    <span class="hint" id="approve-all-hint">Approves every image that has alt text, after you confirm. Images still needing alt text stay unapproved.</span>{% endif %}
   </div>
 </form>
 {% endif %}

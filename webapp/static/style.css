@@ -117,3 +117,5 @@ input[type=password] { width:100%; max-width:40rem; font:inherit; padding:.45rem
 .button-plain { background:#fff; color:var(--brand); }
 .button-plain:hover { background:#e6eef7; color:var(--brand-dark); }
 @media (prefers-reduced-motion: reduce) { input.switch::after { transition:none; } }
+.actions .hint { display:inline-block; margin-left:.5rem; vertical-align:middle; }
+a.button { text-align:center; }
