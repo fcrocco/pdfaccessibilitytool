@@ -254,3 +254,19 @@ def test_figure_context_has_caption_nearby_text_and_image_words():
     assert "132107" in c and "5000" in c                # words read from the image
     _, ctx_no_ai, _ = pipeline.gather_images(doc, {}, ocr=False)
     assert "OCR" not in ctx_no_ai["f1"]
+
+
+def test_decorative_inline_icon_is_not_an_img():
+    # An <img alt=""> would still be tagged as a Figure without alt in the PDF (seen on the syllabus badge icon).
+    import io
+    from PIL import Image
+    from pdfa11y import render
+    from pdfa11y.model import Block, Document
+    buf = io.BytesIO()
+    Image.new("RGB", (20, 10), "red").save(buf, "PNG")
+    para = Block("para", text="Badge task", html="Badge \x00ICON:k1\x00 task")
+    doc = Document("t", "en", [para], "x.pdf", "born-digital")
+    out = render.render_html(doc, {"k1": {"alt": "", "decorative": True}}, {"k1": buf.getvalue()})
+    assert 'class="icon decorative-icon" aria-hidden="true"' in out and '<img class="icon"' not in out
+    out = render.render_html(doc, {"k1": {"alt": "Badge assignment", "decorative": False}}, {"k1": buf.getvalue()})
+    assert '<img class="icon"' in out and 'alt="Badge assignment"' in out

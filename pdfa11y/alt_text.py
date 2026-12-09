@@ -168,7 +168,8 @@ Reply with ONLY the name a screen reader should say in place of the icon, so the
 (1-4 words, no period, no quotes). If the button shows a word, use that word exactly. Otherwise name what it
 does, not what it looks like ("Search", not "Magnifying glass").
 Examples: Go button / Value help / Save / Search / Expand menu
-If it is purely decorative (adds nothing to the sentence), reply exactly: DECORATIVE"""
+An icon that marks certain items (for example a symbol shown next to some assignments) is not decorative: name
+what it marks. Only if it adds nothing to the sentence, reply exactly: DECORATIVE"""
 
 
 PROMPT_EQUATION = """This image is a numbered display equation from a scientific article. Context: "{ctx}"
