@@ -208,3 +208,95 @@ def test_change_outside_the_list_cannot_be_confirmed(app_env):
     r = client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": csrf(client), "confirmed": "1"})
     assert r.status_code == 409
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
+
+
+# ---------------------------------------------------------------- attribution, cover page, change log
+def test_copyright_footer_is_kept_once_and_counted_as_content(tmp_path):
+    import pymupdf
+    from pdfa11y import verify
+    path = str(tmp_path / "footer.pdf")
+    doc = pymupdf.open()
+    for i in range(3):
+        page = doc.new_page()
+        page.insert_text((72, 100), f"Body text of page {i + 1} for the reading.", fontsize=11)
+        page.insert_text((72, 780), "© 2020 Example Press. All rights reserved.", fontsize=8)
+        page.insert_text((300, 800), str(i + 1), fontsize=8)
+    doc.set_metadata({"title": "Footer Test Reading", "author": "A. Author", "subject": "Testing"})
+    doc.save(path)
+    lines = verify.original_pdf_lines(path)
+    keep = verify.attribution_notices(lines)
+    assert len(keep) == 1 and "Example Press" in lines[keep[0]][4]
+
+    from pdfa11y.pipeline import remediate
+    r = remediate(path, str(tmp_path / "out"), name="footer", ai=False, max_words=0)
+    assert r["attribution_check"]["ok"], r["attribution_check"]
+    assert r["attribution_check"]["author"] == "A. Author"
+    assert r["content_check"]["identical"], r["content_check"]["unexplained"]
+    html = open(r["outputs"]["html"]).read()
+    assert html.count("Example Press") == 1 and '<meta name="author" content="A. Author">' in html
+    assert pymupdf.open(r["outputs"]["pdf"]).metadata["author"] == "A. Author"
+
+
+def test_attribution_check_catches_a_dropped_author_or_notice(tmp_path):
+    from types import SimpleNamespace
+    from pdfa11y import allowed_changes
+    doc = SimpleNamespace(meta={"title": "Real Title Here", "author": "A. Author", "subject": "", "keywords": ""})
+    good = ('<html><head><title>Real Title Here</title><meta name="author" content="A. Author"></head>'
+            '<body><p>Text.</p><p>© 2020 Example Press</p></body></html>')
+    assert allowed_changes.attribution_check("x.pdf", doc, good, None, ["© 2020 Example Press"])["ok"]
+    no_author = good.replace('<meta name="author" content="A. Author">', "")
+    assert not allowed_changes.attribution_check("x.pdf", doc, no_author, None, [])["ok"]
+    no_notice = good.replace("<p>© 2020 Example Press</p>", "")
+    assert not allowed_changes.attribution_check("x.pdf", doc, no_notice, None, ["© 2020 Example Press"])["ok"]
+    retitled = good.replace("<title>Real Title Here</title>", "<title>Something else</title>")
+    assert not allowed_changes.attribution_check("x.pdf", doc, retitled, None, [])["ok"]
+
+
+def test_cover_page_only_with_approved_wording_and_only_when_asked():
+    from pdfa11y import allowed_changes
+    notice = allowed_changes.fair_use_notice("Handout", "A. Author")
+    assert notice[0].startswith("This is an accessible version of Handout by A. Author, prepared for students enrolled in this course")
+    assert "17 U.S.C. § 107" in notice[2] and "§ 121" in notice[2]
+    assert "checked by a person" in allowed_changes.fair_use_notice("H", scanned=True)[1]
+    cover = ('<section class="fair-use-notice" data-a11y="added"><h2>About this accessible copy</h2>'
+             + "".join(f"<p>{t}</p>" for t in notice) + "</section>")
+    page = PAGE.format(extra=cover)
+    r = allowed_changes.check(page, notice=notice)
+    assert r["ok"] and r["counts"]["fair_use_notice"] == 1
+    assert not allowed_changes.check(page)["ok"]                         # not asked for
+    assert not allowed_changes.check(page.replace("Please do not share", "Feel free to share"), notice=notice)["ok"]
+
+
+def test_cover_page_toggle_and_change_log(app_env):
+    client, webapp, pdfdir = app_env
+    pdf = make_pdf(str(pdfdir / "notice.pdf"))
+    job_id = upload(client, pdf, notice="1").headers["location"].split("/jobs/")[1].split("?")[0]
+    assert webapp.jobs.load_review(job_id)["fair_use_notice"] is True
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    job = webapp.db.get(job_id)
+    html = open(webapp.jobs.outputs(job)["html"]).read()
+    assert "About this accessible copy" in html and "students enrolled in this course" in html
+    page = client.get(f"/jobs/{job_id}").text
+    assert "Remove the cover page" in page and "Deleted automatically" in page and "Change log" in page
+
+    tok = csrf(client)
+    r = client.post(f"/jobs/{job_id}/notice", data={"csrf": tok, "notice": ""}, follow_redirects=False)
+    assert r.status_code == 303 and webapp.db.get(job_id)["status"] == "queued"
+    webapp.worker.run_job(webapp.db.claim_next())
+    job = webapp.db.get(job_id)
+    assert "About this accessible copy" not in open(webapp.jobs.outputs(job)["html"]).read()
+
+    key = re.search(r'name="key_0" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
+    client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "alt_0": "Gray box", "approved_0": "1"})
+    events = webapp.jobs.read_changes(job_id)
+    assert [e["event"] for e in events][:2] == ["uploaded", "run"]
+    assert any("Fair use cover page removed" in c for e in events if e["event"] == "review" for c in e["changes"])
+    assert any("alt text changed" in c for e in events if e["event"] == "review" for c in e["changes"])
+    run = next(e for e in events if e["event"] == "run")
+    assert run["text_unchanged"] and run["only_allowed_changes"] and run["attribution_kept"]
+    log = client.get(f"/jobs/{job_id}/changes").text
+    assert "remediation run 1" in log and "Image 1: alt text changed" in log and "deleted with the document" in log
+    # the log is deleted with the document
+    webapp.jobs.remove(job_id); webapp.db.delete(job_id)
+    assert not os.path.exists(webapp.jobs.job_dir(job_id))

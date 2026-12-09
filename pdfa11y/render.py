@@ -74,6 +74,9 @@ dl.meta dd { margin: 0; grid-column: 2; }
   figure, tr { break-inside: avoid; }
   .doc-footer { padding: 1rem 0 0; }
 }
+.fair-use-notice { border: 2px solid var(--rule); background: var(--tint); padding: .25rem 1.25rem 1rem; margin: 0 0 2rem; }
+.fair-use-notice h2 { border-top: 0; margin-top: .75rem; }
+@media print { .fair-use-notice { break-after: page; border: 0; background: none; } }
 """
 
 
@@ -201,7 +204,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             ptxt = re.sub(r"\[\^(\w{1,3})\]", r"<sup>\1</sup>", ptxt)        # note references from a fixes file
             if getattr(b, "label", None):
                 ptxt = f'<span class="label" data-a11y="added">{html.escape(b.label)}:</span> ' + ptxt
-            out.append(f"<p>{ptxt}</p>")
+            cls = ' class="attribution"' if getattr(b, "attribution", False) else ""
+            out.append(f"<p{cls}>{ptxt}</p>")
             last_para = b.text or ""
         elif k == "aside":
             out.append(f'<p class="margin-note"><span class="label" data-a11y="added">Margin note:</span> {html.escape(b.text).replace(chr(10), "<br>")}</p>')
@@ -350,13 +354,29 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
         out.insert(i2, nav)
     if part_nav:
         out.insert(1 if out and out[0].startswith("<h1") else 0, part_nav)
+    if getattr(doc, "notice", None):
+        # optional cover page, kept apart from the work: its own page in the PDF, a boxed note in the HTML
+        from .allowed_changes import NOTICE_HEADING
+        ps = "".join(f"<p>{html.escape(t)}</p>" for t in doc.notice)
+        out.insert(0, f'<section class="fair-use-notice" data-a11y="added" aria-labelledby="notice-h">'
+                      f'<h2 id="notice-h">{NOTICE_HEADING}</h2>{ps}</section>')
     body = "\n".join(out)
     # provenance goes in a comment, not in the reader's text (no content is added that accessibility does not need)
     footer = f'<!-- Accessible version of "{html.escape(doc.source_name)}", remediated {date.today():%Y-%m-%d}. -->'
     return (f'<!DOCTYPE html>\n<html lang="{doc.lang}">\n<head>\n<meta charset="utf-8">\n'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-            f"<title>{html.escape(doc.title)}</title>\n<style>{CSS}</style>\n</head>\n<body>\n<main>\n{body}\n</main>\n"
+            f"<title>{html.escape(doc.title)}</title>\n{_meta_tags(doc)}<style>{CSS}</style>\n</head>\n<body>\n<main>\n{body}\n</main>\n"
             f"{footer}\n</body>\n</html>\n")
+
+
+def _meta_tags(doc) -> str:
+    """The source's author, subject and keywords, unchanged (WeasyPrint copies them into the PDF's metadata)."""
+    m = getattr(doc, "meta", None) or {}
+    out = ""
+    for name, key in (("author", "author"), ("description", "subject"), ("keywords", "keywords")):
+        if m.get(key):
+            out += f'<meta name="{name}" content="{html.escape(m[key])}">\n'
+    return out
 
 
 def _intro_caption(t):

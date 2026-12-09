@@ -132,6 +132,20 @@ text can never slip a change past the content check. In the web app such a failu
 and cannot be confirmed away; an ordinary content-check difference can be confirmed by a person on the report
 page, for that run only.
 
+### Attribution (`allowed_changes.attribution_check`)
+
+Title, author and copyright notices are never stripped or altered. The source PDF's author, subject and keywords
+go into the HTML (`<meta>`) and the PDF's metadata unchanged; a meaningful source title stays the copy's title or
+appears in its text; and a copyright, licence or permission notice that repeats in the page margin
+(`verify.attribution_notices`) is content, not a running footer: one copy stays in the text (added back word for
+word at the end if extraction left it out). Any failure fails the final check (`attribution_check`).
+
+### Optional fair use cover page
+
+`--notice` (web app: a checkbox at upload, or the document page) adds "About this accessible copy" as the first
+page of the PDF and a boxed note at the top of the HTML, with the approved wording in
+`allowed_changes.fair_use_notice`. The check accepts exactly that wording, and only when it was asked for.
+
 ### Other safeguards
 
 - AI is used only for alt text and equation drafts. AI-drafted LaTeX is not shown as MathML until a person

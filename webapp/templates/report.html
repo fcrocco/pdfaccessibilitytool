@@ -29,7 +29,14 @@
   {% for id, desc, req in allowed_list %}<tr><th scope="row">{{ desc }}</th><td>{{ req }}</td><td>{{ '{:,}'.format(ac.counts.get(id, 0)) }}</td></tr>{% endfor %}
   </tbody>
 </table>
-{% set viol = (ac.violations or []) + ((pac.violations or []) if pac else []) %}
+{% set at = result.attribution_check %}
+{% if at %}
+<h3>Attribution: title, author and copyright notices</h3>
+<p>{% if at.ok %}<strong>Passed: kept unchanged.</strong>{% else %}<strong>Failed: see below.</strong>{% endif %}
+  {% if at.title %}Title: “{{ at.title }}”.{% endif %} {% if at.author %}Author: {{ at.author }} (in the HTML and the PDF's details).{% endif %}
+  {% if at.notices %}Copyright and permission notices kept in the text: {% for n in at.notices %}“{{ n }}”{{ '' if loop.last else '; ' }}{% endfor %}.{% elif not at.title and not at.author %}The original PDF lists no title, author or copyright notice in its margins.{% endif %}</p>
+{% endif %}
+{% set viol = (ac.violations or []) + ((pac.violations or []) if pac else []) + ((at.violations or []) if at else []) %}
 {% if viol %}
 <h3>Changes that are not on the list (these fail the check)</h3>
 <ul>{% for v in viol %}<li>{{ v.what }}: “{{ v.text }}”</li>{% endfor %}</ul>

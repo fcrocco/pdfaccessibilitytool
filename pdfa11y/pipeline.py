@@ -73,6 +73,37 @@ def apply_fixes(doc, fixes: dict) -> int:
     return n
 
 
+def source_metadata(src: str) -> dict:
+    """The source PDF's author, subject and keywords: carried into the HTML and PDF unchanged."""
+    import pymupdf
+    try:
+        m = pymupdf.open(src).metadata or {}
+    except Exception:
+        m = {}
+    return {k: " ".join(str(m.get(k) or "").split()) for k in ("title", "author", "subject", "keywords")}
+
+
+def keep_attribution(doc, orig_lines) -> list:
+    """Copyright, licence and permission notices are attribution, not page furniture: one copy of each stays in
+    the text even when it repeats in the page margin (verify.attribution_notices). A notice the extraction left
+    out is added back, word for word, at the end of the document. Returns the notices."""
+    from .model import Block
+    norm = lambda t: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", t or "")).strip()
+    have = norm(" ".join([b.text or "" for b in doc.blocks] + [x if isinstance(x, str) else "" for b in doc.blocks
+                                                               for x in (b.items or [])]
+                         + [str(c) for b in doc.blocks for r in (b.rows or []) for c in r]))
+    notices = []
+    for i in verify.attribution_notices(orig_lines):
+        t = norm(orig_lines[i][4])
+        notices.append(t)
+        if t not in have:
+            nb = Block("para", text=t, page=orig_lines[i][0])
+            nb.attribution = True
+            doc.blocks.append(nb)
+            have += " " + t
+    return notices
+
+
 def suspect_words(doc, limit: int = 200):
     """Words OCR produced that are not in the dictionary: a proofreading list for the reviewer."""
     from .audit import _SPELL
@@ -89,7 +120,7 @@ def suspect_words(doc, limit: int = 200):
 
 
 def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | None = None,
-              max_words: int = 3000, fixes_json: str | None = None, ai: bool = True) -> dict:
+              max_words: int = 3000, fixes_json: str | None = None, ai: bool = True, notice: bool = False) -> dict:
     """ai=False keeps the document entirely on this server: no image or text is sent to any AI model,
     and images without reviewed alt text get a placeholder that a person must fill in."""
     os.makedirs(outdir, exist_ok=True)
@@ -116,6 +147,17 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     if applied_fixes:
         doc.notes.append(f"Applied {applied_fixes} proofreading corrections from the reviewer's fixes file.")
     suspects = suspect_words(doc) if scanned else []
+
+    # ---- attribution: author/subject/keywords from the source, and copyright notices kept in the text
+    orig_lines = doc.raw_lines if scanned else verify.original_pdf_lines(src)
+    doc.meta = source_metadata(src)
+    from . import allowed_changes
+    if scanned and allowed_changes.meaningful_title(doc.meta.get("title", "")):
+        doc.title = doc.meta["title"]          # the work's own title, as its PDF names it (attribution)
+    notices = keep_attribution(doc, orig_lines)
+    # optional cover page "About this accessible copy" (fair use notice), only when asked for
+    doc.notice = allowed_changes.fair_use_notice(doc.title, doc.meta.get("author", ""),
+                                                 scanned) if notice else None
 
     # ---- alt text
     images, contexts, kinds = {}, {}, {}
@@ -152,7 +194,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         f.write(html_str)
     # ---- long documents: also write a split set of pages under the LMS word limit
     parts_out = []
-    parts = render.split_parts(doc, max_words, alts) if max_words else []
+    parts = render.split_parts(doc, max_words - (130 if doc.notice else 0), alts) if max_words else []
     if parts:
         import copy, html as H
         from .model import Block
@@ -181,7 +223,6 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                               "axe": verify.axe_html(pp, pp.replace(".html", "_axe.json"))})
 
     # ---- content fidelity: the copy must say what the original says (see verify.content_check)
-    orig_lines = doc.raw_lines if scanned else verify.original_pdf_lines(src)
     content = verify.content_check(orig_lines, html_str, doc.dispositions, doc.corrections)
     parts_content = None
     if parts_out:
@@ -189,17 +230,17 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         parts_content = verify.content_check(orig_lines, parts_html, doc.dispositions, doc.corrections)
 
     # ---- final check: every change is on the itemized list of allowed accessibility changes
-    from . import allowed_changes
-    allowed = allowed_changes.check(html_str, doc.dispositions, doc.corrections, scanned, content)
+    allowed = allowed_changes.check(html_str, doc.dispositions, doc.corrections, scanned, content, notice=doc.notice)
     parts_allowed = None
     if parts_out:
         parts_allowed = allowed_changes.check(parts_html, doc.dispositions, doc.corrections, scanned,
-                                              parts_content, main_html=html_str)
+                                              parts_content, main_html=html_str, notice=doc.notice)
 
     has_math = any(b.kind == "equation" for b in doc.blocks)
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
     render.render_pdf(pdf_html, pdf_path, doc.title)
     pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
+    attribution = allowed_changes.attribution_check(src, doc, html_str, pdf_path, notices)
 
     # ---- verify (independent of the remediation code paths)
     axe = verify.axe_html(html_path, os.path.join(outdir, f"{name}_axe.json"), os.path.join(outdir, f"{name}_html_view.png"))
@@ -219,6 +260,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "ocr_suspects": suspects, "fixes_applied": applied_fixes,
         "content_check": content, "parts_content_check": parts_content, "pdf_text_check": pdf_text,
         "allowed_changes_check": allowed, "parts_allowed_changes_check": parts_allowed,
+        "attribution_check": attribution,
         "corrections": doc.corrections, "dispositions": doc.dispositions, "html": html_path,
         "low_conf_count": len(getattr(doc, "low_conf_words", [])),
         "outputs": {"html": html_path, "pdf": pdf_path},
@@ -255,6 +297,7 @@ if __name__ == "__main__":
     ap.add_argument("--max-words", type=int, default=3000, help="also write a split set when longer (0 = never)")
     ap.add_argument("--fixes", help="JSON of proofreading corrections {\"misread\": \"correct\"}")
     ap.add_argument("--no-ai", action="store_true", help="never send anything to an AI model for this document")
+    ap.add_argument("--notice", action="store_true", help="add the optional fair use cover page")
     a = ap.parse_args()
-    r = remediate(a.pdf, a.outdir, a.alt, a.name, a.max_words, a.fixes, ai=not a.no_ai)
+    r = remediate(a.pdf, a.outdir, a.alt, a.name, a.max_words, a.fixes, ai=not a.no_ai, notice=a.notice)
     print(json.dumps({k: r[k] for k in ("name", "title", "blocks", "seconds")}, indent=1))

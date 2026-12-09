@@ -35,6 +35,8 @@ def run_job(job_id: str) -> None:
         cmd += ["--alt", alt_path]
     if fixes_path:
         cmd += ["--fixes", fixes_path]
+    if review.get("fair_use_notice"):
+        cmd.append("--notice")
     env = dict(os.environ)
     if job["ai_allowed"] and ai_settings.available():
         env.update(ai_settings.env_for_jobs())      # the AI settings in force right now (page, else .env)
@@ -69,7 +71,26 @@ def run_job(job_id: str) -> None:
     status = jobs.review_status(job, result, review)
     db.update(job_id, status="ready" if status["complete"] else "review", inputs_hash=jobs.inputs_hash(review),
               finished_at=time.time())
+    _log_run(job_id, n, result)
     log.info("job %s run %s finished in %.0fs", job_id, n, time.time() - t0)
+
+
+def _log_run(job_id, n, result):
+    """The change log entry for a run: every change the tool made, by kind, and what the checks found."""
+    try:
+        from pdfa11y.allowed_changes import ALLOWED
+        ac = result.get("allowed_changes_check") or {}
+        cc = result.get("content_check") or {}
+        at = result.get("attribution_check") or {}
+        jobs.log_change(job_id, "run", run=n,
+                        changes={ALLOWED[k][0]: v for k, v in (ac.get("counts") or {}).items() if k in ALLOWED},
+                        corrections=[f"{c.get('category')}: “{c.get('before')}” → “{c.get('after')}”"
+                                     for c in result.get("corrections") or []],
+                        left_out=[f"{d.get('category')}: “{d.get('text')}”" for d in result.get("dispositions") or []],
+                        text_unchanged=bool(cc.get("identical")), only_allowed_changes=bool(ac.get("ok", True)),
+                        attribution_kept=bool(at.get("ok", True)), ai_requests=(result.get("ai") or {}).get("requests", 0))
+    except Exception as e:  # the log must never fail a job
+        log.warning("change log for %s failed: %s", job_id, e)
 
 
 def _package(job, rdir, result):
