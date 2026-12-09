@@ -220,3 +220,10 @@ def test_chart_description_with_inline_latex():
     out = alt_text.parse_reply(reply, "figure")
     assert out["alt"] == r"Cluster size and Betti number $\beta_0$ over time"
     assert out["description"] == "Two panels.\nThe $\\beta_1$ curve falls."
+
+
+def test_decorative_inside_json_is_handled():
+    # Seen with gemma4:12b: "DECORATIVE" put in the description of a normal alt text, or as the alt itself.
+    out = alt_text.parse_reply('{"alt": "University logo.", "description": "DECORATIVE"}', "figure")
+    assert out == {"alt": "University logo.", "decorative": False}
+    assert alt_text.parse_reply('{"alt": "DECORATIVE", "description": ""}', "figure")["decorative"] is True
