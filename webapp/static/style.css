@@ -29,7 +29,7 @@ label, legend { display:block; font-weight:600; margin-bottom:.25rem; }
 legend { padding:0; }
 .optional { font-weight:400; color:var(--muted); }
 .hint { color:var(--muted); margin:.1rem 0 .4rem; font-size:.95rem; }
-input[type=text], input[type=file], textarea { width:100%; max-width:40rem; font:inherit; padding:.45rem .55rem; border:2px solid var(--line); border-radius:4px; background:#fff; color:var(--ink); }
+input[type=text], input[type=email], input[type=file], textarea { width:100%; max-width:40rem; font:inherit; padding:.45rem .55rem; border:2px solid var(--line); border-radius:4px; background:#fff; color:var(--ink); }
 textarea.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size:.9rem; }
 .checkbox { display:flex; align-items:flex-start; gap:.55rem; margin:.5rem 0; }
 .checkbox input { width:1.3rem; height:1.3rem; margin-top:.15rem; flex:none; accent-color: var(--brand); }
@@ -123,3 +123,13 @@ a.button { text-align:center; }
 .filter label { margin:0 0 .3rem; width:100%; }
 select { font:inherit; padding:.45rem .55rem; border:2px solid var(--line); border-radius:4px; background:#fff; color:var(--ink); max-width:100%; }
 .actions-inline input[type=text] { flex:1 1 16rem; }
+/* sign out button in the header, styled like the other header links */
+.inline-form { display:inline; margin:0; }
+.link-button { font:inherit; color:#fff; background:none; border:0; padding:0; cursor:pointer; text-decoration:none; }
+.link-button:hover { text-decoration: underline; text-decoration-thickness: 2px; }
+.link-button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.secret { font-family: ui-monospace, Menlo, Consolas, monospace; font-size:1.15rem; letter-spacing:.05em; }
+dl.facts { display:grid; grid-template-columns: max-content 1fr; gap:.3rem 1.25rem; margin:1rem 0; }
+dl.facts dt { font-weight:600; }
+dl.facts dd { margin:0; }
+@media (max-width: 30rem) { dl.facts { grid-template-columns: 1fr; } dl.facts dd { margin-bottom:.4rem; } }

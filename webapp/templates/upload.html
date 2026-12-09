@@ -47,6 +47,6 @@
 {% if recent %}
 <h2>Recent documents</h2>
 {{ job_table(recent, "Your five most recent uploads") }}
-<p><a href="/jobs">See all documents</a></p>
+<p><a href="/jobs">See all {{ 'your ' if settings.multi_user else '' }}documents</a></p>
 {% endif %}
 {% endblock %}

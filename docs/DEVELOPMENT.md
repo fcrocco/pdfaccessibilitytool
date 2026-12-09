@@ -9,7 +9,8 @@
 | `webapp/main.py` | Routes: upload, job pages, review, report, AI log, downloads, preview |
 | `webapp/worker.py` | Background threads that run the engine in a subprocess per job, plus retention cleanup |
 | `webapp/jobs.py` | Job folders, review state (`review.json`), engine sidecars for rebuilds, review status |
-| `webapp/db.py` | SQLite job table |
+| `webapp/db.py` | SQLite job table, and the queue order (people take turns; AI documents take turns on the model) |
+| `webapp/users.py` | Accounts, sign-in sessions, SSO header sign-in, usage counts, `python -m webapp.users` |
 | `webapp/templates/` | Jinja templates (accessible markup: labels, error summary, live status) |
 
 A job's review lives in `data/jobs/<id>/review.json`. Saving the review writes the engine's sidecar files
@@ -35,6 +36,11 @@ The app's own accessibility check (needs the app running and one processed job):
 uvicorn webapp.main:app --port 8000 &
 node tests/a11y/check_app_pages.js http://localhost:8000 <job_id> /tmp/a11y.json
 ```
+
+Every document has an `owner_id`; `main.get_job(request, id)` returns 404 for anyone else's document, so every
+route that takes a job id must go through it. `tests/test_multiuser.py` covers sign-in, privacy, the queue and
+the admin page. To check the sign-in and admin pages for accessibility, run the server with `AUTH_MODE=local`
+and pass `LOGIN_USER` and `LOGIN_PASSWORD` (an admin) to `check_app_pages.js`.
 
 ## Rules for changes
 

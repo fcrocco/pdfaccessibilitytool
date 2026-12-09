@@ -1,5 +1,16 @@
 # User guide
 
+## Signing in
+
+On a shared server you sign in first, with your university account or with the name and temporary password
+the tool's administrator gave you (you then choose your own password). Your documents are private: only you
+can open them, their review, change log and downloads. On a shared server the documents page is called
+**My documents**. **Your account** has your upload preferences (start each upload with the AI switch on, or the
+fair use cover page ticked) and **Sign out**. Uploads from everyone wait in one line and take turns, so the
+document's page may say it is waiting behind others; it updates by itself.
+
+On your own computer there is no sign-in.
+
 ## 1. Upload
 
 Go to **Upload**, choose the PDF, and optionally type a **folder** name (a course, department, project, or anything else) so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; you can change a document's folder on its page.

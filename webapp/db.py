@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   created_at REAL NOT NULL,
   updated_at REAL NOT NULL,
   started_at REAL,
-  finished_at REAL
+  finished_at REAL,
+  owner_id INTEGER               -- the account that uploaded it (webapp/users.py); only it can open the document
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created_at);
 """
@@ -54,16 +55,23 @@ def init():
     os.makedirs(settings.jobs_dir, exist_ok=True)
     with connect() as con:
         con.executescript(SCHEMA)
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(jobs)")}
+        if "owner_id" not in cols:       # databases from before accounts existed
+            con.execute("ALTER TABLE jobs ADD COLUMN owner_id INTEGER")
+        con.execute("CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner_id, created_at)")
+        from . import users
+        users.init(con)
         # jobs interrupted by a restart go back in the queue
         con.execute("UPDATE jobs SET status='queued', updated_at=? WHERE status='running'", (time.time(),))
 
 
-def create(job_id, original_name, short_name, ai_allowed, submitter="", course=""):
+def create(job_id, original_name, short_name, ai_allowed, submitter="", course="", owner_id=None):
     now = time.time()
     with connect() as con:
         con.execute("INSERT INTO jobs(id, original_name, short_name, status, ai_allowed, submitter, course,"
-                    " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (job_id, original_name, short_name, "queued", int(ai_allowed), submitter, course, now, now))
+                    " created_at, updated_at, owner_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (job_id, original_name, short_name, "queued", int(ai_allowed), submitter, course, now, now,
+                     owner_id))
 
 
 def get(job_id):
@@ -75,25 +83,27 @@ def get(job_id):
 NO_COURSE = "__none__"
 
 
-def all_jobs(limit=200, course=None):
-    """Newest first. course=None: all; NO_COURSE: documents with no course; else that course (any case)."""
-    sql, args = "SELECT * FROM jobs", []
+def all_jobs(owner_id, limit=200, course=None):
+    """One account's documents, newest first. course=None: all; NO_COURSE: documents with no course; else that
+    course (any case)."""
+    sql, args = "SELECT * FROM jobs WHERE owner_id=?", [owner_id]
     if course == NO_COURSE:
-        sql += " WHERE TRIM(COALESCE(course, '')) = ''"
+        sql += " AND TRIM(COALESCE(course, '')) = ''"
     elif course:
-        sql += " WHERE LOWER(TRIM(course)) = LOWER(TRIM(?))"
+        sql += " AND LOWER(TRIM(course)) = LOWER(TRIM(?))"
         args.append(course)
     with connect() as con:
         return [dict(r) for r in con.execute(sql + " ORDER BY created_at DESC LIMIT ?", (*args, limit))]
 
 
-def courses():
-    """Distinct course names (as first typed), sorted, with how many documents each has."""
+def courses(owner_id):
+    """One account's distinct course names (as first typed), sorted, with how many documents each has."""
     with connect() as con:
         rows = con.execute("SELECT MIN(TRIM(course)) AS name, COUNT(*) AS n FROM jobs "
-                           "WHERE TRIM(COALESCE(course, '')) != '' GROUP BY LOWER(TRIM(course)) "
-                           "ORDER BY LOWER(TRIM(course))").fetchall()
-        none = con.execute("SELECT COUNT(*) FROM jobs WHERE TRIM(COALESCE(course, '')) = ''").fetchone()[0]
+                           "WHERE owner_id=? AND TRIM(COALESCE(course, '')) != '' GROUP BY LOWER(TRIM(course)) "
+                           "ORDER BY LOWER(TRIM(course))", (owner_id,)).fetchall()
+        none = con.execute("SELECT COUNT(*) FROM jobs WHERE owner_id=? AND TRIM(COALESCE(course, '')) = ''",
+                           (owner_id,)).fetchone()[0]
     return [(r["name"], r["n"]) for r in rows], none
 
 
@@ -104,25 +114,64 @@ def update(job_id, **fields):
         con.execute(f"UPDATE jobs SET {keys} WHERE id=?", (*fields.values(), job_id))
 
 
-def claim_next():
-    """Atomically take the oldest queued job."""
+def _queue_order(con):
+    """Waiting documents in the order they will run. People take turns: each person's first waiting document
+    comes before anyone's second, so one person uploading twenty readings doesn't hold up everyone else.
+    Within a turn, the document that has waited longest goes first."""
+    queued = con.execute("SELECT id, owner_id, ai_allowed, updated_at FROM jobs WHERE status='queued' "
+                         "ORDER BY updated_at").fetchall()
+    running = con.execute("SELECT owner_id, ai_allowed FROM jobs WHERE status='running'").fetchall()
+    turns = {}
+    for r in running:
+        turns[r["owner_id"]] = turns.get(r["owner_id"], 0) + 1
+    order = []
+    for q in queued:
+        t = turns.get(q["owner_id"], 0)
+        turns[q["owner_id"]] = t + 1
+        order.append((t, q["updated_at"], q))
+    order.sort(key=lambda x: (x[0], x[1]))
+    ai_running = sum(1 for r in running if r["ai_allowed"])
+    return [q for _, _, q in order], ai_running
+
+
+def claim_next(ai_limit=None):
+    """Atomically take the next waiting job (see _queue_order). ai_limit: how many documents with AI allowed may
+    run at once (None: no limit, for example when no AI model is configured)."""
     with _lock, connect() as con:
         con.execute("BEGIN IMMEDIATE")
-        r = con.execute("SELECT id FROM jobs WHERE status='queued' ORDER BY updated_at LIMIT 1").fetchone()
-        if not r:
+        order, ai_running = _queue_order(con)
+        pick = None
+        for q in order:
+            if q["ai_allowed"] and ai_limit is not None and ai_running >= ai_limit:
+                continue
+            pick = q
+            break
+        if not pick:
             return None
         con.execute("UPDATE jobs SET status='running', started_at=?, updated_at=?, error='' WHERE id=?",
-                    (time.time(), time.time(), r["id"]))
-        return r["id"]
+                    (time.time(), time.time(), pick["id"]))
+        return pick["id"]
 
 
 def queue_position(job_id):
+    """1 = next to run."""
     with connect() as con:
-        j = con.execute("SELECT updated_at FROM jobs WHERE id=?", (job_id,)).fetchone()
-        if not j:
-            return None
-        return con.execute("SELECT COUNT(*) FROM jobs WHERE status='queued' AND updated_at < ?",
-                           (j["updated_at"],)).fetchone()[0] + 1
+        order, _ = _queue_order(con)
+    for i, q in enumerate(order):
+        if q["id"] == job_id:
+            return i + 1
+    return None
+
+
+def waiting_count(owner_id):
+    with connect() as con:
+        return con.execute("SELECT COUNT(*) FROM jobs WHERE owner_id=? AND status IN ('queued','running')",
+                           (owner_id,)).fetchone()[0]
+
+
+def queue_summary():
+    with connect() as con:
+        return {r["status"]: r["n"] for r in con.execute("SELECT status, COUNT(*) AS n FROM jobs GROUP BY status")}
 
 
 def delete(job_id):

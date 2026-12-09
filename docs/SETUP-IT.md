@@ -1,6 +1,7 @@
 # Setup guide for IT
 
-This guide installs the pilot on one Linux server (or a campus VM) for a small team of instructional designers.
+This guide installs the pilot on one Linux server (or a campus VM) for faculty and instructional designers.
+Each person signs in and sees only their own documents.
 It assumes comfort with a Linux command line. Nothing here needs a developer.
 
 ## What it is
@@ -64,19 +65,97 @@ All settings are environment variables, listed with explanations in `.env.exampl
 |---|---|---|
 | `DATA_DIR` | `data` | Uploads, outputs, database |
 | `WORKERS` | 1 | Documents processed at the same time. About one per 2 cores |
+| `AI_WORKERS` | 1 | Of those, how many may use the AI model at once. Keep 1 for one GPU running Ollama |
+| `MAX_QUEUED_PER_USER` | 20 | Most documents one person can have waiting at once |
+| `AUTH_MODE` | `none` | Sign-in: `none` (one person, own computer), `local` (passwords), `sso` (university sign-on). See below |
+| `ADMIN_USERS` | empty | User names that are always admins (comma-separated) |
 | `RETENTION_DAYS` | 30 | Documents and outputs are deleted this many days after upload (checked hourly) |
 | `MAX_UPLOAD_MB` | 100 | Largest upload accepted (also set your proxy's body size limit) |
-| `PILOT_USERNAME` / `PILOT_PASSWORD` | empty | A shared sign-in for the team pilot. Use only over HTTPS |
+| `PILOT_USERNAME` / `PILOT_PASSWORD` | empty | Older shared sign-in (one password for everyone). Replaced by `AUTH_MODE` |
 | `ALT_PROVIDER` | `none` | AI for alt text: `none`, `anthropic`, or `openai-compatible` (can also be set on the AI settings page) |
 | `AI_SETTINGS_LOCKED` | off | `1` stops the AI settings page from changing anything |
 | `CHROME` | `/usr/bin/google-chrome` | Path to Chromium/Chrome for the accessibility check |
 
-## Sign-in
+## Sign-in and accounts
 
-The pilot has a simple shared username and password (HTTP Basic, set in the settings) meant for a small team on a
-campus network or VPN. University single sign-on (SAML/Shibboleth) is the next step before opening the tool to
-faculty; the usual approach is to put the app behind the campus SSO proxy (for example Apache with
-mod_auth_mellon or mod_shib, or an identity-aware proxy) so the app itself needs no changes.
+Every document belongs to the account that uploaded it. Only that person can open it, its review, change log
+and downloads; anyone else gets "No such document". Admins see an **Admin** page with each account's usage
+(documents now, uploads and AI requests in total, last active) and can add accounts, give admin rights, turn
+off sign-in, or remove an account together with all its documents. Admins can't open other people's documents.
+The AI settings page affects everyone, so on a shared server only admins can change it.
+
+Documents wait in one line, and people take turns: each person's next document goes before anyone's second
+one, so a person uploading a whole semester of readings doesn't hold up a colleague with one handout.
+Documents that may use AI alt text also take turns on the model (`AI_WORKERS`, default 1); documents without
+AI go ahead of them when the model is busy.
+
+### Option 1: university single sign-on (recommended for faculty)
+
+The app doesn't speak SAML or OpenID Connect itself. The web server in front of it does the sign-in and passes
+the person's user name to the app in a header. This is the usual campus pattern, and it works with:
+
+- **Shibboleth / SAML**: Apache with `mod_shib` (Shibboleth SP) or `mod_auth_mellon`.
+- **OpenID Connect** (Microsoft Entra ID / Azure AD, Okta, Google): `oauth2-proxy`, or Apache `mod_auth_openidc`.
+
+What IT provides, and sets in `/etc/pdfa11y.env` (or `.env` for Docker):
+
+1. Register the tool with the campus identity provider as a SAML service provider or OIDC client, with the
+   tool's address (for example `https://pdfa11y.example.edu`). Release at least a stable user name
+   (eppn, uid or email); display name and email are optional and only shown on the Admin page.
+2. Protect **every path** of the site in the proxy except `/healthz`.
+3. Have the proxy set these request headers, overwriting anything the browser sent:
+   - `X-Remote-User`: the user name (required). Other names work: set `SSO_USER_HEADER`.
+   - `X-Remote-Name`, `X-Remote-Email`: optional (`SSO_NAME_HEADER`, `SSO_EMAIL_HEADER`).
+   - `X-Proxy-Secret`: a long random value that only the proxy and the app know. The app ignores the user
+     header unless this matches `SSO_PROXY_SECRET`, so nobody can reach the app around the proxy and claim
+     to be someone. Generate it with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
+4. Settings: `AUTH_MODE=sso`, `SSO_PROXY_SECRET=<the value>`, `ADMIN_USERS=<your user name>` (and any other
+   admins), `SSO_LOGOUT_URL=<the campus sign-out page>`, and `SSO_AUTO_CREATE=1` (anyone the sign-on lets in
+   gets an account on first visit; limit who that is in the identity provider or the proxy) or `0` (only
+   people an admin added on the Admin page, by their university user name).
+5. Keep the app listening on 127.0.0.1 only (the default) so the proxy is the only way in.
+
+Apache with Shibboleth, for example:
+
+```apache
+<Location />
+  AuthType shibboleth
+  ShibRequestSetting requireSession 1
+  Require valid-user
+  RequestHeader set X-Remote-User  "%{eppn}e"
+  RequestHeader set X-Remote-Name  "%{displayName}e"
+  RequestHeader set X-Remote-Email "%{mail}e"
+  RequestHeader set X-Proxy-Secret "PASTE-THE-SECRET"
+  ProxyPass        http://127.0.0.1:8000/
+  ProxyPassReverse http://127.0.0.1:8000/
+</Location>
+<Location /healthz>
+  Require all granted
+</Location>
+```
+
+With oauth2-proxy (OIDC), run it with `--pass-user-headers` / `--set-xauthrequest` and map
+`SSO_USER_HEADER=X-Forwarded-Preferred-Username` (or `X-Forwarded-Email`), and add the `X-Proxy-Secret`
+header in nginx (`proxy_set_header X-Proxy-Secret "...";`). See `deploy/nginx-example.conf`.
+
+### Option 2: accounts with passwords (before SSO is ready)
+
+Set `AUTH_MODE=local` and create the first admin on the server:
+
+```bash
+cd /opt/pdfa11y && sudo -u pdfa11y env $(grep -v '^#' /etc/pdfa11y.env | xargs) .venv/bin/python -m webapp.users add yourname --admin
+```
+
+It prints a temporary password; the person chooses their own at first sign-in. After that, admins add accounts
+on the Admin page. Passwords are stored as scrypt hashes; repeated wrong passwords lock that name for 15
+minutes; sign-ins last `SESSION_HOURS` (12). Use HTTPS. `python -m webapp.users reset NAME` prints a new
+temporary password if an admin is locked out.
+
+### On one person's own computer
+
+`AUTH_MODE=none` (the default): no sign-in, one built-in account. Documents uploaded before accounts existed
+belong to that built-in account; if the server later switches to `local` or `sso`, they stay with it (an admin
+can remove it from the Admin page).
 
 ## AI alt text (optional)
 
@@ -103,17 +182,21 @@ Even with a provider configured, AI is off for each upload unless the uploader t
 ## Data and privacy summary (for a security review)
 
 - **Stored:** the uploaded PDF, its outputs, reviewer decisions (alt text, OCR corrections), the folder
-  name if one was typed, and timestamps. No student data is collected by the app, though uploaded course
+  name if one was typed, and timestamps. For each account: user name, display name and email (if the sign-on
+  sends them), a password hash (local accounts only), last-active time and usage counts. No student data is collected by the app, though uploaded course
   files could contain some.
 - **Where:** only in `DATA_DIR` on this server.
-- **How long:** deleted automatically after `RETENTION_DAYS`; users can delete any document sooner.
+- **How long:** documents are deleted automatically after `RETENTION_DAYS`; users can delete any document
+  sooner. Removing an account deletes its documents at once.
 - **Sent elsewhere:** nothing, unless an AI provider is configured *and* the uploader allows it for that document.
   Then only each image and up to 600 characters of nearby text go to the configured model, and each request is logged.
-- **Security measures:** form tokens against cross-site requests, uploads checked to be PDFs, size limit,
+- **Access:** each document is visible only to the account that uploaded it; admins see usage counts only.
+  Each change in a document's change log records who made it.
+- **Security measures:** sign-in (university SSO or local accounts), form tokens against cross-site requests, uploads checked to be PDFs, size limit,
   unguessable document IDs, the remediated HTML preview served in a sandbox, each job run in a separate process
   with a time limit, the service runs as an unprivileged user.
-- **Not yet in the pilot:** SSO, per-user access control (everyone signed in sees all documents), audit logging
-  of sign-ins, encryption at rest (use an encrypted disk/volume).
+- **Not yet in the pilot:** a separate audit log of sign-ins (the proxy's access log has them), encryption at
+  rest (use an encrypted disk/volume).
 
 ## Backups
 
