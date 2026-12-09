@@ -18,6 +18,11 @@ flags in Moodle, ahead of the ADA Title II deadline.
 
 The app's own pages are built to WCAG 2.1 AA and are tested with axe-core (see `tests/a11y`).
 
+**Several people can share one server.** Each person signs in (university single sign-on, or accounts with
+passwords) and sees only their own documents. Uploads take turns, so nobody's handout waits behind someone
+else's whole semester, and admins get a page with usage per account. On a laptop it runs for one person with
+no sign-in.
+
 **AI is optional and off by default.** Only the alt-text step can use AI. An administrator chooses the provider
 (none, the Claude API, or a self-hosted model), and each upload has its own switch, so library-licensed readings
 can stay entirely on the server. Every request sent to a model is listed on the document's "AI use" page.
@@ -41,7 +46,7 @@ Or with Docker: `docker compose up -d --build`, then open http://localhost:8000.
 ## For IT
 
 [docs/SETUP-IT.md](docs/SETUP-IT.md) covers server sizing, installation (Docker or Ubuntu with systemd), HTTPS,
-settings, data retention, backups, AI configuration, and updates.
+settings, sign-in (university SSO or local accounts), data retention, backups, AI configuration, and updates.
 
 ## Documentation
 

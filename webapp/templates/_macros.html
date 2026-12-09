@@ -34,3 +34,14 @@
 {%- if status.content_pending -%}{%- set _ = parts.append("content check differences not yet checked" if status.allowed_ok else "a change outside the allowed list needs a fix in the tool") -%}{%- endif -%}
 {{- (parts | join("; ")) | capitalize_first -}}
 {%- endmacro %}
+{# A text field with its label, hint and error, for the account and admin forms. #}
+{% macro text_field(name, label, errors, value="", type="text", hint="", autocomplete="off", optional=False, extra="") -%}
+{% set e = (errors | selectattr(0, 'equalto', name) | list) %}
+<div class="field {% if e %}has-error{% endif %}">
+  <label for="{{ name }}">{{ label }}{% if optional %} <span class="optional">(optional)</span>{% endif %}</label>
+  {% if hint %}<p class="hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
+  {% if e %}<p class="field-error" id="{{ name }}-error"><span class="visually-hidden">Error:</span> {{ e[0][1] }}</p>{% endif %}
+  <input type="{{ type }}" id="{{ name }}" name="{{ name }}" value="{{ value or '' }}" autocomplete="{{ autocomplete }}" spellcheck="false" {{ extra }}
+    {% if hint or e %}aria-describedby="{% if hint %}{{ name }}-hint{% endif %}{% if e %} {{ name }}-error{% endif %}"{% endif %} {% if e %}aria-invalid="true"{% endif %}>
+</div>
+{%- endmacro %}

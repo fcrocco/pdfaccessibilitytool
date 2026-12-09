@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field %}
+{% block content %}
+<h1>Your account</h1>
+<dl class="facts">
+  <dt>Name</dt><dd>{{ account.display_name or '—' }}</dd>
+  <dt>Sign-in name</dt><dd>{{ account.username }}</dd>
+  {% if account.email %}<dt>Email</dt><dd>{{ account.email }}</dd>{% endif %}
+  <dt>Role</dt><dd>{{ 'Administrator' if account.is_admin else 'Member' }}</dd>
+  <dt>Your documents</dt><dd>{{ docs }} ({{ waiting }} waiting or being remediated)</dd>
+</dl>
+<p>Only you can open your documents. Each one, with its change log, is deleted {{ settings.retention_days }} days after you upload it.</p>
+{% if settings.auth_mode == 'local' %}<p><a href="/account/password">Change your password</a></p>
+{% elif settings.auth_mode == 'sso' %}<p>You sign in with your university account, so your password is managed by the university.</p>{% endif %}
+
+<h2>Upload preferences</h2>
+<form method="post" action="/account/preferences" class="stack">
+  {{ csrf_field(csrf) }}
+  <fieldset class="field">
+    <legend>Start each upload with</legend>
+    <div class="checkbox">
+      <input type="checkbox" id="ai_default" name="ai_default" value="1" {% if account.prefs.ai_default %}checked{% endif %} aria-describedby="ai_default-hint">
+      <label for="ai_default">AI-drafted alt text switched on</label>
+    </div>
+    <p class="hint" id="ai_default-hint">Only applies when an AI service is set up. You can still switch it off for any upload.</p>
+    <div class="checkbox">
+      <input type="checkbox" id="notice_default" name="notice_default" value="1" {% if account.prefs.notice_default %}checked{% endif %}>
+      <label for="notice_default">The fair use cover page ticked</label>
+    </div>
+  </fieldset>
+  <button type="submit" class="button">Save preferences</button>
+</form>
+{% endblock %}

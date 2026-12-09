@@ -12,6 +12,7 @@ import os
 import secrets
 import time
 import uuid
+from urllib.parse import quote, urlsplit
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -20,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import ai_settings, db, jobs, worker
+from . import ai_settings, db, jobs, users, worker
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -38,6 +39,11 @@ MESSAGES = {
     "rebuilding_notice": "Saved. The document is being rebuilt with your change to the cover page; this page updates when it is done.",
     "confirmed": "Your confirmation was saved. It applies to this version of the files only.",
     "approved_all": "Approved {approved} image(s).{missing_note}",
+    "signed_out": "You are signed out.",
+    "password_changed": "Your password was changed.",
+    "prefs_saved": "Your preferences were saved.",
+    "account_saved": "The account was updated.",
+    "account_removed": "The account and all its documents were deleted.",
 }
 
 
@@ -70,8 +76,62 @@ templates.env.globals["settings"] = settings
 
 
 # ---------------------------------------------------------------- security: sign-in and form tokens
+SESSION_COOKIE = "pdfa11y_session"
+PUBLIC_PATHS = ("/healthz", "/login")
+
+
+def _secure(request) -> bool:
+    return settings.cookie_secure or request.url.scheme == "https"
+
+
+def _plain_error(request, status, detail, title="Sign-in needed"):
+    """An error page from the middleware, before any route runs."""
+    request.state.user = None
+    return templates.TemplateResponse(request, "error.html", {"title": title, "detail": detail, "code": status,
+                                                              "csrf": request.state.csrf, "user": None},
+                                      status_code=status)
+
+
+def _resolve_user(request):
+    """Who is making this request: (user, None), or (None, a response to send instead)."""
+    path = request.url.path
+    public = path in PUBLIC_PATHS or path.startswith("/static/")
+    if settings.auth_mode == "none":
+        return users.local_user(), None
+    if settings.auth_mode == "sso":
+        if path == "/healthz" or path.startswith("/static/"):
+            return None, None
+        if not settings.sso_proxy_secret:
+            return None, _plain_error(request, 500, "Single sign-on is turned on but not finished: the server's "
+                                      "SSO_PROXY_SECRET setting is empty. Ask IT to complete the setup "
+                                      "(docs/SETUP-IT.md, Sign-in).", "Sign-in isn't set up yet")
+        if not hmac.compare_digest(request.headers.get("x-proxy-secret", ""), settings.sso_proxy_secret):
+            return None, _plain_error(request, 401, "Sign in through the university's sign-on page to use this "
+                                      "tool. If you reached this page from a bookmark, open the tool's main address.")
+        u, why = users.sso_user(request.headers.get(settings.sso_user_header, ""),
+                                request.headers.get(settings.sso_name_header, "").strip(),
+                                request.headers.get(settings.sso_email_header, "").strip())
+        if not u:
+            detail = {"blocked": "Your account on this tool has been turned off. Contact the tool's administrator.",
+                      "no_account": "You don't have an account on this tool yet. Ask the tool's administrator to "
+                                    "add you."}.get(why, "The university's sign-on didn't say who you are. Close the "
+                                                         "browser, open the tool again, and sign in.")
+            return None, _plain_error(request, 403, detail, "Can't sign you in")
+        return u, None
+    # local accounts
+    u = users.session_user(request.cookies.get(SESSION_COOKIE))
+    if u or public:
+        return u, None
+    if request.method == "GET" and not path.endswith(".json"):
+        target = path + (("?" + request.url.query) if request.url.query else "")
+        return None, RedirectResponse("/login" + ("" if path == "/" else "?next=" + quote(target)), status_code=303)
+    return None, _plain_error(request, 401, "Your sign-in has ended. Sign in again, then repeat what you were doing.")
+
+
 @app.middleware("http")
 async def security(request: Request, call_next):
+    token = request.cookies.get("csrf") or secrets.token_urlsafe(24)
+    request.state.csrf = token
     if settings.username and request.url.path != "/healthz":
         ok = False
         auth = request.headers.get("authorization", "")
@@ -84,15 +144,41 @@ async def security(request: Request, call_next):
         if not ok:
             return Response("Sign-in required.", status_code=401,
                             headers={"WWW-Authenticate": 'Basic realm="PDF accessibility pilot"'})
-    token = request.cookies.get("csrf") or secrets.token_urlsafe(24)
-    request.state.csrf = token
-    response = await call_next(request)
+    user, early = _resolve_user(request)
+    request.state.user = user
+    if early is None and user:
+        users.touch(user)
+        if user.get("must_change") and settings.auth_mode == "local" and request.url.path not in (
+                "/account/password", "/logout") and not request.url.path.startswith("/static/"):
+            early = RedirectResponse("/account/password", status_code=303)
+    response = early or await call_next(request)
     if "csrf" not in request.cookies:
-        response.set_cookie("csrf", token, httponly=True, samesite="strict")
+        response.set_cookie("csrf", token, httponly=True, samesite="strict", secure=_secure(request))
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    if settings.multi_user:
+        response.headers.setdefault("Cache-Control", "no-store")     # shared computers: don't keep pages around
     return response
+
+
+def current_user(request) -> dict:
+    u = getattr(request.state, "user", None)
+    if not u:
+        raise HTTPException(401, "Sign in to use this tool.")
+    return u
+
+
+def who(request) -> str:
+    """The name the change log records for a person's change."""
+    return current_user(request)["name"] if settings.multi_user else "reviewer"
+
+
+def require_admin(request) -> dict:
+    u = current_user(request)
+    if not settings.multi_user or not u["is_admin"]:
+        raise HTTPException(404, "Not Found")
+    return u
 
 
 def check_csrf(request: Request, token: str):
@@ -111,16 +197,19 @@ def page(request, name, status_code=200, **ctx):
             f" {m} still need alt text: open the review to write it." if m else ""))
     ctx.setdefault("message", msg)
     ctx["csrf"] = request.state.csrf
+    ctx.setdefault("user", getattr(request.state, "user", None))
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 
-def get_job(job_id):
+def get_job(request, job_id):
+    """The document, if it belongs to the person asking. Someone else's document looks exactly like a missing
+    one, so its ID can't be confirmed by guessing."""
     try:
         jobs.job_dir(job_id)
     except ValueError:
         raise HTTPException(404, "No such document.")
     job = db.get(job_id)
-    if not job:
+    if not job or job.get("owner_id") != current_user(request)["id"]:
         raise HTTPException(404, "No such document. It may have been deleted.")
     return job
 
@@ -133,14 +222,18 @@ def ai_available() -> bool:
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     describe_config = ai_settings.describe
+    u = current_user(request)
+    prefs = u["prefs"]
     return page(request, "upload.html", title="Upload a PDF", ai_available=ai_available(),
-                ai=describe_config(), recent=db.all_jobs(5), errors=[], folders=db.courses()[0])
+                ai=describe_config(), recent=db.all_jobs(u["id"], 5), errors=[], folders=db.courses(u["id"])[0],
+                form={"ai_allowed": "1" if prefs.get("ai_default") else "", "notice": "1" if prefs.get("notice_default") else ""})
 
 
 @app.post("/upload")
 async def upload(request: Request, file: UploadFile = File(None), ai_allowed: str = Form(""),
                  folder: str = Form(""), notice: str = Form(""), csrf: str = Form("")):
     check_csrf(request, csrf)
+    u = current_user(request)
     errors = []
     data = await file.read(settings.max_upload_mb * 1024 * 1024 + 1) if file and file.filename else b""
     if not data:
@@ -149,10 +242,14 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
         errors.append(("file", f"That file is larger than the {settings.max_upload_mb} MB limit."))
     elif not data[:1024].lstrip().startswith(b"%PDF"):
         errors.append(("file", "That file isn't a PDF. Choose a file that ends in .pdf."))
+    elif settings.max_queued_per_user and db.waiting_count(u["id"]) >= settings.max_queued_per_user:
+        errors.append(("file", f"You already have {settings.max_queued_per_user} documents waiting or being "
+                               "remediated. Upload this one when some of them have finished."))
     if errors:
         describe_config = ai_settings.describe
         return page(request, "upload.html", status_code=400, title="Upload a PDF (error)",
-                    ai_available=ai_available(), ai=describe_config(), recent=db.all_jobs(5), errors=errors, folders=db.courses()[0],
+                    ai_available=ai_available(), ai=describe_config(), recent=db.all_jobs(u["id"], 5), errors=errors,
+                    folders=db.courses(u["id"])[0],
                     form={"folder": folder, "ai_allowed": ai_allowed, "notice": notice})
     job_id = uuid.uuid4().hex
     os.makedirs(jobs.job_dir(job_id))
@@ -160,49 +257,51 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
         f.write(data)
     name = os.path.basename(file.filename)
     use_ai = bool(ai_allowed) and ai_available()
-    db.create(job_id, name, jobs.short_name(name), use_ai, "", " ".join(folder.split())[:100])
+    db.create(job_id, name, jobs.short_name(name), use_ai, "", " ".join(folder.split())[:100], owner_id=u["id"])
+    users.add_usage(u["id"], uploads=1)
     if notice:
         review = jobs.load_review(job_id)
         review["fair_use_notice"] = True
         jobs.save_review(job_id, review)
-    jobs.log_change(job_id, "uploaded", file=name, ai_allowed=use_ai, cover_page=bool(notice))
+    jobs.log_change(job_id, "uploaded", file=name, ai_allowed=use_ai, cover_page=bool(notice), by=who(request))
     return RedirectResponse(f"/jobs/{job_id}?msg=uploaded", status_code=303)
 
 
 @app.get("/jobs", response_class=HTMLResponse)
 def job_list(request: Request, folder: str = "", course: str = ""):
     # "Folder" is stored in the jobs table's course column (the field's earlier name); ?course= still works
-    folder_list, no_folder = db.courses()
+    uid = current_user(request)["id"]
+    folder_list, no_folder = db.courses(uid)
     selected = (folder or course).strip()
     label = ("No folder" if selected == db.NO_COURSE else selected) if selected else ""
     return page(request, "jobs.html", title=f"All documents{': ' + label if label else ''}",
-                jobs=db.all_jobs(course=selected or None), folders=folder_list, no_folder=no_folder,
+                jobs=db.all_jobs(uid, course=selected or None), folders=folder_list, no_folder=no_folder,
                 selected=selected, selected_label=label, NO_FOLDER=db.NO_COURSE)
 
 
 @app.post("/jobs/{job_id}/folder")
 def set_folder(request: Request, job_id: str, folder: str = Form(""), csrf: str = Form("")):
     check_csrf(request, csrf)
-    get_job(job_id)
+    get_job(request, job_id)
     db.update(job_id, course=" ".join(folder.split())[:100])
     return RedirectResponse(f"/jobs/{job_id}?msg=folder_saved", status_code=303)
 
 
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
 def job_page(request: Request, job_id: str):
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     result = jobs.load_result(job)
     review = jobs.load_review(job_id)
     status = jobs.review_status(job, result, review) if result else None
     return page(request, "job.html", title=job["original_name"], job=job, result=result, status=status,
-                folders=db.courses()[0], notice=bool(review.get("fair_use_notice")), delete_on=jobs.delete_on(job),
+                folders=db.courses(job["owner_id"])[0], notice=bool(review.get("fair_use_notice")), delete_on=jobs.delete_on(job),
                 position=db.queue_position(job_id) if job["status"] == "queued" else None,
                 outputs=jobs.outputs(job))
 
 
 @app.get("/jobs/{job_id}/status.json")
-def job_status(job_id: str):
-    job = get_job(job_id)
+def job_status(request: Request, job_id: str):
+    job = get_job(request, job_id)
     return JSONResponse({"status": job["status"], "label": db.STATUS_LABELS.get(job["status"], job["status"]),
                          "position": db.queue_position(job_id) if job["status"] == "queued" else None,
                          "run_no": job["run_no"]})
@@ -212,7 +311,7 @@ def job_status(job_id: str):
 def set_notice(request: Request, job_id: str, notice: str = Form(""), csrf: str = Form("")):
     """Add or remove the optional fair use cover page; the document is rebuilt with or without it."""
     check_csrf(request, csrf)
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     if job["status"] in ("queued", "running"):
         raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then try again.")
     review = jobs.load_review(job_id)
@@ -220,7 +319,7 @@ def set_notice(request: Request, job_id: str, notice: str = Form(""), csrf: str 
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     review["fair_use_notice"] = bool(notice)
     jobs.save_review(job_id, review)
-    jobs.log_change(job_id, "review", by="reviewer",
+    jobs.log_change(job_id, "review", by=who(request),
                     changes=["Fair use cover page added" if notice else "Fair use cover page removed"])
     if job["run_no"] and jobs.inputs_hash(review) != job["inputs_hash"]:
         db.update(job_id, status="queued")
@@ -229,7 +328,7 @@ def set_notice(request: Request, job_id: str, notice: str = Form(""), csrf: str 
 
 @app.get("/jobs/{job_id}/changes", response_class=HTMLResponse)
 def change_log(request: Request, job_id: str):
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     return page(request, "changes.html", title=f"Change log: {job['original_name']}", job=job,
                 entries=jobs.read_changes(job_id), delete_on=jobs.delete_on(job))
 
@@ -237,7 +336,7 @@ def change_log(request: Request, job_id: str):
 @app.post("/jobs/{job_id}/retry")
 def retry(request: Request, job_id: str, csrf: str = Form("")):
     check_csrf(request, csrf)
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     if job["status"] == "failed":
         db.update(job_id, status="queued", error="")
     return RedirectResponse(f"/jobs/{job_id}?msg=retry", status_code=303)
@@ -246,7 +345,7 @@ def retry(request: Request, job_id: str, csrf: str = Form("")):
 @app.post("/jobs/{job_id}/delete")
 def delete(request: Request, job_id: str, csrf: str = Form("")):
     check_csrf(request, csrf)
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     if job["status"] == "running":
         raise HTTPException(409, "This document is being processed right now. Try again when it finishes.")
     jobs.remove(job_id)
@@ -303,7 +402,7 @@ def _auto_corrections(result, review):
 
 @app.get("/jobs/{job_id}/review", response_class=HTMLResponse)
 def review_page(request: Request, job_id: str):
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     result = jobs.load_result(job)
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
@@ -320,7 +419,7 @@ def review_page(request: Request, job_id: str):
 async def review_save(request: Request, job_id: str):
     form = await request.form()
     check_csrf(request, form.get("csrf", ""))
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     if job["status"] in ("queued", "running"):
         raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then review it again.")
     result = jobs.load_result(job)
@@ -368,7 +467,7 @@ async def review_save(request: Request, job_id: str):
     jobs.save_review(job_id, review)
     changed = jobs.review_changes(before, review)
     if changed:
-        jobs.log_change(job_id, "review", by="reviewer", changes=changed)
+        jobs.log_change(job_id, "review", by=who(request), changes=changed)
     if errors:
         status = jobs.review_status(job, result, review)
         return page(request, "review.html", status_code=400,
@@ -404,7 +503,7 @@ def _approve_all_plan(review):
 
 @app.get("/jobs/{job_id}/review/approve-all", response_class=HTMLResponse)
 def approve_all_confirm(request: Request, job_id: str):
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     if not jobs.load_result(job):
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     review = jobs.load_review(job_id)
@@ -417,7 +516,7 @@ def approve_all_confirm(request: Request, job_id: str):
 @app.post("/jobs/{job_id}/review/approve-all")
 def approve_all_do(request: Request, job_id: str, csrf: str = Form("")):
     check_csrf(request, csrf)
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     result = jobs.load_result(job)
     review = jobs.load_review(job_id)
     will, skip = _approve_all_plan(review)
@@ -428,7 +527,7 @@ def approve_all_do(request: Request, job_id: str, csrf: str = Form("")):
             v["source"] = "reviewer"
     jobs.save_review(job_id, review)
     if will:
-        jobs.log_change(job_id, "review", by="reviewer",
+        jobs.log_change(job_id, "review", by=who(request),
                         changes=[f"Approve all: image {w['i'] + 1} approved" for w in will])
     if job["status"] not in ("queued", "running") and jobs.inputs_hash(review) != job["inputs_hash"]:
         # approving an AI-drafted equation changes the output (its MathML is shown only once approved)
@@ -441,8 +540,8 @@ def approve_all_do(request: Request, job_id: str, csrf: str = Form("")):
 
 
 @app.get("/jobs/{job_id}/images/{fn}")
-def image(job_id: str, fn: str):
-    job = get_job(job_id)
+def image(request: Request, job_id: str, fn: str):
+    job = get_job(request, job_id)
     if fn not in set(_image_index(job).values()):
         raise HTTPException(404)
     return FileResponse(os.path.join(jobs.run_dir(job_id, job["run_no"]), "images", fn), media_type="image/png")
@@ -451,7 +550,7 @@ def image(job_id: str, fn: str):
 # ---------------------------------------------------------------- report, AI log, downloads
 @app.get("/jobs/{job_id}/report", response_class=HTMLResponse)
 def report_page(request: Request, job_id: str):
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     result = jobs.load_result(job)
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
@@ -466,7 +565,7 @@ def report_confirm(request: Request, job_id: str, csrf: str = Form(""), confirme
     """A person compared each difference the content check found with the original and confirms the author's
     words are unchanged. Applies to this run only: a rebuild needs a new check."""
     check_csrf(request, csrf)
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     result = jobs.load_result(job)
     if not result or job["status"] in ("queued", "running"):
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
@@ -475,7 +574,7 @@ def report_confirm(request: Request, job_id: str, csrf: str = Form(""), confirme
         raise HTTPException(409, "A change outside the list of allowed accessibility changes can't be confirmed.")
     review["differences_confirmed_run"] = job["run_no"] if confirmed else None
     jobs.save_review(job_id, review)
-    jobs.log_change(job_id, "review", by="reviewer", changes=[
+    jobs.log_change(job_id, "review", by=who(request), changes=[
         f"Content check differences in run {job['run_no']} confirmed as not changing the author's words"
         if confirmed else f"Confirmation of the content check differences in run {job['run_no']} withdrawn"])
     st = jobs.review_status(job, result, review)
@@ -486,7 +585,7 @@ def report_confirm(request: Request, job_id: str, csrf: str = Form(""), confirme
 
 @app.get("/jobs/{job_id}/ai-log", response_class=HTMLResponse)
 def ai_log_page(request: Request, job_id: str):
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     runs = []
     for n in range(1, job["run_no"] + 1):
         p = os.path.join(jobs.run_dir(job_id, n), f"{job['short_name']}_ai_log.json")
@@ -498,7 +597,7 @@ def ai_log_page(request: Request, job_id: str):
 
 @app.get("/jobs/{job_id}/download", response_class=HTMLResponse)
 def download_page(request: Request, job_id: str):
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     result = jobs.load_result(job)
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
@@ -513,8 +612,8 @@ MEDIA = {"html": "text/html", "pdf": "application/pdf", "parts_zip": "applicatio
 
 
 @app.get("/jobs/{job_id}/files/{label}")
-def download_file(job_id: str, label: str):
-    job = get_job(job_id)
+def download_file(request: Request, job_id: str, label: str):
+    job = get_job(request, job_id)
     out = jobs.outputs(job)
     if label not in out:
         raise HTTPException(404, "That file isn't available for this document.")
@@ -523,9 +622,9 @@ def download_file(job_id: str, label: str):
 
 
 @app.get("/jobs/{job_id}/preview")
-def preview(job_id: str):
+def preview(request: Request, job_id: str):
     """The remediated HTML in the browser, sandboxed so its content can't run scripts in this app."""
-    job = get_job(job_id)
+    job = get_job(request, job_id)
     out = jobs.outputs(job)
     if "html" not in out:
         raise HTTPException(404)
@@ -548,7 +647,8 @@ def _settings_page(request, status_code=200, errors=None, form=None, test=None):
                               "model": cur.get("model", ""), "base_url": cur.get("base_url", "")},
                 key_hint=ai_settings.masked_key(cur), using_env=using_env, env_cfg=ai_settings.describe() if using_env else None,
                 locked=ai_settings.locked(), allow_ai=settings.allow_ai, ai=ai_settings.describe(),
-                ai_available=ai_available(), test=test)
+                ai_available=ai_available(), test=test,
+                can_edit=not settings.multi_user or current_user(request)["is_admin"])
 
 
 @app.get("/settings", response_class=HTMLResponse)
@@ -562,6 +662,8 @@ async def settings_save(request: Request):
     check_csrf(request, form.get("csrf", ""))
     if ai_settings.locked() or not settings.allow_ai:
         raise HTTPException(403, "AI settings are managed by your IT administrator on this server.")
+    if settings.multi_user and not current_user(request)["is_admin"]:
+        raise HTTPException(403, "AI settings apply to everyone, so only the tool's administrators can change them.")
     choice = str(form.get("provider", "none"))
     model = str(form.get("model", "")).strip()
     base_url = str(form.get("base_url", "")).strip().rstrip("/")
@@ -595,6 +697,200 @@ def providers_test():
     from pdfa11y.providers import test_provider
     ok, msg = test_provider(ai_settings.provider())
     return {"ok": ok, "message": msg}
+
+
+# ---------------------------------------------------------------- sign-in and your account
+def _safe_next(target: str) -> str:
+    """Only go back to a page of this app after signing in."""
+    parts = urlsplit(target or "")
+    if not target.startswith("/") or target.startswith("//") or parts.scheme or parts.netloc or "\\" in target:
+        return "/"
+    return target
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = "/"):
+    if settings.auth_mode != "local":
+        return RedirectResponse("/", status_code=303)
+    if getattr(request.state, "user", None):
+        return RedirectResponse(_safe_next(next), status_code=303)
+    return page(request, "login.html", title="Sign in", errors=[], form={"next": _safe_next(next)})
+
+
+@app.post("/login")
+def login(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/"),
+          csrf: str = Form("")):
+    if settings.auth_mode != "local":
+        return RedirectResponse("/", status_code=303)
+    check_csrf(request, csrf)
+    errors = []
+    if not username.strip():
+        errors.append(("username", "Enter your sign-in name."))
+    if not password:
+        errors.append(("password", "Enter your password."))
+    if not errors:
+        u, why = users.authenticate(username, password, request.client.host if request.client else "")
+        if not u:
+            errors.append(("username", {
+                "throttled": "Too many attempts. Wait 15 minutes, then try again, or ask the administrator to "
+                             "reset your password.",
+                "blocked": "Your account has been turned off. Contact the tool's administrator."}.get(
+                why, "That sign-in name and password don't match. Check them and try again.")))
+    if errors:
+        return page(request, "login.html", status_code=400, title="Sign in (error)", errors=errors,
+                    form={"username": username, "next": _safe_next(next)})
+    old = request.cookies.get(SESSION_COOKIE)
+    users.end_session(old)
+    token = users.start_session(u["id"])
+    users.update(u["id"], last_seen=time.time())
+    r = RedirectResponse("/account/password" if u["must_change"] else _safe_next(next), status_code=303)
+    r.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax", secure=_secure(request),
+                 max_age=settings.session_hours * 3600)
+    return r
+
+
+@app.post("/logout")
+def logout(request: Request, csrf: str = Form("")):
+    check_csrf(request, csrf)
+    if settings.auth_mode == "sso":
+        return RedirectResponse(settings.sso_logout_url or "/", status_code=303)
+    users.end_session(request.cookies.get(SESSION_COOKIE))
+    r = RedirectResponse("/login?msg=signed_out" if settings.auth_mode == "local" else "/", status_code=303)
+    r.delete_cookie(SESSION_COOKIE)
+    return r
+
+
+@app.get("/account", response_class=HTMLResponse)
+def account_page(request: Request):
+    u = current_user(request)
+    return page(request, "account.html", title="Your account", account=u, waiting=db.waiting_count(u["id"]),
+                docs=len(db.all_jobs(u["id"], limit=100000)))
+
+
+@app.post("/account/preferences")
+def account_prefs(request: Request, ai_default: str = Form(""), notice_default: str = Form(""), csrf: str = Form("")):
+    check_csrf(request, csrf)
+    u = current_user(request)
+    users.update(u["id"], prefs={**u["prefs"], "ai_default": bool(ai_default), "notice_default": bool(notice_default)})
+    return RedirectResponse("/account?msg=prefs_saved", status_code=303)
+
+
+@app.get("/account/password", response_class=HTMLResponse)
+def password_page(request: Request):
+    if settings.auth_mode != "local":
+        return RedirectResponse("/account", status_code=303)
+    return page(request, "password.html", title="Change your password", errors=[], account=current_user(request))
+
+
+@app.post("/account/password")
+def password_change(request: Request, current: str = Form(""), new: str = Form(""), confirm: str = Form(""),
+                    csrf: str = Form("")):
+    check_csrf(request, csrf)
+    if settings.auth_mode != "local":
+        return RedirectResponse("/account", status_code=303)
+    u = current_user(request)
+    errors = []
+    if not users.check_password(current, u["password_hash"]):
+        errors.append(("current", "Your current password isn't right. " + (
+            "Use the temporary password you were given." if u["must_change"] else "Type it again.")))
+    problem = users.password_problem(new, confirm)
+    if problem:
+        errors.append(("new", problem))
+    elif new == current:
+        errors.append(("new", "Choose a new password that is different from the current one."))
+    if errors:
+        return page(request, "password.html", status_code=400, title="Change your password (error)",
+                    errors=errors, account=u)
+    users.set_password(u["id"], new)           # also signs out every other browser
+    token = users.start_session(u["id"])
+    r = RedirectResponse("/account?msg=password_changed", status_code=303)
+    r.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax", secure=_secure(request),
+                 max_age=settings.session_hours * 3600)
+    return r
+
+
+# ---------------------------------------------------------------- admin
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page(request: Request):
+    require_admin(request)
+    q = db.queue_summary()
+    return page(request, "admin.html", title="Admin: accounts and usage", accounts=users.all_users(), queue=q,
+                errors=[], form={}, new_password=None)
+
+
+@app.post("/admin/users")
+def admin_add_user(request: Request, username: str = Form(""), display_name: str = Form(""), email: str = Form(""),
+                   is_admin: str = Form(""), csrf: str = Form("")):
+    check_csrf(request, csrf)
+    require_admin(request)
+    errors, created, pw = [], None, None
+    name = users.normalize(username)
+    if not name:
+        errors.append(("username", "Enter a sign-in name, such as the person's university user name."))
+    elif not users.valid_username(name):
+        errors.append(("username", "A sign-in name can use letters, numbers, and . _ @ + - only, with no spaces."))
+    elif users.by_name(name):
+        errors.append(("username", f"There is already an account called {name}."))
+    if not errors:
+        pw = users.temporary_password() if settings.auth_mode == "local" else None
+        created = users.create(name, display_name, email, is_admin=bool(is_admin), password=pw)
+    status = 400 if errors else 200
+    return page(request, "admin.html", status_code=status, title="Admin: accounts and usage" + (" (error)" if errors else ""),
+                accounts=users.all_users(), queue=db.queue_summary(), errors=errors,
+                form={} if created else {"username": username, "display_name": display_name, "email": email,
+                                         "is_admin": is_admin},
+                created=created, new_password=pw)
+
+
+def _target(request, user_id: int):
+    me = require_admin(request)
+    u = users.get(user_id)
+    if not u:
+        raise HTTPException(404, "No such account.")
+    return me, u
+
+
+@app.get("/admin/users/{user_id}", response_class=HTMLResponse)
+def admin_user_page(request: Request, user_id: int):
+    me, u = _target(request, user_id)
+    acct = next((a for a in users.all_users() if a["id"] == u["id"]), u)
+    return page(request, "admin_user.html", title=f"Manage account: {u['name']}", account=acct, me=me, errors=[],
+                new_password=None, last_admin=u["is_admin"] and users.admin_count() <= 1)
+
+
+@app.post("/admin/users/{user_id}")
+def admin_user_action(request: Request, user_id: int, action: str = Form(""), confirm: str = Form(""),
+                      csrf: str = Form("")):
+    check_csrf(request, csrf)
+    me, u = _target(request, user_id)
+    last_admin = u["is_admin"] and not u["blocked"] and users.admin_count() <= 1
+    errors, new_password = [], None
+    if action in ("remove", "block", "revoke_admin") and last_admin:
+        errors.append(("action", "This is the only admin account. Make someone else an admin first."))
+    elif action in ("remove", "block") and u["id"] == me["id"]:
+        errors.append(("action", "You can't remove or turn off your own account. Ask another admin."))
+    elif action == "remove" and not confirm:
+        errors.append(("confirm", "Tick the box to confirm that the account and its documents should be deleted."))
+    elif action == "remove":
+        users.remove(u["id"])
+        return RedirectResponse("/admin?msg=account_removed", status_code=303)
+    elif action in ("make_admin", "revoke_admin"):
+        users.update(u["id"], is_admin=int(action == "make_admin"))
+    elif action in ("block", "unblock"):
+        users.update(u["id"], blocked=int(action == "block"))
+        if action == "block":
+            users.end_sessions(u["id"])
+    elif action == "reset" and settings.auth_mode == "local":
+        new_password = users.temporary_password()
+        users.set_password(u["id"], new_password, must_change=True)
+    else:
+        raise HTTPException(400, "Unknown action.")
+    if errors or new_password:
+        acct = next((a for a in users.all_users() if a["id"] == u["id"]), u)
+        return page(request, "admin_user.html", status_code=400 if errors else 200,
+                    title=f"Manage account{' (error)' if errors else ''}: {u['name']}", account=acct, me=me,
+                    errors=errors, new_password=new_password, last_admin=last_admin)
+    return RedirectResponse(f"/admin/users/{u['id']}?msg=account_saved", status_code=303)
 
 
 @app.get("/healthz")

@@ -1,0 +1,309 @@
+"""Several people on one server: sign-in, private documents, taking turns in the queue, and the admin page."""
+import importlib
+import os
+import re
+
+import pytest
+
+from .conftest import make_pdf
+
+ENV_KEYS = ("DATA_DIR", "START_WORKERS", "ALT_PROVIDER", "PILOT_USERNAME", "PILOT_PASSWORD", "AUTH_MODE",
+            "ADMIN_USERS", "SSO_PROXY_SECRET", "SSO_AUTO_CREATE", "MAX_QUEUED_PER_USER")
+
+
+def _load(tmp_path_factory, **env):
+    saved = {k: os.environ.get(k) for k in ENV_KEYS}
+    os.environ.update({"DATA_DIR": str(tmp_path_factory.mktemp("data")), "START_WORKERS": "0", "ALT_PROVIDER": "none",
+                       "PILOT_USERNAME": "", "PILOT_PASSWORD": "", "ADMIN_USERS": "", "SSO_PROXY_SECRET": "",
+                       "SSO_AUTO_CREATE": "1", "MAX_QUEUED_PER_USER": "20", **env})
+    import webapp.config
+    importlib.reload(webapp.config)
+    import webapp.users, webapp.db, webapp.jobs, webapp.worker, webapp.main
+    for m in (webapp.users, webapp.db, webapp.jobs, webapp.worker, webapp.main):
+        importlib.reload(m)
+    return saved
+
+
+def _restore(saved):
+    for k, v in saved.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+
+@pytest.fixture(scope="module")
+def local_env(tmp_path_factory):
+    saved = _load(tmp_path_factory, AUTH_MODE="local")
+    import webapp
+    from fastapi.testclient import TestClient
+    with TestClient(webapp.main.app) as client:
+        yield client, webapp, tmp_path_factory.mktemp("pdfs")
+    _restore(saved)
+
+
+def tok(client, path="/"):
+    return re.search(r'name="csrf" value="([^"]+)"', client.get(path).text).group(1)
+
+
+def login(client, name, pw, follow=False):
+    return client.post("/login", data={"csrf": tok(client, "/login"), "username": name, "password": pw},
+                       follow_redirects=follow)
+
+
+def new_client(webapp):
+    from fastapi.testclient import TestClient
+    return TestClient(webapp.main.app)
+
+
+def signed_in(webapp, name, admin=False):
+    """A browser signed in as a fresh account that has already chosen its password."""
+    webapp.users.create(name, name.title(), is_admin=admin, password="first-pass-123", must_change=False)
+    c = new_client(webapp)
+    assert login(c, name, "first-pass-123").status_code == 303
+    return c
+
+
+def upload(client, path, **extra):
+    with open(path, "rb") as f:
+        r = client.post("/upload", data={"csrf": tok(client), **extra},
+                        files={"file": (os.path.basename(path), f, "application/pdf")}, follow_redirects=False)
+    return r
+
+
+def job_id_of(r):
+    return r.headers["location"].split("/jobs/")[1].split("?")[0]
+
+
+def test_sign_in_required_and_first_password(local_env):
+    client, webapp, _ = local_env
+    r = client.get("/jobs?folder=X", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login?next=/jobs%3Ffolder%3DX"
+    assert client.get("/", follow_redirects=False).headers["location"] == "/login"
+    assert client.post("/upload", data={}).status_code == 401
+    assert client.get("/healthz").status_code == 200
+    page = client.get("/login").text
+    assert 'autocomplete="username"' in page and "My documents" not in page     # no menu before signing in
+
+    webapp.users.create("ana", "Ana Admin", is_admin=True, password="temp-pass-1")
+    r = login(client, "ana", "wrong-password")
+    assert r.status_code == 400 and "match. Check them" in r.text and 'href="#username"' in r.text
+    r = login(client, "ANA ", "temp-pass-1")
+    assert r.status_code == 303 and r.headers["location"] == "/account/password"
+    # a temporary password must be replaced before anything else
+    assert client.get("/jobs", follow_redirects=False).headers["location"] == "/account/password"
+    t = tok(client, "/account/password")
+    r = client.post("/account/password", data={"csrf": t, "current": "temp-pass-1", "new": "short", "confirm": "short"})
+    assert r.status_code == 400 and "at least 10" in r.text
+    r = client.post("/account/password", data={"csrf": t, "current": "temp-pass-1", "new": "ana's own password",
+                                               "confirm": "ana's own password"}, follow_redirects=False)
+    assert r.status_code == 303
+    home = client.get("/").text
+    assert "My documents" in home and 'href="/admin"' in home and "Sign out" in home
+    # signing out ends the session
+    client.post("/logout", data={"csrf": tok(client)})
+    assert client.get("/", follow_redirects=False).status_code == 303
+    assert login(client, "ana", "ana's own password").status_code == 303
+
+
+def test_next_cannot_leave_the_app(local_env):
+    _, webapp, _ = local_env
+    c = new_client(webapp)
+    webapp.users.create("nx", password="nx-password-1", must_change=False)
+    for bad in ("//evil.example/x", "https://evil.example", "/\\evil.example"):
+        r = c.post("/login", data={"csrf": tok(c, "/login"), "username": "nx", "password": "nx-password-1",
+                                   "next": bad}, follow_redirects=False)
+        assert r.headers["location"] == "/", bad
+    r = c.post("/login", data={"csrf": tok(c, "/login"), "username": "nx", "password": "nx-password-1",
+                               "next": "/jobs"}, follow_redirects=False)
+    assert r.headers["location"] == "/jobs"
+
+
+def test_too_many_wrong_passwords(local_env):
+    _, webapp, _ = local_env
+    c = new_client(webapp)
+    webapp.users.create("tz", password="tz-password-1", must_change=False)
+    for _ in range(webapp.users.FAIL_LIMIT):
+        login(c, "tz", "nope-nope-nope")
+    r = login(c, "tz", "tz-password-1")
+    assert r.status_code == 400 and "Too many attempts" in r.text
+    webapp.users._failures.clear()
+
+
+def test_documents_are_private(local_env):
+    _, webapp, pdfdir = local_env
+    alice, bob = signed_in(webapp, "alice"), signed_in(webapp, "bob")
+    pdf = make_pdf(str(pdfdir / "alice.pdf"))
+    jid = job_id_of(upload(alice, pdf, folder="SECRET 101"))
+    job = webapp.db.get(jid)
+    assert job["owner_id"] == webapp.users.by_name("alice")["id"]
+    assert webapp.db.claim_next() == jid
+    webapp.worker.run_job(jid)
+    assert alice.get(f"/jobs/{jid}").status_code == 200
+    for path in ("", "/review", "/report", "/download", "/files/html", "/preview", "/changes", "/ai-log",
+                 "/status.json", "/review/approve-all"):
+        assert bob.get(f"/jobs/{jid}{path}").status_code == 404, path
+    t = tok(bob)
+    for path in ("/delete", "/retry", "/folder", "/notice", "/review", "/report/confirm"):
+        assert bob.post(f"/jobs/{jid}{path}", data={"csrf": t}).status_code == 404, path
+    assert jid not in bob.get("/jobs").text and "SECRET 101" not in bob.get("/jobs").text
+    assert "SECRET 101" not in bob.get("/").text
+    assert jid in alice.get("/jobs").text
+    # the change log names the person
+    t = tok(alice)
+    key = re.search(r'name="key_0" value="([^"]+)"', alice.get(f"/jobs/{jid}/review").text).group(1)
+    alice.post(f"/jobs/{jid}/review", data={"csrf": t, "key_0": key, "alt_0": "A gray box"})
+    log = alice.get(f"/jobs/{jid}/changes").text
+    assert "review by Alice" in log and "by Alice" in log
+    u = webapp.users.by_name("alice")
+    assert u["uploads_total"] == 1 and u["runs_total"] == 1
+    # only admins change the AI settings; everyone can read them
+    assert "only its administrators can change them" in bob.get("/settings").text
+    assert bob.post("/settings", data={"csrf": tok(bob), "provider": "none"}).status_code == 403
+    assert bob.get("/admin").status_code == 404 and 'href="/admin"' not in bob.get("/").text
+
+
+def test_people_take_turns_in_the_queue(local_env):
+    _, webapp, pdfdir = local_env
+    carl, dana = signed_in(webapp, "carl"), signed_in(webapp, "dana")
+    pdf = make_pdf(str(pdfdir / "q.pdf"))
+    with webapp.db.connect() as con:                       # start from an empty line
+        con.execute("UPDATE jobs SET status='review' WHERE status IN ('queued','running')")
+    c = [job_id_of(upload(carl, pdf)) for _ in range(3)]
+    d = job_id_of(upload(dana, pdf))
+    assert webapp.db.queue_position(d) == 2               # dana's first upload goes before carl's second
+    assert [webapp.db.claim_next() for _ in range(4)] == [c[0], d, c[1], c[2]]
+    # AI documents take turns on the model; others go ahead of them
+    with webapp.db.connect() as con:
+        con.execute("UPDATE jobs SET status='review' WHERE status IN ('queued','running')")
+    a1 = job_id_of(upload(carl, pdf)); a2 = job_id_of(upload(dana, pdf)); plain = job_id_of(upload(dana, pdf))
+    with webapp.db.connect() as con:
+        con.execute("UPDATE jobs SET ai_allowed=1 WHERE id IN (?,?)", (a1, a2))
+    assert webapp.db.claim_next(ai_limit=1) == a1
+    assert webapp.db.claim_next(ai_limit=1) == plain       # a2 waits for the model
+    assert webapp.db.claim_next(ai_limit=1) is None
+    webapp.db.update(a1, status="review")
+    assert webapp.db.claim_next(ai_limit=1) == a2
+    with webapp.db.connect() as con:
+        con.execute("UPDATE jobs SET status='review' WHERE status IN ('queued','running')")
+
+
+def test_upload_limit_per_person(local_env, monkeypatch):
+    _, webapp, pdfdir = local_env
+    erin = signed_in(webapp, "erin")
+    monkeypatch.setattr(webapp.config.settings, "max_queued_per_user", 1)
+    pdf = make_pdf(str(pdfdir / "lim.pdf"))
+    assert upload(erin, pdf).status_code == 303
+    r = upload(erin, pdf)
+    assert r.status_code == 400 and "already have 1 documents waiting" in r.text
+
+
+def test_admin_page(local_env):
+    _, webapp, pdfdir = local_env
+    boss = signed_in(webapp, "boss", admin=True)
+    page = boss.get("/admin").text
+    assert "Accounts (" in page and "Waiting in line" in page
+    t = tok(boss, "/admin")
+    r = boss.post("/admin/users", data={"csrf": t, "username": "bad name"})
+    assert r.status_code == 400 and 'href="#username"' in r.text
+    r = boss.post("/admin/users", data={"csrf": t, "username": "frank", "display_name": "Frank F"})
+    pw = re.search(r'<p class="secret">([^<]+)</p>', r.text).group(1)
+    assert boss.post("/admin/users", data={"csrf": t, "username": "frank"}).status_code == 400   # duplicate
+    frank = new_client(webapp)
+    assert login(frank, "frank", pw).headers["location"] == "/account/password"
+    frank.post("/account/password", data={"csrf": tok(frank, "/account/password"), "current": pw,
+                                          "new": "franks-password", "confirm": "franks-password"})
+    jid = job_id_of(upload(frank, make_pdf(str(pdfdir / "frank.pdf"))))
+    fid = webapp.users.by_name("frank")["id"]
+    # admins don't see other people's documents
+    assert boss.get(f"/jobs/{jid}").status_code == 404
+    # new temporary password
+    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "reset"})
+    assert "New temporary password" in r.text and frank.get("/", follow_redirects=False).status_code == 303
+    # turning off sign-in
+    boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "block"})
+    assert login(frank, "frank", re.search(r'<p class="secret">([^<]+)</p>', r.text).group(1)).status_code == 400
+    boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "unblock"})
+    # removing needs the confirmation box, then deletes the documents too
+    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "remove"})
+    assert r.status_code == 400 and 'href="#confirm"' in r.text and webapp.users.get(fid)
+    boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "remove", "confirm": "1"})
+    assert webapp.users.get(fid) is None and webapp.db.get(jid) is None
+    assert not os.path.exists(webapp.jobs.job_dir(jid))
+    # you can't remove yourself
+    me = webapp.users.by_name("boss")["id"]
+    r = boss.post(f"/admin/users/{me}", data={"csrf": t, "action": "remove", "confirm": "1"})
+    assert r.status_code == 400 and webapp.users.get(me)
+
+
+def test_last_admin_is_kept(local_env):
+    _, webapp, _ = local_env
+    with webapp.db.connect() as con:
+        con.execute("UPDATE users SET is_admin=0")
+    solo = signed_in(webapp, "solo", admin=True)
+    sid = webapp.users.by_name("solo")["id"]
+    r = solo.post(f"/admin/users/{sid}", data={"csrf": tok(solo, "/admin"), "action": "revoke_admin"})
+    assert r.status_code == 400 and "only admin" in r.text and webapp.users.get(sid)["is_admin"]
+
+
+def test_preferences_preset_the_upload_form(local_env):
+    _, webapp, _ = local_env
+    gil = signed_in(webapp, "gil")
+    gil.post("/account/preferences", data={"csrf": tok(gil, "/account"), "notice_default": "1"})
+    assert 'id="notice" name="notice" value="1" aria-describedby="notice-hint" checked' in gil.get("/").text
+
+
+def test_existing_documents_move_to_the_built_in_account(tmp_path_factory):
+    """Documents uploaded before accounts existed stay with the built-in local account."""
+    import sqlite3
+    data = tmp_path_factory.mktemp("legacy")
+    con = sqlite3.connect(os.path.join(data, "jobs.sqlite3"))
+    con.execute("CREATE TABLE jobs (id TEXT PRIMARY KEY, original_name TEXT NOT NULL, short_name TEXT NOT NULL, "
+                "status TEXT NOT NULL, ai_allowed INTEGER NOT NULL DEFAULT 0, submitter TEXT DEFAULT '', "
+                "course TEXT DEFAULT '', run_no INTEGER NOT NULL DEFAULT 0, inputs_hash TEXT DEFAULT '', "
+                "error TEXT DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL, started_at REAL, "
+                "finished_at REAL)")
+    con.execute("INSERT INTO jobs(id, original_name, short_name, status, created_at, updated_at) "
+                "VALUES ('a'||hex(randomblob(15)), 'old.pdf', 'old', 'review', 1, 1)")
+    con.commit(); con.close()
+    saved = _load(tmp_path_factory, AUTH_MODE="none", DATA_DIR=str(data))
+    try:
+        import webapp
+        webapp.db.init()
+        local = webapp.users.by_name("local")
+        assert local and local["is_admin"]
+        assert [j["original_name"] for j in webapp.db.all_jobs(local["id"])] == ["old.pdf"]
+    finally:
+        _restore(saved)
+
+
+@pytest.fixture()
+def sso_env(tmp_path_factory):
+    saved = _load(tmp_path_factory, AUTH_MODE="sso", ADMIN_USERS="boss", SSO_PROXY_SECRET="s3cret-from-proxy")
+    import webapp
+    from fastapi.testclient import TestClient
+    with TestClient(webapp.main.app) as client:
+        yield client, webapp
+    _restore(saved)
+
+
+def test_single_sign_on_header(sso_env, monkeypatch):
+    client, webapp = sso_env
+    ok = {"X-Proxy-Secret": "s3cret-from-proxy"}
+    # the user header alone is not trusted: only the proxy knows the secret
+    assert client.get("/", headers={"X-Remote-User": "boss"}).status_code == 401
+    assert client.get("/", headers={**ok}).status_code == 403
+    r = client.get("/", headers={**ok, "X-Remote-User": "Boss", "X-Remote-Name": "The Boss"})
+    assert r.status_code == 200 and 'href="/admin"' in r.text and "Sign out" in r.text
+    u = webapp.users.by_name("boss")
+    assert u["is_admin"] and u["display_name"] == "The Boss" and not u["password_hash"]
+    r = client.get("/", headers={**ok, "X-Remote-User": "prof1"})
+    assert r.status_code == 200 and 'href="/admin"' not in r.text
+    webapp.users.update(webapp.users.by_name("prof1")["id"], blocked=1)
+    assert client.get("/", headers={**ok, "X-Remote-User": "prof1"}).status_code == 403
+    monkeypatch.setattr(webapp.config.settings, "sso_auto_create", False)
+    r = client.get("/", headers={**ok, "X-Remote-User": "stranger"})
+    assert r.status_code == 403 and "have an account on this tool yet" in r.text
+    monkeypatch.setattr(webapp.config.settings, "sso_proxy_secret", "")
+    assert client.get("/", headers={**ok, "X-Remote-User": "boss"}).status_code == 500
+    assert client.get("/healthz").status_code == 200

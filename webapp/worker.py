@@ -14,7 +14,7 @@ import threading
 import time
 import zipfile
 
-from . import ai_settings, db, jobs
+from . import ai_settings, db, jobs, users
 from .config import settings
 
 log = logging.getLogger("webapp.worker")
@@ -63,6 +63,9 @@ def run_job(job_id: str) -> None:
                   finished_at=time.time())
         log.warning("job %s failed after %.0fs", job_id, time.time() - t0)
         return
+    if db.get(job_id) is None:      # deleted (or its account removed) while it ran
+        jobs.remove(job_id)
+        return
     db.update(job_id, run_no=n)
     job = db.get(job_id)
     result = jobs.load_result(job)
@@ -72,6 +75,7 @@ def run_job(job_id: str) -> None:
     db.update(job_id, status="ready" if status["complete"] else "review", inputs_hash=jobs.inputs_hash(review),
               finished_at=time.time())
     _log_run(job_id, n, result)
+    users.add_usage(job.get("owner_id"), runs=1, ai_requests=int((result.get("ai") or {}).get("requests") or 0))
     log.info("job %s run %s finished in %.0fs", job_id, n, time.time() - t0)
 
 
@@ -119,7 +123,8 @@ def _loop():
     while not _stop.is_set():
         job_id = None
         try:
-            job_id = db.claim_next()
+            # documents that may ask the AI model take turns on it (AI_WORKERS at a time); others don't wait
+            job_id = db.claim_next(ai_limit=max(1, settings.ai_workers) if ai_settings.available() else None)
             if job_id:
                 run_job(job_id)
                 continue

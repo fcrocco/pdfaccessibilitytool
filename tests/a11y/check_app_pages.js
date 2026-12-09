@@ -1,5 +1,7 @@
 // Accessibility check of the web app's own pages: axe-core (WCAG 2.0/2.1 A + AA) and 320 px reflow.
 // Usage: node tests/a11y/check_app_pages.js http://localhost:8000 <job_id> out.json
+// With AUTH_MODE=local on the server, set LOGIN_USER and LOGIN_PASSWORD (an admin whose password is already
+// chosen) to also check the sign-in, account and admin pages.
 // Needs: npm install in tools/ (axe-core, playwright-core) and a Chrome/Chromium (CHROME=/path).
 const path = require('path');
 const fs = require('fs');
@@ -12,7 +14,7 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
   const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
   const page = await ctx.newPage();
-  const pages = ['/', '/jobs', '/jobs?folder=COM%20110', '/jobs?folder=ART%20999', '/about', '/settings', '/nope-404'];
+  const pages = ['/account', '/', '/jobs', '/jobs?folder=COM%20110', '/jobs?folder=ART%20999', '/about', '/settings', '/nope-404'];
   if (jobId) for (const p of ['', '/review', '/review/approve-all', '/report', '/download', '/ai-log', '/changes']) pages.push(`/jobs/${jobId}${p}`);
   const results = {};
   async function check(label) {
@@ -25,13 +27,25 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
     await page.setViewportSize({ width: 1100, height: 900 });
     results[label] = { violations: r, reflow320: reflow };
   }
+  if (process.env.LOGIN_USER) {
+    pages.push('/admin', '/admin/users/1', '/account/password');
+    await page.goto(base + '/login');
+    await check('/login');
+    await page.click('main button[type=submit]');
+    await page.waitForLoadState();
+    await check('/login (error)');
+    await page.fill('#username', process.env.LOGIN_USER);
+    await page.fill('#password', process.env.LOGIN_PASSWORD);
+    await page.click('main button[type=submit]');
+    await page.waitForLoadState();
+  }
   for (const p of pages) {
     await page.goto(base + p);
     await check(p);
   }
   // Error states: upload with no file, and approving an image with empty alt text
   await page.goto(base + '/');
-  await page.click('button[type=submit]');
+  await page.click('main button[type=submit]');
   await page.waitForLoadState();
   await check('/ (upload error)');
   await page.goto(base + '/settings');
@@ -41,6 +55,17 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
     await page.click('button[value=save]');
     await page.waitForLoadState();
     await check('/settings (error)');
+  }
+  if (process.env.LOGIN_USER) {
+    await page.goto(base + '/admin');
+    await page.fill('#username', 'not valid!');
+    await page.click('form[action="/admin/users"] button[type=submit]');
+    await page.waitForLoadState();
+    await check('/admin (error)');
+    await page.fill('#username', 'a11y-check-' + Date.now());
+    await page.click('form[action="/admin/users"] button[type=submit]');
+    await page.waitForLoadState();
+    await check('/admin (account created)');
   }
   if (jobId) {
     await page.goto(base + `/jobs/${jobId}/review`);

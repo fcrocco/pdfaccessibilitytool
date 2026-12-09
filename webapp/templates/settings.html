@@ -20,6 +20,8 @@
 <p>Your IT administrator has turned AI off on this server (ALLOW_AI=0), so these settings can't be changed here.</p>
 {% elif locked %}
 <p>Your IT administrator manages these settings in the server's settings file, so they can't be changed here.</p>
+{% elif not can_edit %}
+<p>These settings apply to everyone who uses this tool, so only its administrators can change them.</p>
 {% else %}
 <form method="post" action="/settings" class="stack" novalidate autocomplete="off">
   {{ csrf_field(csrf) }}
