@@ -307,7 +307,10 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             num = b.caption
             speech = meta.get("alt") or f"Equation {num}: {b.text}"
             label = f"Equation {num}"
-            mm = None if for_pdf else (_mathml(meta["latex"], speech) if meta.get("latex") else None)
+            # LaTeX drafted by AI is not shown to readers until a person approves it: an AI transcription
+            # of an equation could differ from the author's. Until then the original typeset equation is shown.
+            reviewed = meta.get("source") != "ai-draft"
+            mm = None if for_pdf or not reviewed else (_mathml(meta["latex"], speech) if meta.get("latex") else None)
             if mm:
                 body = mm
             else:

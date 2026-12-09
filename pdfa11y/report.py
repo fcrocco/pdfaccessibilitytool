@@ -36,11 +36,32 @@ def additions(html_str):
     return c
 
 
+def _allowed_table(ac, pac):
+    """The itemized list of allowed changes (pdfa11y/allowed_changes.py), with this document's counts."""
+    if not ac:
+        return ""
+    from .allowed_changes import itemized
+    ok = ac["ok"] and (pac is None or pac["ok"])
+    rows = "".join(f"<tr><th scope='row'>{html.escape(d)}</th><td>{html.escape(q)}</td><td>{ac['counts'].get(k, 0):,}</td></tr>"
+                   for k, d, q in itemized())
+    viol = ac["violations"] + (pac["violations"] if pac else [])
+    out = ("<h3>Final check: every change is on the list of allowed accessibility changes</h3>"
+           f"<p><strong>{'Passed: nothing outside this list was changed.' if ok else 'Failed: changes outside the list are shown below.'}</strong></p>"
+           "<table><caption>Allowed changes</caption><thead><tr><th scope='col'>Allowed change</th>"
+           f"<th scope='col'>Required by</th><th scope='col'>In this document</th></tr></thead><tbody>{rows}</tbody></table>")
+    if viol:
+        out += "<h3>Changes not on the list</h3><ul>" + "".join(
+            f"<li>{html.escape(v['what'])}: “{html.escape(v['text'])}”</li>" for v in viol) + "</ul>"
+    return out
+
+
 def build(results, out_path):
     rows, sections = [], []
     for name, r in results:
         cc, pc, pt = r["content_check"], r.get("parts_content_check"), r["pdf_text_check"]
-        ok = cc["identical"] and (pc is None or pc["identical"]) and pt["identical"]
+        ac, pac = r.get("allowed_changes_check"), r.get("parts_allowed_changes_check")
+        ok = cc["identical"] and (pc is None or pc["identical"]) and pt["identical"] \
+            and (ac is None or ac["ok"]) and (pac is None or pac["ok"])
         rows.append(f"<tr><th scope='row'>{html.escape(LABELS.get(name, name))}</th>"
                     f"<td>{'Identical' if cc['identical'] else 'CHANGED'}</td>"
                     f"<td>{'—' if pc is None else ('Identical' if pc['identical'] else 'CHANGED')}</td>"
@@ -53,6 +74,7 @@ def build(results, out_path):
         sec = [f"<h2>{html.escape(LABELS.get(name, name))}</h2>",
                f"<p><strong>Result:</strong> {'the remediated text matches the original word for word, apart from the accessibility changes listed below.' if ok else 'differences found — see below.'}</p>",
                f"<h3>Accessibility additions and replacements</h3><ul>{addl}</ul>",
+               _allowed_table(ac, pac),
                f"<h3>Differences that are not content</h3><ul>{allowed}</ul>"]
         if cc["unexplained"]:
             sec.append("<h3>Unexplained differences</h3><ul>" + "".join(
@@ -71,12 +93,14 @@ def build(results, out_path):
                 else:
                     sec.append(f"<h4>{html.escape(cat)} ({len(items)})</h4><ul>" + "".join(
                         f"<li>“{html.escape(c['before'])}” → “{html.escape(c['after'])}”</li>" for c in items) + "</ul>")
-            disp = defaultdict(list)
-            for d in r.get("dispositions", []):
-                disp[d["category"]].append(d)
-            for cat, items in disp.items():
-                sec.append(f"<details><summary>Removed — {html.escape(cat)} ({len(items)})</summary><ul>" + "".join(
-                    f"<li>p. {d.get('page', '')}: {html.escape(d['text'])}</li>" for d in items) + "</ul></details>")
+        disp = defaultdict(list)
+        for d in r.get("dispositions", []):
+            disp[d["category"]].append(d)
+        if disp:
+            sec.append("<h3>Text left out because it is page layout, not content</h3>")
+        for cat, items in disp.items():
+            sec.append(f"<details><summary>Removed — {html.escape(cat)} ({len(items)})</summary><ul>" + "".join(
+                f"<li>p. {d.get('page', '')}: {html.escape(d['text'])}</li>" for d in items) + "</ul></details>")
         sections.append("\n".join(sec))
     heading = ("Content check report: " + LABELS.get(results[0][0], results[0][0])) if len(results) == 1 \
         else "Content check report: remediated documents"
@@ -90,6 +114,8 @@ caption{{text-align:left;font-weight:600;margin-bottom:.4rem}}details{{margin:.3
 accessibility requirement needs it (alt text, image descriptions, table captions, descriptive link names, navigation),
 and every such change is marked in the HTML so it can be checked. Page headers and footers, page numbers, dot leaders,
 list bullets, and line-break hyphens are page layout, not content. Every other difference fails the check.</p>
+<p>A final check then confirms that every change is on the itemized list of allowed accessibility changes
+(each tied to a WCAG 2.1 AA success criterion); anything else fails.</p>
 <p>The check compares every word and punctuation mark, case included, of the original PDF (for scans, the OCR text of
 the page images) with the remediated HTML single page, the split set read in order, and the remediated PDF.</p>
 <table><caption>Summary</caption><thead><tr><th scope="col">Document</th><th scope="col">HTML single page</th>

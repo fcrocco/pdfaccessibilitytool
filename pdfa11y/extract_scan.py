@@ -253,6 +253,14 @@ def _is_blank(lines):
 
 
 CORRECTIONS, DISPOSITIONS = [], []
+# Words a reviewer said to keep exactly as OCR read them: the automatic look-alike correction is skipped for
+# these (set from the fixes file's "__keep_as_read__" list before build_document runs).
+KEEP_AS_READ: set = set()
+
+
+def _kept(word: str) -> bool:
+    from .verify import tokens
+    return word in KEEP_AS_READ or " ".join(tokens(word)) in KEEP_AS_READ
 
 
 def _log_change(cat, before, after):
@@ -953,7 +961,7 @@ def _ocr_correct(text, fixes):
         return w.lower() in _SPELL or w.lower().strip("'") in _SPELL or w.lower() in LATIN
 
     # "10"/"1o"/"lo" used as the word "to" between words
-    text2 = re.sub(r"(?<=[a-z,] )(?:10|1o|lo|ta)(?= [a-z])", "to", text)
+    text2 = re.sub(r"(?<=[a-z,] )(?:10|1o|lo|ta)(?= [a-z])", lambda m: m.group(0) if _kept(m.group(0)) else "to", text)
     if text2 != text:
         fixes.append("10→to")
     text = re.sub(r"(?<=[.!?] )\|(?= )|(?<=, )\|(?= )|^\|(?= )", "I", text2)
@@ -969,11 +977,12 @@ def _ocr_correct(text, fixes):
                   _speck, text)
     text = re.sub(r",\.(?=\s|[a-z])", ", ", text)
     text = re.sub(r"(?<=[.!?] )1(?= [a-z])", "I", text)
-    text = re.sub(r"(?<=[a-z] )cf(?= (?:the|a|an|its|their|this|these|computer)\b)", "of", text)
+    if not _kept("cf"):
+        text = re.sub(r"(?<=[a-z] )cf(?= (?:the|a|an|its|their|this|these|computer)\b)", "of", text)
 
     def fix_token(m):
         pre, core = m.group(1), m.group(2)
-        if len(core) < 2 or known(core) or re.search(r"\d{2,}|[A-Z]{2,}|www|http", core):
+        if len(core) < 2 or known(core) or _kept(core) or re.search(r"\d{2,}|[A-Z]{2,}|www|http", core):
             return m.group(0)
         subs = _SUBS if not core[:1].isupper() else \
             [x for x in _SUBS if not x[0].isalpha()] + [("ri", "n"), ("rn", "m"), ("ii", "i")]

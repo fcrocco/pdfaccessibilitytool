@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import csrf_field %}
 {% block content %}
 {% set cc = result.content_check %}{% set pc = result.parts_content_check %}{% set pt = result.pdf_text_check %}
 <h1>Check report: {{ job.original_name }}</h1>
@@ -16,6 +17,24 @@
   </tbody>
 </table>
 <p>{{ '{:,}'.format(cc.original_tokens) }} words and marks compared.</p>
+
+{% set ac = result.allowed_changes_check %}{% set pac = result.parts_allowed_changes_check %}
+{% if ac %}
+<h3>Final check: every change is on the list of allowed accessibility changes</h3>
+<p>The tool may only make the changes below, each required by WCAG 2.1 AA or by the LMS accessibility checkers. Any other change fails this check. {% if ac.ok and (not pac or pac.ok) %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
+<table class="data">
+  <caption>Allowed changes and how many this document has</caption>
+  <thead><tr><th scope="col">Allowed change</th><th scope="col">Required by</th><th scope="col">In this document</th></tr></thead>
+  <tbody>
+  {% for id, desc, req in allowed_list %}<tr><th scope="row">{{ desc }}</th><td>{{ req }}</td><td>{{ '{:,}'.format(ac.counts.get(id, 0)) }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% set viol = (ac.violations or []) + ((pac.violations or []) if pac else []) %}
+{% if viol %}
+<h3>Changes that are not on the list (these fail the check)</h3>
+<ul>{% for v in viol %}<li>{{ v.what }}: “{{ v.text }}”</li>{% endfor %}</ul>
+{% endif %}
+{% endif %}
 {% if cc.allowed_differences %}
 <h3>Differences that are allowed</h3>
 <ul>{% for k, v in cc.allowed_differences.items() %}<li>{{ k }}: {{ v }}</li>{% endfor %}</ul>
@@ -24,8 +43,32 @@
 <h3>Unexplained differences (these fail the check)</h3>
 <ul>{% for u in cc.unexplained %}<li>{{ u.type }}: “{{ u.token }}”. Context: {{ u.context }}</li>{% endfor %}</ul>
 {% endif %}
+{% if not status.content_ok %}
+<div class="panel panel-warn">
+  <h3>Check these differences before using the files</h3>
+  {% if not status.allowed_ok %}
+  <p>The tool made a change that is not on the list of allowed accessibility changes. That is a problem in the tool, not in your document, so it can't be confirmed away: these files stay drafts. Please report it with this page so it can be fixed.</p>
+  {% elif status.diffs_confirmed %}
+  <p>You confirmed that you compared each difference above with the original and the author's words are unchanged. The confirmation applies to this version only; a rebuild is checked again.</p>
+  <form method="post" action="/jobs/{{ job.id }}/report/confirm">{{ csrf_field(csrf) }}<button class="button button-plain" type="submit">Withdraw my confirmation</button></form>
+  {% else %}
+  <p>The files stay drafts until a person looks at each difference. {% if result.kind == 'scanned' %}For a scan, most differences are OCR misreads: fix them on the <a href="/jobs/{{ job.id }}/review">review page</a> and the document is checked again. {% endif %}If a difference is only a quirk of the comparison and the author's words are unchanged, confirm it here.</p>
+  <form method="post" action="/jobs/{{ job.id }}/report/confirm" class="stack">{{ csrf_field(csrf) }}
+    <div class="checkbox"><input type="checkbox" id="confirmed" name="confirmed" value="1" required>
+      <label for="confirmed">I compared each difference with the original document, and the author's words are unchanged</label></div>
+    <div class="actions"><button class="button" type="submit">Confirm</button></div>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+{% if result.dispositions %}
+<h3>Text left out because it is page layout, not content ({{ result.dispositions|length }})</h3>
+<details><summary>Show what was left out, page by page</summary>
+<ul>{% for d in result.dispositions %}<li>{% if d.page %}Page {{ d.page }}, {% endif %}{{ d.category }}: “{{ d.text }}”</li>{% endfor %}</ul>
+</details>
+{% endif %}
 {% if result.kind == 'scanned' and result.corrections %}
-<h3>OCR corrections to spot-check against the page ({{ result.corrections|length }})</h3>
+<h3 id="corrections">OCR corrections to spot-check against the page ({{ result.corrections|length }})</h3>
 <details><summary>Show every correction with its before and after</summary>
 <ul>{% for c in result.corrections %}<li>{{ c.category }}: “{{ c.before }}” → “{{ c.after }}”</li>{% endfor %}</ul>
 </details>
@@ -61,6 +104,7 @@
 <h2>What still needs a person</h2>
 <ul>
   {% if status.alts_total %}<li>Whether each image's alt text is accurate: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>{% endif %}
+  {% if not status.content_ok %}<li>Whether the differences the content check found change the author's words: {{ 'confirmed unchanged' if status.diffs_confirmed else 'not yet checked' }}.</li>{% endif %}
   {% if status.scanned %}<li>Whether the scanned text matches the printed page (text recognition can misread words): {{ 'proofread' if not status.ocr_pending else 'not yet proofread' }}.</li>{% endif %}
   <li>Whether the reading order and headings make sense. Open the <a href="/jobs/{{ job.id }}/preview">HTML preview</a> and skim it.</li>
   <li>A second opinion on the PDF from PAC or veraPDF, and Panorama after you upload to Moodle.</li>

@@ -119,6 +119,26 @@ Differences are sorted into the allowed categories above (plus reading-order mov
 between two words ("Correspondingauthors") also fails. Results go in `content_check`, `parts_content_check` and
 `pdf_text_check` in the result JSON; `pdfa11y.report.build()` writes a readable report.
 
+### The final check: only allowed changes (`allowed_changes.check`)
+
+`pdfa11y/allowed_changes.py` holds the complete, itemized list of changes the tool may make, each tied to the
+WCAG 2.1 AA success criterion (or LMS-checker rule) that requires it. After the content check, every marked
+addition and replacement in the copy is checked against that list, with the text each kind allows: a contents
+list may only name the document's own headings, a derived table caption must quote the document, a replaced
+link text must have been a raw web address, labels are a fixed set ("Margin note:", "Handwritten note:",
+"(highlighted)"), and text left out or corrected must carry an allowed reason (OCR corrections only for scans).
+Anything else fails (`allowed_changes_check`, `parts_allowed_changes_check` in the result JSON), so marking
+text can never slip a change past the content check. In the web app such a failure keeps the files as drafts
+and cannot be confirmed away; an ordinary content-check difference can be confirmed by a person on the report
+page, for that run only.
+
+### Other safeguards
+
+- AI is used only for alt text and equation drafts. AI-drafted LaTeX is not shown as MathML until a person
+  approves it; until then readers get the original typeset equation.
+- The tool's automatic OCR word corrections (look-alike characters) are listed on the review screen. A
+  reviewer can undo one ("keep as OCR read"), which goes to the engine as the fixes file's `__keep_as_read__` list.
+
 ## Alt-text sidecar format
 
 ```json

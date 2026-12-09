@@ -80,9 +80,13 @@ def merge_result_into_review(job_id, result: dict) -> dict:
 
 def inputs_hash(review: dict) -> str:
     """Fingerprint of everything that changes the output (approvals alone do not)."""
+    # An equation's approval does change the output: AI-drafted LaTeX is shown as MathML only once approved.
     content = {"alts": {k: [v.get("alt", ""), v.get("description", ""), bool(v.get("decorative")), v.get("latex", "")]
+                        + ([bool(v.get("approved"))] if v.get("latex") else [])
                         for k, v in sorted(review.get("alts", {}).items())},
                "fixes": dict(sorted((review.get("fixes") or {}).items()))}
+    if review.get("keep_as_read"):
+        content["keep_as_read"] = sorted(review["keep_as_read"])
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
@@ -102,6 +106,9 @@ def write_sidecars(job_id, review: dict, rdir: str):
     with open(alt_path, "w") as f:
         json.dump(alt, f, indent=1, ensure_ascii=False)
     fixes = {k: v for k, v in (review.get("fixes") or {}).items() if k and v and k != v}
+    if review.get("keep_as_read"):
+        # automatic look-alike corrections the reviewer undid: keep these words exactly as OCR read them
+        fixes["__keep_as_read__"] = sorted(review["keep_as_read"])
     fixes_path = None
     if fixes:
         fixes_path = os.path.join(rdir, "fixes.json")
@@ -120,11 +127,22 @@ def review_status(job, result, review) -> dict:
     content_ok = bool(result and result.get("content_check", {}).get("identical")
                       and (result.get("parts_content_check") is None or result["parts_content_check"].get("identical"))
                       and result.get("pdf_text_check", {}).get("identical"))
+    # every change is on the itemized list of allowed accessibility changes (pdfa11y/allowed_changes.py);
+    # a change outside the list can't be confirmed away: the files stay drafts
+    allowed_ok = bool(result) and (result.get("allowed_changes_check") or {"ok": True}).get("ok") \
+        and (result.get("parts_allowed_changes_check") or {"ok": True}).get("ok")
+    # The text must match the original. If the check found differences, the files stay drafts until a person
+    # has compared each one with the original and confirmed it on the report page (for this run only).
+    diffs_confirmed = bool(result) and allowed_ok and not content_ok \
+        and review.get("differences_confirmed_run") == job["run_no"]
+    content_pending = bool(result) and (not allowed_ok or (not content_ok and not diffs_confirmed))
+    content_ok = content_ok and allowed_ok
     axe = (result or {}).get("axe") or {}
     axe_ok = isinstance(axe, dict) and "violations" in axe and not axe["violations"]
     return {"alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
             "scanned": scanned, "ocr_pending": ocr_pending, "content_ok": content_ok, "axe_ok": axe_ok,
-            "complete": not pending and not missing and not ocr_pending}
+            "content_pending": content_pending, "diffs_confirmed": diffs_confirmed, "allowed_ok": allowed_ok,
+            "complete": not pending and not missing and not ocr_pending and not content_pending}
 
 
 def outputs(job) -> dict:

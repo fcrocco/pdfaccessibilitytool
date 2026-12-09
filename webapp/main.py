@@ -35,6 +35,7 @@ MESSAGES = {
     "deleted": "The document and all its files were deleted.",
     "ai_saved": "AI settings saved. New uploads will use them.",
     "folder_saved": "Folder saved.",
+    "confirmed": "Your confirmation was saved. It applies to this version of the files only.",
     "approved_all": "Approved {approved} image(s).{missing_note}",
 }
 
@@ -245,6 +246,28 @@ def _review_label(status) -> str:
     return "Review alt text"
 
 
+LOOKALIKE = "OCR correction (look-alike characters)"
+
+
+def _auto_corrections(result, review):
+    """The tool's automatic OCR word corrections, one row per distinct change, for the reviewer to confirm or
+    undo. Undone ones are no longer in the result, so they come from the review."""
+    rows, seen = [], {}
+    for c in (result or {}).get("corrections") or []:
+        if c.get("category") != LOOKALIKE or not c.get("before") or not c.get("after"):
+            continue
+        k = (c["before"], c["after"])
+        if k in seen:
+            seen[k]["count"] += 1
+        else:
+            seen[k] = {"before": c["before"], "after": c["after"], "count": 1, "undone": False}
+            rows.append(seen[k])
+    for before, after in (review.get("keep_as_read") or {}).items():
+        if not any(r["before"] == before for r in rows):
+            rows.append({"before": before, "after": after, "count": 0, "undone": True})
+    return rows
+
+
 @app.get("/jobs/{job_id}/review", response_class=HTMLResponse)
 def review_page(request: Request, job_id: str):
     job = get_job(job_id)
@@ -256,6 +279,7 @@ def review_page(request: Request, job_id: str):
     return page(request, "review.html", title=f"{_review_label(status)}: {job['original_name']}", job=job,
                 result=result, review=review, items=_review_items(job, result, review),
                 suspects=result.get("ocr_suspects") or [], status=status,
+                auto_fixes=_auto_corrections(result, review),
                 errors=[], alt_max=ALT_MAX, busy=job["status"] in ("queued", "running"))
 
 
@@ -299,6 +323,13 @@ async def review_save(request: Request, job_id: str):
         elif a and not b:
             errors.append((f"extra_to_{j}", f"Correction row {j + 1}: type what “{a}” should be, or clear the row."))
     review["fixes"] = fixes
+    # automatic look-alike corrections the reviewer undid ("keep as OCR read")
+    keep = {}
+    for j in range(int(form.get("auto_count", 0) or 0)):
+        b, a = str(form.get(f"auto_before_{j}", "")), str(form.get(f"auto_after_{j}", ""))
+        if b and form.get(f"auto_undo_{j}"):
+            keep[b] = a
+    review["keep_as_read"] = keep
     review["ocr_reviewed"] = bool(form.get("ocr_reviewed"))
     jobs.save_review(job_id, review)
     if errors:
@@ -307,6 +338,7 @@ async def review_save(request: Request, job_id: str):
                     title=f"{_review_label(status)} (errors): {job['original_name']}",
                     job=job, result=result, review=review, items=_review_items(job, result, review),
                     suspects=result.get("ocr_suspects") or [], status=status,
+                auto_fixes=_auto_corrections(result, review),
                     errors=errors, alt_max=ALT_MAX, busy=False)
     approve_all = form.get("action") == "approve_all"
     if jobs.inputs_hash(review) != job["inputs_hash"]:
@@ -358,7 +390,10 @@ def approve_all_do(request: Request, job_id: str, csrf: str = Form("")):
         if v.get("source") in ("ai-draft", "missing", ""):
             v["source"] = "reviewer"
     jobs.save_review(job_id, review)
-    if job["status"] not in ("queued", "running"):     # a running rebuild sets the status when it finishes
+    if job["status"] not in ("queued", "running") and jobs.inputs_hash(review) != job["inputs_hash"]:
+        # approving an AI-drafted equation changes the output (its MathML is shown only once approved)
+        db.update(job_id, status="queued")
+    elif job["status"] not in ("queued", "running"):     # a running rebuild sets the status when it finishes
         st = jobs.review_status(job, result, review)
         db.update(job_id, status="ready" if st["complete"] else "review")
     q = f"approved={len(will)}&missing={len(skip)}"
@@ -380,8 +415,30 @@ def report_page(request: Request, job_id: str):
     result = jobs.load_result(job)
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    from pdfa11y.allowed_changes import itemized
     return page(request, "report.html", title=f"Check report: {job['original_name']}", job=job, result=result,
+                allowed_list=itemized(),
                 status=jobs.review_status(job, result, jobs.load_review(job_id)))
+
+
+@app.post("/jobs/{job_id}/report/confirm")
+def report_confirm(request: Request, job_id: str, csrf: str = Form(""), confirmed: str = Form("")):
+    """A person compared each difference the content check found with the original and confirms the author's
+    words are unchanged. Applies to this run only: a rebuild needs a new check."""
+    check_csrf(request, csrf)
+    job = get_job(job_id)
+    result = jobs.load_result(job)
+    if not result or job["status"] in ("queued", "running"):
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    review = jobs.load_review(job_id)
+    if not jobs.review_status(job, result, review)["allowed_ok"]:
+        raise HTTPException(409, "A change outside the list of allowed accessibility changes can't be confirmed.")
+    review["differences_confirmed_run"] = job["run_no"] if confirmed else None
+    jobs.save_review(job_id, review)
+    st = jobs.review_status(job, result, review)
+    db.update(job_id, status="ready" if st["complete"] else "review")
+    return RedirectResponse(f"/jobs/{job_id}/report?msg=confirmed" if confirmed else f"/jobs/{job_id}/report",
+                            status_code=303)
 
 
 @app.get("/jobs/{job_id}/ai-log", response_class=HTMLResponse)
