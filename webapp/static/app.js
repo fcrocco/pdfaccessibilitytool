@@ -39,6 +39,55 @@
     update();
   });
 
+  // Upload page: drag and drop a PDF anywhere on the page into the file field. The native file input
+  // still works on its own (keyboard, screen readers, no JavaScript); this only adds the drop target.
+  var zone = document.querySelector('[data-dropzone]');
+  if (zone) {
+    var input = zone.querySelector('input[type=file]');
+    var msg = zone.querySelector('.dropzone-status');
+    var depth = 0;
+    var isPdf = function (f) { return /\.pdf$/i.test(f.name) || f.type === 'application/pdf'; };
+    var say = function (text, error) { msg.textContent = text; msg.classList.toggle('is-error', !!error); };
+    var hasFiles = function (e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1; };
+    document.addEventListener('dragenter', function (e) {
+      if (!hasFiles(e)) return;
+      depth++; zone.classList.add('is-dragover');
+    });
+    document.addEventListener('dragleave', function (e) {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (!depth) zone.classList.remove('is-dragover');
+    });
+    // Without preventDefault the browser would open the dropped PDF and leave this page.
+    document.addEventListener('dragover', function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+    });
+    document.addEventListener('drop', function (e) {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0; zone.classList.remove('is-dragover');
+      var files = e.dataTransfer.files;
+      if (!files.length) return;
+      var f = files[0];
+      if (!isPdf(f)) { say('“' + f.name + '” is not a PDF. Please drop a PDF file.' + (input.files && input.files[0] ? ' “' + input.files[0].name + '” is still selected.' : ''), true); return; }
+      try {
+        var dt = new DataTransfer(); dt.items.add(f); input.files = dt.files;
+      } catch (err) { say('Your browser could not take the dropped file. Please use the Choose file button.', true); return; }
+      say('Selected: ' + f.name + (files.length > 1 ? ' (only one file at a time; the others were left out)' : ''));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    input.addEventListener('change', function () {
+      var f = input.files && input.files[0];
+      if (!f) { say(''); return; }
+      if (!isPdf(f)) { say('“' + f.name + '” is not a PDF. Please choose a PDF file.', true); return; }
+      if (!msg.classList.contains('is-error') && msg.textContent.indexOf(f.name) !== -1) return;
+      say('Selected: ' + f.name);
+    });
+    // Clicking anywhere in the box (not only on the button) opens the file picker.
+    zone.addEventListener('click', function (e) { if (e.target === zone || e.target.closest('.dropzone-title')) input.click(); });
+  }
+
   // Move focus to the error summary so screen reader users hear it first.
   var summary = document.getElementById('error-summary');
   if (summary) summary.focus();
