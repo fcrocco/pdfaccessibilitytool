@@ -12,8 +12,11 @@
     <p class="hint" id="file-hint">Up to {{ settings.max_upload_mb }} MB. Scanned readings take a few minutes; other documents take about a minute.</p>
     {% if ferr %}<p class="field-error" id="file-error"><span class="visually-hidden">Error:</span> {{ ferr[0][1] }}</p>{% endif %}
     <div class="dropzone" data-dropzone>
-      <p class="dropzone-title"><span class="dropzone-icon dropzone-js" aria-hidden="true">&#x2B07;&#xFE0E;</span><span class="dropzone-js">Drag and drop a PDF here, or choose a file</span><span class="dropzone-nojs">Choose a PDF file</span></p>
+      <svg class="dropzone-icon" aria-hidden="true" focusable="false" viewBox="0 0 48 48" width="64" height="64"><path d="M12 4h16l10 10v28a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="#fff" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M28 4v10h10" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M24 36V21m-6.5 6.5L24 21l6.5 6.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <p class="dropzone-title"><span class="dropzone-js"><span class="dropzone-idle">Drag and drop your PDF here</span><span class="dropzone-active">Drop the PDF to add it</span></span><span class="dropzone-nojs">Choose your PDF</span></p>
+      <p class="dropzone-or dropzone-js" aria-hidden="true">or</p>
       <input type="file" id="file" name="file" accept="application/pdf,.pdf" required aria-describedby="file-hint{% if ferr %} file-error{% endif %}" {% if ferr %}aria-invalid="true"{% endif %}>
+      <label for="file" class="button dropzone-button dropzone-js" aria-hidden="true">Choose a file</label>
       <p class="dropzone-status" id="file-status" role="status"></p>
     </div>
   </div>

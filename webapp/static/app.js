@@ -47,7 +47,10 @@
     var msg = zone.querySelector('.dropzone-status');
     var depth = 0;
     var isPdf = function (f) { return /\.pdf$/i.test(f.name) || f.type === 'application/pdf'; };
-    var say = function (text, error) { msg.textContent = text; msg.classList.toggle('is-error', !!error); };
+    var say = function (text, error) {
+      msg.textContent = text; msg.classList.toggle('is-error', !!error);
+      zone.classList.toggle('has-file', !error && !!(input.files && input.files.length));
+    };
     var hasFiles = function (e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1; };
     document.addEventListener('dragenter', function (e) {
       if (!hasFiles(e)) return;
@@ -74,7 +77,7 @@
       try {
         var dt = new DataTransfer(); dt.items.add(f); input.files = dt.files;
       } catch (err) { say('Your browser could not take the dropped file. Please use the Choose file button.', true); return; }
-      say('Selected: ' + f.name + (files.length > 1 ? ' (only one file at a time; the others were left out)' : ''));
+      say('\u2713 Selected: ' + f.name + (files.length > 1 ? ' (only one file at a time; the others were left out)' : ''));
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
     input.addEventListener('change', function () {
@@ -82,10 +85,10 @@
       if (!f) { say(''); return; }
       if (!isPdf(f)) { say('“' + f.name + '” is not a PDF. Please choose a PDF file.', true); return; }
       if (!msg.classList.contains('is-error') && msg.textContent.indexOf(f.name) !== -1) return;
-      say('Selected: ' + f.name);
+      say('\u2713 Selected: ' + f.name);
     });
     // Clicking anywhere in the box (not only on the button) opens the file picker.
-    zone.addEventListener('click', function (e) { if (e.target === zone || e.target.closest('.dropzone-title')) input.click(); });
+    zone.addEventListener('click', function (e) { if (!e.target.closest('label, input')) input.click(); });
   }
 
   // Move focus to the error summary so screen reader users hear it first.

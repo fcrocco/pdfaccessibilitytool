@@ -134,18 +134,32 @@ dl.facts dt { font-weight:600; }
 dl.facts dd { margin:0; }
 @media (max-width: 30rem) { dl.facts { grid-template-columns: 1fr; } dl.facts dd { margin-bottom:.4rem; } }
 
-/* Upload drop zone: dashed box that turns solid blue while a file is dragged over the page. */
-.dropzone { max-width:40rem; border:3px dashed var(--line); border-radius:8px; background:var(--soft); padding:1.1rem 1rem 1rem; text-align:center; }
-.dropzone-title { margin:0 0 .6rem; font-weight:600; font-size:1.1rem; }
-.dropzone-icon { display:block; font-size:1.8rem; line-height:1.2; color:var(--brand); }
-.dropzone input[type=file] { background:#fff; }
-.dropzone-status { margin:.5rem 0 0; font-weight:600; }
+/* Upload drop zone: a large dashed box that turns solid blue while a file is dragged over the page.
+   With JavaScript, the native file input is hidden visually (it still takes keyboard focus and is what screen
+   readers announce) and the "Choose a file" button is its label. Without JavaScript the native input shows. */
+.dropzone { position:relative; max-width:40rem; min-height:15rem; border:3px dashed var(--brand); border-radius:12px; background:var(--soft);
+            padding:1.5rem 1rem; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; cursor:pointer;
+            transition: background-color .15s, border-color .15s; }
+.dropzone:hover { background:#e9f0f7; }
+.dropzone-icon { color:var(--brand); margin-bottom:.5rem; }
+.dropzone-title { margin:0; font-weight:700; font-size:1.45rem; line-height:1.3; color:var(--ink); }
+.dropzone-or { margin:.4rem 0; color:var(--muted); }
+.dropzone-button { margin:0; }
+.dropzone-active, .dropzone-nojs { display:none; }
+.dropzone.is-dragover { border-style:solid; border-width:4px; background:#d7e7f6; }
+.dropzone.is-dragover .dropzone-idle { display:none; }
+.dropzone.is-dragover .dropzone-active { display:inline; }
+.dropzone.has-file { border-style:solid; border-color:var(--ok); background:#eaf5ec; }
+.dropzone-status { margin:.8rem 0 0; font-weight:600; overflow-wrap:anywhere; }
 .dropzone-status:empty { display:none; }
+.dropzone.has-file .dropzone-status { color:var(--ok); }
 .dropzone-status.is-error { color:var(--err); }
-.dropzone.is-dragover { border-style:solid; border-color:var(--brand); background:#e3eef8; }
-.dropzone-nojs { display:none; }
+.has-error .dropzone { border-color:var(--err); }
+.js .dropzone input[type=file] { position:absolute; width:1px; height:1px; padding:0; margin:0; overflow:hidden; clip:rect(0 0 0 0); border:0; opacity:0; }
+.js .dropzone input[type=file]:focus-visible + .dropzone-button { outline:3px solid var(--ink); outline-offset:2px; box-shadow:0 0 0 6px var(--focus); }
+html:not(.js) .dropzone { min-height:0; cursor:auto; }
 html:not(.js) .dropzone-js { display:none; }
 html:not(.js) .dropzone-nojs { display:inline; }
-.js .dropzone-icon { display:block; }
-.has-error .dropzone { border-color:var(--err); }
-@media (forced-colors: active) { .dropzone.is-dragover { border-color:Highlight; } }
+html:not(.js) .dropzone-title { margin-bottom:.6rem; }
+@media (forced-colors: active) { .dropzone.is-dragover, .dropzone.has-file { border-color:Highlight; } }
+@media (prefers-reduced-motion: reduce) { .dropzone { transition:none; } }
