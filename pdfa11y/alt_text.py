@@ -12,40 +12,18 @@ import json
 import os
 import re
 
-PROMPT_FIGURE = """You write alt text for one image in a university course document. A student who cannot see
-the image will hear your text read aloud by a screen reader, right after the text around the image.
-Context (the image's caption and/or the text near it): {ctx}
-
-Reply with JSON only, no other words: {{"alt": "...", "description": "..."}}
-
-"alt" - one plain sentence, ideally under 100 characters and NEVER over 120, ending with a period.
-- Say what a sighted student learns from the image here (its purpose), not every visual detail.
-- Do not start with "Image of", "Picture of", "Photo of", "Graphic of", "Screenshot of" or "This image shows": the
-  screen reader already says "image". For a screenshot, start with the screen's name. Name the kind of image only
-  for charts, diagrams and maps ("Bar chart:", "Map of").
-- Do not repeat the caption. If the caption already names the image, add what the caption does not say.
-- Copy any important words or numbers shown in the image exactly. Never invent values, names or labels you
-  cannot read; do not guess who a person is unless the context names them.
-- No opinions or styling words ("beautiful", "colorful", "blue box") unless the color or style carries meaning.
-"description" - most images need none: use "" for photos, illustrations, logos, icons, symbols and simple
-screens. Only for complex images, give the detail the alt text leaves out, in 1-4 sentences:
-- Charts and graphs: chart type, what each axis measures (with units), each series, the key values and the trend.
-- Diagrams, flowcharts, processes: the parts or steps in order and how they connect.
-- Screenshots: the screen's name and the fields, values or buttons the surrounding text refers to.
-- Maps, tables or text shown as a picture: the data or text a reader needs.
-- Math inside an image: say it in words ("x squared plus 1").
-If the image adds no information (a border, ornament, divider, background, or a logo already named in the text),
-reply with the single word DECORATIVE instead of JSON. Never put DECORATIVE inside the JSON.
-
-Examples (style only; they are not about this image):
-{{"alt": "Line graph: U.S. median rent rose from about $600 in 2000 to about $1,300 in 2022.", "description":
-"Line graph of median monthly rent in U.S. dollars (y-axis, 0 to 1,500) by year (x-axis, 2000 to 2022). Rent
-rises steadily, dips slightly in 2009 and 2010, and climbs fastest after 2020."}}
-{{"alt": "Create Sales Order screen with Customer 1000 and Order Type OR filled in.", "description": ""}}
-{{"alt": "Water cycle diagram: evaporation, condensation, precipitation and collection in a loop.", "description":
-"Diagram of the water cycle. Sun heats the ocean (evaporation), vapor rises and forms clouds (condensation),
-rain and snow fall (precipitation), and water flows through rivers back to the ocean (collection)."}}
-{{"alt": "Students working in pairs at laptops in a computer lab.", "description": ""}}"""
+PROMPT_FIGURE = """You are writing alt text for an image in a course document that must meet WCAG 2.1 AA.
+Context (text just before the image, or its caption): {ctx}
+Reply with JSON only: {{"alt": "...", "description": "..."}}
+- "alt": the image's PURPOSE in this context, one sentence of at most 120 characters (LMS checkers flag longer).
+  Screenshots: start with the screen's name, then the key values or the highlighted/selected element the text
+  refers to. Charts: the main finding, naming what is compared. Logos and badges: the name or words they show.
+  Copy names, numbers and words exactly as they appear in the image or context; never invent or guess them.
+  Never start with "Image of", "Picture of", "Photo of" or "Screenshot of".
+- "description": only for complex images (charts, diagrams, data-dense screens) - the full detail a reader needs,
+  1-4 sentences; otherwise "".
+If the image is purely decorative (ornament, divider, background), reply with the single word DECORATIVE
+instead of JSON."""
 
 ALT_MAX = 120
 # Reply length limits. Figures reply with JSON that can carry a 1-4 sentence description, and some
@@ -189,17 +167,10 @@ Examples: Go button / Value help / Save / Search / Expand menu
 If it is purely decorative (adds nothing to the sentence), reply exactly: DECORATIVE"""
 
 
-PROMPT_EQUATION = """This image is a numbered display equation from a scientific article.
-Context: "{ctx}"
-The text layer may garble symbols; trust the image, and use the text layer only to confirm letters and numbers.
-Reply with JSON only: {{"latex": "...", "speech": "..."}}
-- "latex": the equation in standard LaTeX, without $ signs and without the equation number. In JSON, write each
-  backslash twice (\\\\frac, \\\\sum).
-- "speech": how a screen reader should say it, in plain English, read left to right, so a listener can write it
-  down. Say "sub" for subscripts, "squared" / "to the power of" for exponents, "over" for fractions (use "the
-  quantity ... end quantity" only when the grouping would otherwise be unclear), and Greek letters by name. Keep the
-  article's variable names. Do not explain what the equation means.
-Example: {{"latex": "v_f^2 = v_0^2 + 2 a \\\\Delta x", "speech": "v sub f squared equals v sub 0 squared plus 2 a delta x."}}"""
+PROMPT_EQUATION = """This image is a numbered display equation from a scientific article. Context: "{ctx}"
+Reply with JSON only: {{"latex": "<LaTeX for the equation, without the equation number>",
+"speech": "<how a screen reader should say it in plain English, e.g. 'a equals 1 over n times n minus 1, ...'>"}}
+In the JSON, write each LaTeX backslash twice (\\\\frac). Trust the image over the context's text layer."""
 
 
 def load_sidecar(path):
