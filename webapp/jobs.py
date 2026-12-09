@@ -2,7 +2,8 @@
 
 data/jobs/<id>/
   source.pdf            the upload
-  review.json           reviewer decisions: alt text, approvals, OCR corrections
+  review.json           reviewer decisions: alt text, approvals, OCR corrections, cover page on/off
+  changes.jsonl         the change log: every change made to the document, by the tool or a person
   runs/<n>/             each remediation run (n = 1, 2, ...): outputs, result JSON, AI log, images
   runs/<n>/run.log      what the engine printed (for troubleshooting)
 """
@@ -28,6 +29,67 @@ def source_path(job_id):
 
 def run_dir(job_id, n):
     return os.path.join(job_dir(job_id), "runs", str(n))
+
+
+def log_change(job_id, event: str, **details):
+    """Append to the document's change log. It lives with the document's files, so it is deleted with them
+    after the retention period (RETENTION_DAYS)."""
+    import time
+    entry = {"time": time.time(), "event": event, **details}
+    with open(os.path.join(job_dir(job_id), "changes.jsonl"), "a") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def read_changes(job_id) -> list:
+    p = os.path.join(job_dir(job_id), "changes.jsonl")
+    if not os.path.exists(p):
+        return []
+    out = []
+    with open(p) as f:
+        for line in f:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    return out
+
+
+def delete_on(job) -> float | None:
+    """When the document and all its files, change log included, are deleted automatically."""
+    if settings.retention_days <= 0:
+        return None
+    return job["created_at"] + settings.retention_days * 86400
+
+
+def review_changes(before: dict, after: dict) -> list:
+    """What a review save changed, in words, for the change log."""
+    out = []
+    keys = list(after.get("alts", {}))
+    for i, k in enumerate(keys):
+        a, b = before.get("alts", {}).get(k, {}), after["alts"][k]
+        n = f"Image {i + 1}"
+        if (a.get("alt") or "") != (b.get("alt") or ""):
+            out.append(f"{n}: alt text changed from “{a.get('alt') or ''}” to “{b.get('alt') or ''}”")
+        if (a.get("description") or "") != (b.get("description") or ""):
+            out.append(f"{n}: long description changed to “{b.get('description') or ''}”")
+        if bool(a.get("decorative")) != bool(b.get("decorative")):
+            out.append(f"{n}: marked {'decorative' if b.get('decorative') else 'not decorative'}")
+        if (a.get("latex") or "") != (b.get("latex") or ""):
+            out.append(f"{n}: equation LaTeX changed to “{b.get('latex') or ''}”")
+        if bool(a.get("approved")) != bool(b.get("approved")):
+            out.append(f"{n}: {'approved' if b.get('approved') else 'approval withdrawn'}")
+    fa, fb = before.get("fixes") or {}, after.get("fixes") or {}
+    for w in sorted(set(fa) | set(fb)):
+        if fa.get(w) != fb.get(w):
+            out.append(f"OCR correction: “{w}” → “{fb[w]}”" if w in fb else f"OCR correction removed: “{w}” → “{fa[w]}”")
+    ka, kb = before.get("keep_as_read") or {}, after.get("keep_as_read") or {}
+    for w in sorted(set(ka) | set(kb)):
+        if (w in ka) != (w in kb):
+            out.append(f"Automatic correction “{w}” → “{kb.get(w) or ka.get(w)}” "
+                       + ("undone (kept as OCR read)" if w in kb else "restored"))
+    if bool(before.get("ocr_reviewed")) != bool(after.get("ocr_reviewed")):
+        out.append("Scanned text marked as proofread" if after.get("ocr_reviewed") else "Proofreading mark withdrawn")
+    return out
 
 
 def short_name(original: str) -> str:
@@ -87,6 +149,8 @@ def inputs_hash(review: dict) -> str:
                "fixes": dict(sorted((review.get("fixes") or {}).items()))}
     if review.get("keep_as_read"):
         content["keep_as_read"] = sorted(review["keep_as_read"])
+    if review.get("fair_use_notice"):
+        content["fair_use_notice"] = True
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
@@ -130,7 +194,8 @@ def review_status(job, result, review) -> dict:
     # every change is on the itemized list of allowed accessibility changes (pdfa11y/allowed_changes.py);
     # a change outside the list can't be confirmed away: the files stay drafts
     allowed_ok = bool(result) and (result.get("allowed_changes_check") or {"ok": True}).get("ok") \
-        and (result.get("parts_allowed_changes_check") or {"ok": True}).get("ok")
+        and (result.get("parts_allowed_changes_check") or {"ok": True}).get("ok") \
+        and (result.get("attribution_check") or {"ok": True}).get("ok")     # title, author, copyright kept
     # The text must match the original. If the check found differences, the files stay drafts until a person
     # has compared each one with the original and confirmed it on the report page (for this run only).
     diffs_confirmed = bool(result) and allowed_ok and not content_ok \

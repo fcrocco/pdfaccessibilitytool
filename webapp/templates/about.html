@@ -5,11 +5,11 @@
 <h2>What happens to an uploaded file</h2>
 <ul>
   <li>Text extraction, OCR, tagging, tables, headings and every check run on this server.</li>
-  <li>Files are deleted automatically {{ settings.retention_days }} days after upload. You can delete a document sooner from its page.</li>
+  <li>Files are deleted automatically {{ settings.retention_days }} days after upload, together with the document's change log (a record of every change the tool and reviewers made). You can delete a document sooner from its page.</li>
   <li><strong>AI:</strong> {% if ai_available %}this server can draft alt text with {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}{% if ai.base_url %} at {{ ai.base_url }}{% endif %}. It's off for every document unless the uploader turns it on. When on, only each image and the text near it are sent, and every request is listed on the document's "AI use" page.{% else %}turned off on this server. Nothing is sent to an AI model; staff write alt text on the review screen.{% endif %}</li>
 </ul>
 <h2>The content rule</h2>
-<p>A remediated copy carries the original's text unchanged. Text is added or replaced only where an accessibility requirement needs it, and every run checks this word for word.</p>
+<p>A remediated copy carries the original's text unchanged. Text is added or replaced only where an accessibility requirement needs it, and every run checks this word for word. Title, author, and copyright or permission notices are always kept, in the text and in the file's details.</p>
 <h2>Limits</h2>
 <ul>
   <li>Automated checks can't judge whether alt text or OCR text is accurate. A person approves both.</li>

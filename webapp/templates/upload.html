@@ -33,6 +33,14 @@
     <p class="hint" id="ai-hint"><strong>Not available yet:</strong> no AI service is set up, so nothing can be sent to one. {% if settings.allow_ai %}<a href="/settings">Set one up in AI settings</a>, then come back to this page.{% else %}Your IT administrator has turned AI off on this server.{% endif %} Without AI, you write each image's alt text on the review screen.</p>
     {% endif %}
   </fieldset>
+  <div class="field">
+    <div class="checkbox">
+      <input type="checkbox" id="notice" name="notice" value="1" aria-describedby="notice-hint" {% if form.notice %}checked{% endif %}>
+      <label for="notice">Add a fair use cover page</label>
+    </div>
+    <p class="hint" id="notice-hint">Optional. Adds “About this accessible copy” as a separate first page: it says the text is unchanged, the copy is for students in this course only, and cites fair use (17 U.S.C. § 107) and § 121. You can remove it later from the document's page.</p>
+  </div>
+  <p class="hint">This file, its accessible copies and its change log are deleted automatically {{ settings.retention_days }} days after upload.</p>
   <button type="submit" class="button">Upload and remediate</button>
 </form>
 

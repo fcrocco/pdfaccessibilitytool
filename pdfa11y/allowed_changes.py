@@ -41,6 +41,8 @@ ALLOWED = {
                       "WCAG 1.3.1 / 2.4.6 Headings and Labels"),
     "labels": ("“Margin note:”, “Handwritten note:” labels and the screen-reader cue “(highlighted)”",
                "WCAG 1.3.1 / 1.4.1 Use of Color"),
+    "fair_use_notice": ("Optional cover page “About this accessible copy” (fair use notice), only when asked for",
+                        "Copyright notice for educational use (17 U.S.C. § 107 and § 121); not part of the work"),
     "ocr_restoration": ("Scans only: OCR misreads corrected to what is printed on the page, each one listed "
                         "with its before and after for a person to check", "WCAG 1.1.1 (text alternative of a scanned page)"),
 }
@@ -78,6 +80,25 @@ _LAYOUT_CATS = {"page header/footer/number (artifact)", "dot leaders (layout)", 
                 "spacing, line-break hyphen, or script order (layout)", "moved (reading order)"}
 
 
+NOTICE_HEADING = "About this accessible copy"
+
+
+def fair_use_notice(title: str, author: str = "", scanned: bool = False) -> list:
+    """The optional cover page's paragraphs, exactly as approved. The check accepts no other wording."""
+    by = f" by {_norm(author)}" if _norm(author) else ""
+    return [
+        f"This is an accessible version of {_norm(title)}{by}, prepared for students enrolled in this course so that "
+        "it can be read with assistive technology such as screen readers.",
+        "The author's text has not been changed. Only accessibility features were added: headings and other "
+        "structure, descriptions of images, clearer names for some links, and navigation."
+        + (" The text was read from images of the printed pages and checked by a person." if scanned else ""),
+        "Copyright in the original work remains with its author and publisher. This copy is provided for nonprofit "
+        "educational use under the fair use provisions of U.S. copyright law (17 U.S.C. § 107) and, for students "
+        "with disabilities, 17 U.S.C. § 121. It is for students enrolled in this course only. Please do not share, "
+        "post, or sell it.",
+    ]
+
+
 def _norm(t: str) -> str:
     return re.sub(r"\s+", " ", (t or "").replace("\xa0", " ")).strip()
 
@@ -104,11 +125,13 @@ def _body_text(soup) -> str:
 
 
 def check(html_str, dispositions: list | None = None, corrections: list | None = None,
-          scanned: bool = False, content: dict | None = None, main_html: str | None = None) -> dict:
+          scanned: bool = False, content: dict | None = None, main_html: str | None = None,
+          notice: list | None = None) -> dict:
     """Every change in the copy must be one of ALLOWED, with the text that kind allows.
 
     html_str: the remediated page, or the list of split parts. main_html: the single page, whose headings
     the part navigation may name. content: the content_check result, for the counts of layout changes.
+    notice: the cover page's paragraphs when one was asked for (fair_use_notice); otherwise a cover page fails.
     Returns {"ok", "counts": {allowed id: n}, "violations": [{"what", "text"}]}."""
     from bs4 import BeautifulSoup
     htmls = html_str if isinstance(html_str, list) else [html_str]
@@ -153,6 +176,14 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
                     counts["image_description"] += 1
                 else:
                     violation("image description not attached to an image", el)
+            elif el.name == "section" and "fair-use-notice" in cls:
+                h = el.find(re.compile(r"^h[1-6]$"))
+                paras = [_norm(p.get_text(" ")) for p in el.find_all("p")]
+                if notice is not None and h is not None and _norm(h.get_text()) == NOTICE_HEADING \
+                        and paras == [_norm(x) for x in notice]:
+                    counts["fair_use_notice"] += 1
+                else:
+                    violation("cover page whose wording is not the approved notice, or that wasn't asked for", el)
             elif el.name == "nav" and "contents" in cls:
                 links = [_norm(a.get_text(" ")) for a in el.find_all("a")]
                 h2 = el.find(re.compile(r"^h[1-6]$"))
@@ -236,3 +267,51 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
 def itemized() -> list:
     """The allowed changes as rows for a report: (id, description, requirement)."""
     return [(k, d, r) for k, (d, r) in ALLOWED.items()]
+
+
+def meaningful_title(title: str) -> bool:
+    """A title in the PDF's details that names the work (not a file name or a garbled encoding)."""
+    title = _norm(title)
+    return len(title) >= 4 and not re.search(r"[Œ�]|^microsoft (word|powerpoint)|\.(docx?|pptx?|indd|pdf)$|^untitled",
+                                             title, re.I)
+
+
+def attribution_check(src: str, doc, html_str: str, pdf_path: str | None, notices: list) -> dict:
+    """Attribution is never stripped or altered: the source's author (and subject and keywords) reach the HTML and
+    PDF metadata unchanged, its title is still the copy's title or text, and every copyright, licence or
+    permission notice (verify.attribution_notices) is in the copy's text.
+    Returns {"ok", "author", "title", "notices", "violations"}."""
+    from bs4 import BeautifulSoup
+    meta = getattr(doc, "meta", None) or {}
+    soup = BeautifulSoup(html_str, "lxml")
+    bad = []
+    pdf_meta, pdf_text = {}, ""
+    if pdf_path:
+        import pymupdf
+        with pymupdf.open(pdf_path) as p:
+            pdf_meta = p.metadata or {}
+            pdf_text = _norm(" ".join(pg.get_text() for pg in p))
+    for key, name in (("author", "author"), ("subject", "description"), ("keywords", "keywords")):
+        want = _norm(meta.get(key, ""))
+        if not want:
+            continue
+        el = soup.find("meta", attrs={"name": name})
+        if not el or _norm(el.get("content", "")) != want:
+            bad.append({"what": f"{key} missing or changed in the HTML", "text": want})
+        if pdf_path and _norm(pdf_meta.get(key, "")) != want:
+            bad.append({"what": f"{key} missing or changed in the PDF's metadata", "text": want})
+    title = _norm(meta.get("title", ""))
+    meaningful = meaningful_title(title)
+    text = _norm(soup.get_text(" "))
+    if meaningful:
+        shown = _norm(soup.title.get_text()) if soup.title else ""
+        if title.lower() not in shown.lower() and title.lower() not in text.lower():
+            bad.append({"what": "the source's title is neither the copy's title nor in its text", "text": title})
+    squash = lambda t: re.sub(r"\s+", "", t)
+    for n in notices:
+        if squash(n) not in squash(text):
+            bad.append({"what": "copyright or permission notice missing from the HTML", "text": n})
+        elif pdf_path and squash(n) not in squash(pdf_text):
+            bad.append({"what": "copyright or permission notice missing from the PDF", "text": n})
+    return {"ok": not bad, "author": meta.get("author", ""), "title": title if meaningful else "",
+            "notices": notices, "violations": bad}

@@ -35,6 +35,7 @@ MESSAGES = {
     "deleted": "The document and all its files were deleted.",
     "ai_saved": "AI settings saved. New uploads will use them.",
     "folder_saved": "Folder saved.",
+    "rebuilding_notice": "Saved. The document is being rebuilt with your change to the cover page; this page updates when it is done.",
     "confirmed": "Your confirmation was saved. It applies to this version of the files only.",
     "approved_all": "Approved {approved} image(s).{missing_note}",
 }
@@ -61,6 +62,7 @@ def _fmt_time(ts):
 
 
 templates.env.filters["when"] = _fmt_time
+templates.env.filters["day"] = lambda ts: datetime.datetime.fromtimestamp(ts).strftime("%B %d, %Y").replace(" 0", " ") if ts else ""
 templates.env.filters["lower_first"] = lambda t: t[:1].lower() + t[1:] if t else t
 templates.env.filters["capitalize_first"] = lambda t: t[:1].upper() + t[1:] if t else t
 templates.env.globals["STATUS_LABELS"] = db.STATUS_LABELS
@@ -137,7 +139,7 @@ def home(request: Request):
 
 @app.post("/upload")
 async def upload(request: Request, file: UploadFile = File(None), ai_allowed: str = Form(""),
-                 folder: str = Form(""), csrf: str = Form("")):
+                 folder: str = Form(""), notice: str = Form(""), csrf: str = Form("")):
     check_csrf(request, csrf)
     errors = []
     data = await file.read(settings.max_upload_mb * 1024 * 1024 + 1) if file and file.filename else b""
@@ -151,14 +153,19 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
         describe_config = ai_settings.describe
         return page(request, "upload.html", status_code=400, title="Upload a PDF (error)",
                     ai_available=ai_available(), ai=describe_config(), recent=db.all_jobs(5), errors=errors, folders=db.courses()[0],
-                    form={"folder": folder, "ai_allowed": ai_allowed})
+                    form={"folder": folder, "ai_allowed": ai_allowed, "notice": notice})
     job_id = uuid.uuid4().hex
     os.makedirs(jobs.job_dir(job_id))
     with open(jobs.source_path(job_id), "wb") as f:
         f.write(data)
     name = os.path.basename(file.filename)
-    db.create(job_id, name, jobs.short_name(name), bool(ai_allowed) and ai_available(), "",
-              " ".join(folder.split())[:100])
+    use_ai = bool(ai_allowed) and ai_available()
+    db.create(job_id, name, jobs.short_name(name), use_ai, "", " ".join(folder.split())[:100])
+    if notice:
+        review = jobs.load_review(job_id)
+        review["fair_use_notice"] = True
+        jobs.save_review(job_id, review)
+    jobs.log_change(job_id, "uploaded", file=name, ai_allowed=use_ai, cover_page=bool(notice))
     return RedirectResponse(f"/jobs/{job_id}?msg=uploaded", status_code=303)
 
 
@@ -188,7 +195,7 @@ def job_page(request: Request, job_id: str):
     review = jobs.load_review(job_id)
     status = jobs.review_status(job, result, review) if result else None
     return page(request, "job.html", title=job["original_name"], job=job, result=result, status=status,
-                folders=db.courses()[0],
+                folders=db.courses()[0], notice=bool(review.get("fair_use_notice")), delete_on=jobs.delete_on(job),
                 position=db.queue_position(job_id) if job["status"] == "queued" else None,
                 outputs=jobs.outputs(job))
 
@@ -199,6 +206,32 @@ def job_status(job_id: str):
     return JSONResponse({"status": job["status"], "label": db.STATUS_LABELS.get(job["status"], job["status"]),
                          "position": db.queue_position(job_id) if job["status"] == "queued" else None,
                          "run_no": job["run_no"]})
+
+
+@app.post("/jobs/{job_id}/notice")
+def set_notice(request: Request, job_id: str, notice: str = Form(""), csrf: str = Form("")):
+    """Add or remove the optional fair use cover page; the document is rebuilt with or without it."""
+    check_csrf(request, csrf)
+    job = get_job(job_id)
+    if job["status"] in ("queued", "running"):
+        raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then try again.")
+    review = jobs.load_review(job_id)
+    if bool(review.get("fair_use_notice")) == bool(notice):
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    review["fair_use_notice"] = bool(notice)
+    jobs.save_review(job_id, review)
+    jobs.log_change(job_id, "review", by="reviewer",
+                    changes=["Fair use cover page added" if notice else "Fair use cover page removed"])
+    if job["run_no"] and jobs.inputs_hash(review) != job["inputs_hash"]:
+        db.update(job_id, status="queued")
+    return RedirectResponse(f"/jobs/{job_id}?msg=rebuilding_notice", status_code=303)
+
+
+@app.get("/jobs/{job_id}/changes", response_class=HTMLResponse)
+def change_log(request: Request, job_id: str):
+    job = get_job(job_id)
+    return page(request, "changes.html", title=f"Change log: {job['original_name']}", job=job,
+                entries=jobs.read_changes(job_id), delete_on=jobs.delete_on(job))
 
 
 @app.post("/jobs/{job_id}/retry")
@@ -292,6 +325,7 @@ async def review_save(request: Request, job_id: str):
         raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then review it again.")
     result = jobs.load_result(job)
     review = jobs.load_review(job_id)
+    before = json.loads(json.dumps(review))
     errors = []
     keys = list(review["alts"].keys())
     for i, key in enumerate(keys):
@@ -332,6 +366,9 @@ async def review_save(request: Request, job_id: str):
     review["keep_as_read"] = keep
     review["ocr_reviewed"] = bool(form.get("ocr_reviewed"))
     jobs.save_review(job_id, review)
+    changed = jobs.review_changes(before, review)
+    if changed:
+        jobs.log_change(job_id, "review", by="reviewer", changes=changed)
     if errors:
         status = jobs.review_status(job, result, review)
         return page(request, "review.html", status_code=400,
@@ -390,6 +427,9 @@ def approve_all_do(request: Request, job_id: str, csrf: str = Form("")):
         if v.get("source") in ("ai-draft", "missing", ""):
             v["source"] = "reviewer"
     jobs.save_review(job_id, review)
+    if will:
+        jobs.log_change(job_id, "review", by="reviewer",
+                        changes=[f"Approve all: image {w['i'] + 1} approved" for w in will])
     if job["status"] not in ("queued", "running") and jobs.inputs_hash(review) != job["inputs_hash"]:
         # approving an AI-drafted equation changes the output (its MathML is shown only once approved)
         db.update(job_id, status="queued")
@@ -435,6 +475,9 @@ def report_confirm(request: Request, job_id: str, csrf: str = Form(""), confirme
         raise HTTPException(409, "A change outside the list of allowed accessibility changes can't be confirmed.")
     review["differences_confirmed_run"] = job["run_no"] if confirmed else None
     jobs.save_review(job_id, review)
+    jobs.log_change(job_id, "review", by="reviewer", changes=[
+        f"Content check differences in run {job['run_no']} confirmed as not changing the author's words"
+        if confirmed else f"Confirmation of the content check differences in run {job['run_no']} withdrawn"])
     st = jobs.review_status(job, result, review)
     db.update(job_id, status="ready" if st["complete"] else "review")
     return RedirectResponse(f"/jobs/{job_id}/report?msg=confirmed" if confirmed else f"/jobs/{job_id}/report",
@@ -460,6 +503,7 @@ def download_page(request: Request, job_id: str):
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     return page(request, "download.html", title=f"Download: {job['original_name']}", job=job, result=result,
+                delete_on=jobs.delete_on(job), notice=bool(jobs.load_review(job_id).get("fair_use_notice")),
                 outputs=jobs.outputs(job), status=jobs.review_status(job, result, jobs.load_review(job_id)))
 
 

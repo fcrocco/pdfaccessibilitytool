@@ -77,6 +77,8 @@ def test_sample(name, tmp_path):
     assert r["allowed_changes_check"]["ok"], r["allowed_changes_check"]["violations"][:10]
     if r["parts_allowed_changes_check"] is not None:
         assert r["parts_allowed_changes_check"]["ok"], r["parts_allowed_changes_check"]["violations"][:10]
+    # 2c. title, author and copyright notices kept (text and metadata)
+    assert r["attribution_check"]["ok"], r["attribution_check"]["violations"]
     # 3. WCAG 2.1 AA automated checks on the HTML, and reflow at 320 px
     assert "violations" in r["axe"], r["axe"]
     assert r["axe"]["violations"] == [], r["axe"]["violations"]

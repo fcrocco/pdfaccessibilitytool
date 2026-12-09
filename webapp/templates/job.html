@@ -7,6 +7,8 @@
   <div><dt>Uploaded</dt><dd>{{ job.created_at | when }}{% if job.submitter %} by {{ job.submitter }}{% endif %}</dd></div>
   <div><dt>Folder</dt><dd>{% if job.course %}<a href="/jobs?folder={{ job.course | urlencode }}">{{ job.course }}</a>{% else %}None{% endif %}</dd></div>
   <div><dt>AI alt text</dt><dd>{{ 'Allowed for this document' if job.ai_allowed else 'Off: nothing was sent to an AI model' }}</dd></div>
+  <div><dt>Fair use cover page</dt><dd>{{ 'Added' if notice else 'None' }}</dd></div>
+  {% if delete_on %}<div><dt>Deleted automatically</dt><dd>{{ delete_on | day }}, with all its files and its change log</dd></div>{% endif %}
 </dl>
 <p id="live-status" class="visually-hidden" aria-live="polite"></p>
 
@@ -65,6 +67,15 @@
   {% endif %}
   <p><a href="/jobs/{{ job.id }}/ai-log">See what, if anything, was sent to an AI model</a></p>
 {% endif %}
+<p><a href="/jobs/{{ job.id }}/changes">Change log: every change made to this document</a></p>
+
+<h2>Fair use cover page</h2>
+<form method="post" action="/jobs/{{ job.id }}/notice" class="stack">
+  {{ csrf_field(csrf) }}
+  <p>An optional first page, “About this accessible copy”, saying the author's text is unchanged, the copy is for students enrolled in this course only, and citing fair use (17 U.S.C. § 107) and § 121. {{ 'This document has one.' if notice else 'This document has none.' }} Changing it rebuilds the files.</p>
+  <input type="hidden" name="notice" value="{{ '' if notice else '1' }}">
+  <div class="actions"><button type="submit" class="button button-plain" {% if job.status in ('queued', 'running') %}disabled{% endif %}>{{ 'Remove the cover page' if notice else 'Add the cover page' }}</button></div>
+</form>
 
 <h2>Folder</h2>
 <form method="post" action="/jobs/{{ job.id }}/folder" class="inline-form">

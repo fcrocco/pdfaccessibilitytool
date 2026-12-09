@@ -286,6 +286,27 @@ def _page_artifacts(lines):
     return art
 
 
+# Attribution: a copyright, licence or permission notice is never page furniture, even when it repeats in the
+# page margin like a running footer. Its first occurrence is content and must be in the copy.
+ATTRIBUTION_RE = re.compile(r"©|\(c\)\s*\d{4}|\bcopyright\s+(?:©\s*)?\d{4}|\bcopyright\s+(?:by|of)\b|all rights reserved|"
+                            r"\blicen[cs]ed\s+(?:under|to|by)\b|reprinted\s+(?:with|by)\s+(?:the\s+)?permission|"
+                            r"used\s+(?:with|by)\s+permission|creative\s+commons|\bCC[\s-]BY\b", re.I)
+
+
+def attribution_notices(lines, art=None) -> list:
+    """Indexes of the first occurrence of each distinct attribution notice among the margin lines that would
+    otherwise be treated as running headers/footers."""
+    art = _page_artifacts(lines) if art is None else art
+    norm = lambda t: re.sub(r"\s+", " ", t).strip().lower()
+    seen, keep = set(), []
+    for i in sorted(art):
+        t = lines[i][4]
+        if ATTRIBUTION_RE.search(t) and norm(t) not in seen:
+            seen.add(norm(t))
+            keep.append(i)
+    return keep
+
+
 def _space_lost(a, b):
     """True when the copy fused two real words ("Corresponding authors" -> "Correspondingauthors") or split one."""
     if "-" in a or "-" in b:
@@ -440,6 +461,7 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
     from collections import Counter
     cats = Counter()
     art = _page_artifacts(original_lines)
+    art -= set(attribution_notices(original_lines, art))     # a copyright notice is content, once
     kept = []
     for i, l in enumerate(original_lines):
         t = l[4]

@@ -55,13 +55,28 @@ def _allowed_table(ac, pac):
     return out
 
 
+def _attribution(at):
+    if not at:
+        return ""
+    bits = [f"Title: “{html.escape(at['title'])}”." if at.get("title") else "",
+            f"Author: {html.escape(at['author'])}." if at.get("author") else "",
+            ("Copyright and permission notices kept: " + "; ".join(f"“{html.escape(n)}”" for n in at["notices"]) + ".")
+            if at.get("notices") else ""]
+    out = (f"<h3>Attribution: title, author and copyright notices</h3><p><strong>{'Kept unchanged.' if at['ok'] else 'Failed.'}"
+           f"</strong> {' '.join(b for b in bits if b)}</p>")
+    if at.get("violations"):
+        out += "<ul>" + "".join(f"<li>{html.escape(v['what'])}: “{html.escape(v['text'])}”</li>" for v in at["violations"]) + "</ul>"
+    return out
+
+
 def build(results, out_path):
     rows, sections = [], []
     for name, r in results:
         cc, pc, pt = r["content_check"], r.get("parts_content_check"), r["pdf_text_check"]
         ac, pac = r.get("allowed_changes_check"), r.get("parts_allowed_changes_check")
+        at = r.get("attribution_check")
         ok = cc["identical"] and (pc is None or pc["identical"]) and pt["identical"] \
-            and (ac is None or ac["ok"]) and (pac is None or pac["ok"])
+            and (ac is None or ac["ok"]) and (pac is None or pac["ok"]) and (at is None or at["ok"])
         rows.append(f"<tr><th scope='row'>{html.escape(LABELS.get(name, name))}</th>"
                     f"<td>{'Identical' if cc['identical'] else 'CHANGED'}</td>"
                     f"<td>{'—' if pc is None else ('Identical' if pc['identical'] else 'CHANGED')}</td>"
@@ -74,7 +89,7 @@ def build(results, out_path):
         sec = [f"<h2>{html.escape(LABELS.get(name, name))}</h2>",
                f"<p><strong>Result:</strong> {'the remediated text matches the original word for word, apart from the accessibility changes listed below.' if ok else 'differences found — see below.'}</p>",
                f"<h3>Accessibility additions and replacements</h3><ul>{addl}</ul>",
-               _allowed_table(ac, pac),
+               _allowed_table(ac, pac), _attribution(at),
                f"<h3>Differences that are not content</h3><ul>{allowed}</ul>"]
         if cc["unexplained"]:
             sec.append("<h3>Unexplained differences</h3><ul>" + "".join(
