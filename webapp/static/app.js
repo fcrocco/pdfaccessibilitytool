@@ -91,6 +91,20 @@
     zone.addEventListener('click', function (e) { if (!e.target.closest('label, input')) input.click(); });
   }
 
+  // Upload page folder menu: show the "New folder name" field only when "New folder…" is picked. A hidden
+  // field is also disabled, so a name typed earlier can't override the folder picked from the menu.
+  var folderMenu = document.querySelector('[data-folder-menu]');
+  var newFolder = document.querySelector('[data-new-folder]');
+  if (folderMenu && newFolder) {
+    var nameInput = newFolder.querySelector('input');
+    var sync = function () {
+      var show = folderMenu.value === '__new__';
+      newFolder.hidden = !show; nameInput.disabled = !show;
+    };
+    folderMenu.addEventListener('change', function () { sync(); });
+    sync();
+  }
+
   // Move focus to the error summary so screen reader users hear it first.
   var summary = document.getElementById('error-summary');
   if (summary) summary.focus();
