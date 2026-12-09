@@ -13,12 +13,15 @@ import os
 import re
 
 PROMPT_FIGURE = """You are writing alt text for an image in a course document that must meet WCAG 2.1 AA.
-Context (text just before the image, or its caption): {ctx}
+Context from the document:
+{ctx}
 Reply with JSON only: {{"alt": "...", "description": "..."}}
 - "alt": the image's PURPOSE in this context, one sentence of at most 120 characters (LMS checkers flag longer).
   Screenshots: start with the screen's name, then the key values or the highlighted/selected element the text
   refers to. Charts: the main finding, naming what is compared. Logos and badges: the name or words they show.
   Copy names, numbers and words exactly as they appear in the image or context; never invent or guess them.
+  OCR words, when given, help you read small print exactly, but trust the image where they disagree.
+  Say why the image is here, using the nearby text.
   Never start with "Image of", "Picture of", "Photo of" or "Screenshot of".
 - "description": only for complex images (charts, diagrams, data-dense screens) - the full detail a reader needs,
   1-4 sentences; otherwise "".
@@ -26,6 +29,7 @@ If the image is purely decorative (ornament, divider, background), reply with th
 instead of JSON."""
 
 ALT_MAX = 120
+CTX_MAX = 1200     # caption, nearby text and words read from the image
 # Reply length limits. Figures reply with JSON that can carry a 1-4 sentence description, and some
 # self-hosted models are wordy, so they get room; icons answer in a few words. ALT_MAX_TOKENS overrides.
 MAX_TOKENS = {"icon": 100, "figure": 800, "equation": 800}
@@ -210,13 +214,13 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
         if provider is not None and getattr(provider, "name", "none") != "none":
             kind = kinds.get(key)
             prompt = (PROMPT_ICON if kind == "icon" else PROMPT_EQUATION if kind == "equation" else PROMPT_FIGURE
-                      ).format(ctx=contexts.get(key, "")[:600])
+                      ).format(ctx=contexts.get(key, "")[:CTX_MAX])
             if ai_log is not None:
                 import datetime
                 ai_log.append({"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                                "provider": provider.name, "model": getattr(provider, "model", ""),
                                "image_key": key, "kind": kind or "figure", "image_bytes": len(png or b""),
-                               "context_sent": contexts.get(key, "")[:600]})
+                               "context_sent": contexts.get(key, "")[:CTX_MAX]})
             try:
                 from .providers import Truncated
                 try:

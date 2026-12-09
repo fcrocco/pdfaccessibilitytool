@@ -227,3 +227,30 @@ def test_decorative_inside_json_is_handled():
     out = alt_text.parse_reply('{"alt": "University logo.", "description": "DECORATIVE"}', "figure")
     assert out == {"alt": "University logo.", "decorative": False}
     assert alt_text.parse_reply('{"alt": "DECORATIVE", "description": ""}', "figure")["decorative"] is True
+
+
+def test_figure_context_has_caption_nearby_text_and_image_words():
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+    from pdfa11y import pipeline
+    from pdfa11y.model import Block, Document
+    img = Image.new("RGB", (600, 120), "white")
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", 36)
+    except OSError:
+        font = ImageFont.load_default(size=36)
+    ImageDraw.Draw(img).text((20, 40), "Customer 132107 Amount 5000", fill="black", font=font)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    fig = Block("figure", img_bytes=buf.getvalue(), img_id="f1", caption="Figure 1. Invoice")
+    doc = Document("t", "en", [Block("para", text="Enter the invoice data."), fig,
+                               Block("para", text="Then click Post."), fig], "x.pdf", "born-digital")
+    images, ctx, kinds = pipeline.gather_images(doc, {}, ocr=True)
+    assert list(images) == ["f1"]                       # a repeated image is described once
+    c = ctx["f1"]
+    assert "Caption: Figure 1. Invoice" in c
+    assert "Text before the image: Enter the invoice data." in c
+    assert "Text after the image: Then click Post." in c
+    assert "132107" in c and "5000" in c                # words read from the image
+    _, ctx_no_ai, _ = pipeline.gather_images(doc, {}, ocr=False)
+    assert "OCR" not in ctx_no_ai["f1"]
