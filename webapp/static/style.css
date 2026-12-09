@@ -163,3 +163,5 @@ html:not(.js) .dropzone-nojs { display:inline; }
 html:not(.js) .dropzone-title { margin-bottom:.6rem; }
 @media (forced-colors: active) { .dropzone.is-dragover, .dropzone.has-file { border-color:Highlight; } }
 @media (prefers-reduced-motion: reduce) { .dropzone { transition:none; } }
+.js .no-js-only { display:none; }
+#folder_choice { width:100%; max-width:24rem; }

@@ -238,16 +238,25 @@ def home(request: Request):
     u = current_user(request)
     prefs = u["prefs"]
     return page(request, "upload.html", title="Upload a PDF", ai_available=ai_available(),
-                ai=describe_config(), recent=db.all_jobs(u["id"], 5), errors=[], folders=db.courses(u["id"])[0],
+                ai=describe_config(), errors=[], folders=db.courses(u["id"])[0],
                 form={"ai_allowed": "1" if prefs.get("ai_default") else "", "notice": "1" if prefs.get("notice_default") else ""})
+
+
+NEW_FOLDER = "__new__"   # value of the "New folder" option in the upload page's folder menu
+templates.env.globals["NEW_FOLDER"] = NEW_FOLDER
 
 
 @app.post("/upload")
 async def upload(request: Request, file: UploadFile = File(None), ai_allowed: str = Form(""),
-                 folder: str = Form(""), notice: str = Form(""), csrf: str = Form("")):
+                 folder: str = Form(""), folder_choice: str = Form(""), notice: str = Form(""),
+                 csrf: str = Form("")):
     check_csrf(request, csrf)
     u = current_user(request)
     errors = []
+    # The menu offers the user's existing folders; a typed new folder name wins over the menu.
+    if folder_choice == NEW_FOLDER:
+        folder_choice = ""
+    chosen_folder = " ".join((folder.strip() or folder_choice).split())[:100]
     data = await file.read(settings.max_upload_mb * 1024 * 1024 + 1) if file and file.filename else b""
     if not data:
         errors.append(("file", "Choose a PDF file to upload."))
@@ -261,16 +270,17 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
     if errors:
         describe_config = ai_settings.describe
         return page(request, "upload.html", status_code=400, title="Upload a PDF (error)",
-                    ai_available=ai_available(), ai=describe_config(), recent=db.all_jobs(u["id"], 5), errors=errors,
+                    ai_available=ai_available(), ai=describe_config(), errors=errors,
                     folders=db.courses(u["id"])[0],
-                    form={"folder": folder, "ai_allowed": ai_allowed, "notice": notice})
+                    form={"folder": folder, "folder_choice": folder_choice if not folder.strip() else NEW_FOLDER,
+                          "ai_allowed": ai_allowed, "notice": notice})
     job_id = uuid.uuid4().hex
     os.makedirs(jobs.job_dir(job_id))
     with open(jobs.source_path(job_id), "wb") as f:
         f.write(data)
     name = os.path.basename(file.filename)
     use_ai = bool(ai_allowed) and ai_available()
-    db.create(job_id, name, jobs.short_name(name), use_ai, "", " ".join(folder.split())[:100], owner_id=u["id"])
+    db.create(job_id, name, jobs.short_name(name), use_ai, "", chosen_folder, owner_id=u["id"])
     users.add_usage(u["id"], uploads=1)
     if notice:
         review = jobs.load_review(job_id)

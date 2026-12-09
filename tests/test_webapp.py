@@ -240,7 +240,13 @@ def test_folder_filter_and_editing(app_env):
     assert r.status_code == 303 and webapp.db.get(ids[3])["course"] == "BIO 201"
     assert names(client.get("/jobs", params={"folder": "BIO 201"}).text) & set(ids) == {ids[2], ids[3]}
     home = client.get("/").text
-    assert 'list="folder-list"' in home and 'name="folder"' in home and "Course" not in home
+    assert 'id="folder_choice"' in home and '<option value="BIO 201">' in home and 'name="folder"' in home
+    assert "Course" not in home
+    # upload into an existing folder from the menu; a typed new name wins; "New folder" with no name = none
+    for choice, typed, expect in (("BIO 201", "", "BIO 201"), ("BIO 201", " ART  300 ", "ART 300"),
+                                  (webapp.main.NEW_FOLDER, "", "")):
+        jid = upload(client, pdf, folder_choice=choice, folder=typed).headers["location"].split("/jobs/")[1].split("?")[0]
+        assert webapp.db.get(jid)["course"] == expect
     # the old link form still filters
     assert names(client.get("/jobs", params={"course": "BIO 201"}).text) & set(ids) == {ids[2], ids[3]}
     for j in ids:
