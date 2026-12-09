@@ -133,3 +133,19 @@ dl.facts { display:grid; grid-template-columns: max-content 1fr; gap:.3rem 1.25r
 dl.facts dt { font-weight:600; }
 dl.facts dd { margin:0; }
 @media (max-width: 30rem) { dl.facts { grid-template-columns: 1fr; } dl.facts dd { margin-bottom:.4rem; } }
+
+/* Upload drop zone: dashed box that turns solid blue while a file is dragged over the page. */
+.dropzone { max-width:40rem; border:3px dashed var(--line); border-radius:8px; background:var(--soft); padding:1.1rem 1rem 1rem; text-align:center; }
+.dropzone-title { margin:0 0 .6rem; font-weight:600; font-size:1.1rem; }
+.dropzone-icon { display:block; font-size:1.8rem; line-height:1.2; color:var(--brand); }
+.dropzone input[type=file] { background:#fff; }
+.dropzone-status { margin:.5rem 0 0; font-weight:600; }
+.dropzone-status:empty { display:none; }
+.dropzone-status.is-error { color:var(--err); }
+.dropzone.is-dragover { border-style:solid; border-color:var(--brand); background:#e3eef8; }
+.dropzone-nojs { display:none; }
+html:not(.js) .dropzone-js { display:none; }
+html:not(.js) .dropzone-nojs { display:inline; }
+.js .dropzone-icon { display:block; }
+.has-error .dropzone { border-color:var(--err); }
+@media (forced-colors: active) { .dropzone.is-dragover { border-color:Highlight; } }

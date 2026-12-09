@@ -11,7 +11,11 @@
     <label for="file">PDF file</label>
     <p class="hint" id="file-hint">Up to {{ settings.max_upload_mb }} MB. Scanned readings take a few minutes; other documents take about a minute.</p>
     {% if ferr %}<p class="field-error" id="file-error"><span class="visually-hidden">Error:</span> {{ ferr[0][1] }}</p>{% endif %}
-    <input type="file" id="file" name="file" accept="application/pdf,.pdf" required aria-describedby="file-hint{% if ferr %} file-error{% endif %}" {% if ferr %}aria-invalid="true"{% endif %}>
+    <div class="dropzone" data-dropzone>
+      <p class="dropzone-title"><span class="dropzone-icon dropzone-js" aria-hidden="true">&#x2B07;&#xFE0E;</span><span class="dropzone-js">Drag and drop a PDF here, or choose a file</span><span class="dropzone-nojs">Choose a PDF file</span></p>
+      <input type="file" id="file" name="file" accept="application/pdf,.pdf" required aria-describedby="file-hint{% if ferr %} file-error{% endif %}" {% if ferr %}aria-invalid="true"{% endif %}>
+      <p class="dropzone-status" id="file-status" role="status"></p>
+    </div>
   </div>
   <div class="field">
     <label for="folder">Folder <span class="optional">(optional)</span></label>
