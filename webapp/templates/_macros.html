@@ -31,5 +31,6 @@
 {%- if status.alts_pending -%}{%- set _ = parts.append(status.alts_pending ~ " of " ~ status.alts_total ~ " image" ~ ("" if status.alts_total == 1 else "s") ~ " still to approve") -%}{%- endif -%}
 {%- if status.alts_missing and not status.alts_pending -%}{%- set _ = parts.append(status.alts_missing ~ " image" ~ ("" if status.alts_missing == 1 else "s") ~ " still need alt text") -%}{%- endif -%}
 {%- if status.ocr_pending -%}{%- set _ = parts.append("scanned text not yet proofread") -%}{%- endif -%}
+{%- if status.content_pending -%}{%- set _ = parts.append("content check differences not yet checked" if status.allowed_ok else "a change outside the allowed list needs a fix in the tool") -%}{%- endif -%}
 {{- (parts | join("; ")) | capitalize_first -}}
 {%- endmacro %}

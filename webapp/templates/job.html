@@ -36,7 +36,7 @@
     </li>
     <li class="{{ 'done' if status.content_ok and status.axe_ok else 'todo' }}">
       <a href="/jobs/{{ job.id }}/report">Read the check report</a>
-      <span class="step-state">{{ 'Content check passed' if status.content_ok else 'Content check found differences' }}; {{ 'no automated accessibility violations' if status.axe_ok else 'automated accessibility check needs attention' }}</span>
+      <span class="step-state">{{ 'Content check passed: the text matches the original' if status.content_ok else ('Content check found a change outside the allowed list: the files stay drafts' if not status.allowed_ok else ('Content check found differences, which you confirmed' if status.diffs_confirmed else 'Content check found differences: check them before using the files')) }}; {{ 'no automated accessibility violations' if status.axe_ok else 'automated accessibility check needs attention' }}</span>
     </li>
     <li><a href="/jobs/{{ job.id }}/download">Download the accessible files</a>
       <span class="step-state">{{ 'Final' if status.complete else 'Drafts until the review is done' }}</span></li>

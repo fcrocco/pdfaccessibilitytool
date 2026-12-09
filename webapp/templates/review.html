@@ -31,6 +31,7 @@
         <label for="alt_{{ it.i }}">Spoken form (how a screen reader says the equation)</label>
         <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="3" {% if err %}aria-invalid="true" aria-describedby="alt_{{ it.i }}-error"{% endif %}>{{ it.alt }}</textarea>
         <label for="latex_{{ it.i }}">Equation in LaTeX (becomes MathML in the HTML)</label>
+        {% if not it.approved and it.source == 'ai-draft' %}<p class="hint">AI wrote this transcription. Students see the original equation image until you check the LaTeX against it and approve it.</p>{% endif %}
         <textarea id="latex_{{ it.i }}" name="latex_{{ it.i }}" rows="2" class="mono">{{ it.latex }}</textarea>
         {% else %}
         <label for="alt_{{ it.i }}">Alt text</label>
@@ -84,6 +85,32 @@
   {% endif %}
   <input type="hidden" name="suspect_count" value="{{ suspects|length }}">
 
+  <h3 id="auto-heading">Corrections the tool made on its own</h3>
+  {% if auto_fixes %}
+  <p>Where OCR produced a non-word that one look-alike character away is a real word (for example “rnay” for “may”), the tool put in the real word. Check each one against the page. If the page really prints what OCR read, such as an old spelling or a name, tick <strong>Undo</strong> so the author's spelling is kept.</p>
+  <table class="data">
+    <caption>Automatic corrections ({{ auto_fixes|length }})</caption>
+    <thead><tr><th scope="col">OCR read</th><th scope="col">Changed to</th><th scope="col">Times</th><th scope="col">Undo</th></tr></thead>
+    <tbody>
+    {% for a in auto_fixes %}
+      <tr>
+        <th scope="row" id="ab_{{ loop.index0 }}">{{ a.before }}</th>
+        <td id="aa_{{ loop.index0 }}">{{ a.after }}</td>
+        <td>{{ a.count if not a.undone else 'Undone' }}</td>
+        <td><input type="hidden" name="auto_before_{{ loop.index0 }}" value="{{ a.before }}">
+            <input type="hidden" name="auto_after_{{ loop.index0 }}" value="{{ a.after }}">
+            <input type="checkbox" id="auto_undo_{{ loop.index0 }}" name="auto_undo_{{ loop.index0 }}" value="1" aria-labelledby="undolbl ab_{{ loop.index0 }}" {% if a.undone %}checked{% endif %}></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <span id="undolbl" hidden>Undo, keep as OCR read:</span>
+  {% else %}
+  <p>The tool made no automatic word corrections in this document.</p>
+  {% endif %}
+  <input type="hidden" name="auto_count" value="{{ auto_fixes|length }}">
+  {% if result.corrections %}<p>Every other change to the OCR text (removed specks, restored drop capitals, joined line-break hyphens) is listed with its before and after on the <a href="/jobs/{{ job.id }}/report#corrections">check report</a>.</p>{% endif %}
+
   {% set suspect_words = suspects | map(attribute='word') | list %}
   {% set others = [] %}
   {% for k, v in fixes.items() %}{% if k not in suspect_words %}{% set _ = others.append((k, v)) %}{% endif %}{% endfor %}
@@ -105,7 +132,7 @@
   </fieldset>
   <div class="checkbox approve">
     <input type="checkbox" id="ocr_reviewed" name="ocr_reviewed" value="1" {% if review.ocr_reviewed %}checked{% endif %}>
-    <label for="ocr_reviewed">I have proofread the scanned text against the original pages</label>
+    <label for="ocr_reviewed">I have proofread the scanned text, including the tool's automatic corrections, against the original pages</label>
   </div>
   {% endif %}
 

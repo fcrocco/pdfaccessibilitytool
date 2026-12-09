@@ -1,0 +1,238 @@
+"""The complete list of changes the tool may make to a document, each tied to the WCAG 2.1 AA success
+criterion (or LMS-checker rule) that requires it, and the final check that rejects anything else.
+
+`verify.content_check` proves that, once the marked accessibility changes are taken out, the copy says
+exactly what the original says. This module closes the other half: it proves that every marked change is
+one of the allowed kinds below, with the text that kind allows. Text marked as an "addition" that is not on
+this list fails, so marking text can never be a way to slip a change past the content check.
+
+The list is ALLOWED below; the report shows it with each document's counts.
+"""
+from __future__ import annotations
+import re
+from collections import Counter
+
+# id -> (plain-language description, requirement). The order is the order of the report.
+ALLOWED = {
+    # structure and metadata: no change to the words
+    "structure": ("Tags for headings, paragraphs, lists, tables (header cells and scope), figures and links",
+                  "WCAG 1.3.1 Info and Relationships"),
+    "reading_order": ("Reading order fixed (for example two columns read one after the other)",
+                      "WCAG 1.3.2 Meaningful Sequence"),
+    "title": ("Document title set", "WCAG 2.4.2 Page Titled"),
+    "language": ("Document language set", "WCAG 3.1.1 Language of Page"),
+    "artifacts": ("Running headers and footers, page numbers, repeated table header rows, dot leaders, and "
+                  "line-break hyphens treated as page layout instead of text", "WCAG 1.3.1 / 1.3.2 (PDF/UA artifacts)"),
+    # text added or replaced
+    "alt_text": ("Alt text for images (not visible text)", "WCAG 1.1.1 Non-text Content"),
+    "image_description": ("Longer image description under a complex image", "WCAG 1.1.1 Non-text Content"),
+    "equation": ("Equation given as MathML or an image with spoken text; the original is kept for the check",
+                 "WCAG 1.1.1 / 1.3.1"),
+    "link_text": ("A raw web address used as link text renamed to a descriptive name; the original is kept",
+                  "WCAG 2.4.4 Link Purpose (In Context)"),
+    "contents": ("Contents list linking to the document's own headings", "WCAG 2.4.5 Multiple Ways"),
+    "contents_links": ("Contents entries: page numbers replaced by links; the original is kept",
+                       "WCAG 2.4.5 Multiple Ways (page numbers don't exist in a reflowed page)"),
+    "part_navigation": ("Navigation between the parts of a long document split for the LMS, part titles, "
+                        "and “(continued)” on a heading repeated at a split", "WCAG 2.4.5 / 2.4.6 and the LMS length limit"),
+    "table_caption": ("Table caption taken from the sentence or heading that introduces the table",
+                      "LMS checkers (Panorama, Ally); WCAG 1.3.1"),
+    "notes_heading": ("“Notes” heading over footnotes gathered from the page bottoms (scans)",
+                      "WCAG 1.3.1 / 2.4.6 Headings and Labels"),
+    "labels": ("“Margin note:”, “Handwritten note:” labels and the screen-reader cue “(highlighted)”",
+               "WCAG 1.3.1 / 1.4.1 Use of Color"),
+    "ocr_restoration": ("Scans only: OCR misreads corrected to what is printed on the page, each one listed "
+                        "with its before and after for a person to check", "WCAG 1.1.1 (text alternative of a scanned page)"),
+}
+
+# Text the tool itself writes for a label. Nothing else may appear in an added label.
+FIXED_TEXT = {
+    "labels": {"Margin note:", "Handwritten note:", "(highlighted)"},
+    "continued": {"(continued)"},
+    "notes_heading": {"Notes"},
+    "image_description": {"Image description"},
+    "contents": {"Contents"},
+}
+
+# What the remediation may report as rightly left out of the copy, and what it may report as corrected.
+LAYOUT_DISPOSITIONS = {
+    "page header/footer/number (artifact)",
+    "table header row repeated after a page break",
+    "scanner noise or handwriting read as text (not printed text)",
+    "scanner specks in the notes",
+    "OCR of a picture's labels (the picture is kept as an image)",
+}
+SCAN_CORRECTIONS = {
+    "OCR cleanup (specks, look-alike characters)",
+    "OCR correction (look-alike characters)",
+    "OCR correction (drop cap the OCR missed)",
+    "OCR correction (note number)",
+    "OCR correction (final period read as comma)",
+    "line-break hyphen joined (layout)",
+    "reviewer proofreading correction (restores printed text)",
+    "reviewer transcription of handwriting OCR could not read",
+}
+# content_check categories that are layout or order, not content
+_LAYOUT_CATS = {"page header/footer/number (artifact)", "dot leaders (layout)", "list bullet → list markup",
+                "list number → <ol> numbering", "spacing or sub/superscript markup (layout)",
+                "spacing, line-break hyphen, or script order (layout)", "moved (reading order)"}
+
+
+def _norm(t: str) -> str:
+    return re.sub(r"\s+", " ", (t or "").replace("\xa0", " ")).strip()
+
+
+def _heading_texts(soups) -> set:
+    out = set()
+    for s in soups:
+        for h in s.find_all(re.compile(r"^h[1-6]$")):
+            t = _norm(h.get_text(" "))
+            out.add(t)
+            out.add(_norm(re.sub(r"\(continued\)$", "", t)))
+        if s.find("title"):
+            out.add(_norm(re.sub(r"\s*\(part \d+ of \d+:.*\)$", "", s.find("title").get_text())))
+    return out
+
+
+def _body_text(soup) -> str:
+    """The copy's own text (additions removed), to check that a derived caption quotes it."""
+    import copy
+    s = copy.copy(soup)
+    for t in s.select('[data-a11y="added"]'):
+        t.decompose()
+    return _norm(s.get_text(" "))
+
+
+def check(html_str, dispositions: list | None = None, corrections: list | None = None,
+          scanned: bool = False, content: dict | None = None, main_html: str | None = None) -> dict:
+    """Every change in the copy must be one of ALLOWED, with the text that kind allows.
+
+    html_str: the remediated page, or the list of split parts. main_html: the single page, whose headings
+    the part navigation may name. content: the content_check result, for the counts of layout changes.
+    Returns {"ok", "counts": {allowed id: n}, "violations": [{"what", "text"}]}."""
+    from bs4 import BeautifulSoup
+    htmls = html_str if isinstance(html_str, list) else [html_str]
+    soups = [BeautifulSoup(h, "lxml") for h in htmls]
+    ref = soups + ([BeautifulSoup(main_html, "lxml")] if main_html else [])
+    headings = _heading_texts(ref)
+    # Added navigation may show a heading in sentence case ("COURSE DESCRIPTION" -> "Course description");
+    # the heading itself is unchanged, so names in added navigation are compared without case.
+    lower = {h.lower() for h in headings}
+
+    def is_heading(t):
+        return t.lower() in lower
+
+    def names_headings(t):                  # a part title: "<heading>" or "<heading> to <heading>"
+        return is_heading(t) or any(is_heading(a) and is_heading(b) for a, b in
+                                    (t.split(" to ", 1) for _ in [0] if " to " in t))
+    counts, bad = Counter(), []
+
+    def violation(what, el_or_text):
+        txt = el_or_text if isinstance(el_or_text, str) else _norm(el_or_text.get_text(" "))
+        bad.append({"what": what, "text": txt[:200]})
+
+    for soup in soups:
+        body = _body_text(soup)
+        if soup.find("title") and _norm(soup.find("title").get_text()):
+            counts["title"] += 1
+        if soup.find("html") and soup.find("html").get("lang"):
+            counts["language"] += 1
+        counts["structure"] += len(soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "figure"]))
+        counts["alt_text"] += len([i for i in soup.find_all("img") if (i.get("alt") or "").strip()])
+
+        # 1. text marked as added
+        for el in soup.select('[data-a11y="added"]'):
+            if el.find_parent(attrs={"data-a11y": "added"}):
+                continue                                         # judged with its added parent
+            txt = _norm(el.get_text(" "))
+            cls = el.get("class") or []
+            if el.name == "details" and "imgdesc" in cls:
+                summ = el.find("summary")
+                if summ and _norm(summ.get_text()) in FIXED_TEXT["image_description"] and (
+                        el.find_parent("figure") or el.find_previous_sibling(["img", "figure"]) or el.find_previous("img")):
+                    counts["image_description"] += 1
+                else:
+                    violation("image description not attached to an image", el)
+            elif el.name == "nav" and "contents" in cls:
+                links = [_norm(a.get_text(" ")) for a in el.find_all("a")]
+                h2 = el.find(re.compile(r"^h[1-6]$"))
+                ok = (h2 is None or _norm(h2.get_text()) in FIXED_TEXT["contents"]) and all(
+                    is_heading(t) for t in links)
+                if ok:
+                    counts["contents"] += 1
+                else:
+                    violation("contents entry that is not a heading of the document",
+                              next((t for t in links if not is_heading(t)), txt))
+            elif el.name == "nav" and "parts" in cls:
+                p = el.find("p")
+                items = [_norm(li.get_text(" ")) for li in el.find_all("li")]
+                stray = [t for t in items if not names_headings(t)]
+                if (p is None or re.fullmatch(r"Part \d+ of \d+", _norm(p.get_text()))) and not stray:
+                    counts["part_navigation"] += 1
+                else:
+                    violation("part navigation naming something that is not a heading", stray[0] if stray else txt)
+            elif re.fullmatch(r"h[1-6]", el.name):
+                t = _norm(re.sub(r"\s*\(continued\)$", "", txt))
+                if txt in FIXED_TEXT["notes_heading"]:
+                    counts["notes_heading"] += 1
+                elif txt.endswith("(continued)") and is_heading(t):
+                    counts["part_navigation"] += 1
+                elif ": " in txt and any(txt.startswith(h + ": ") and names_headings(txt[len(h) + 2:])
+                                         for h in headings if h):
+                    counts["part_navigation"] += 1                  # "<document title>: <part title>"
+                else:
+                    violation("added heading that is not a part title, “(continued)”, or “Notes”", el)
+            elif el.name == "span" and txt in FIXED_TEXT["continued"]:
+                counts["part_navigation"] += 1
+            elif el.name == "span" and txt in FIXED_TEXT["labels"]:
+                counts["labels"] += 1
+            elif el.name == "caption":
+                quote = _norm(txt.rstrip(":")).lower()       # the first letter may be capitalized
+                if quote and (quote in body.lower() or is_heading(quote)):
+                    counts["table_caption"] += 1
+                else:
+                    violation("table caption that doesn't quote the document", el)
+            else:
+                violation(f"added {el.name} that is not on the list of allowed changes", el)
+
+        # 2. text replaced, with the original kept
+        for el in soup.select("[data-a11y-original]"):
+            orig = _norm(el["data-a11y-original"])
+            shown = _norm(el.get_text(" "))
+            if el.find_parent("nav", class_="toc") and el.name in ("a", "span"):
+                if shown and orig.startswith(shown):          # same entry, only the page number dropped
+                    counts["contents_links"] += 1
+                else:
+                    violation("contents entry renamed", el)
+            elif el.name == "a" and el.get("href") and re.match(r"(https?://|www\.)", orig, re.I):
+                counts["link_text"] += 1
+            elif el.find_parent(class_="equation") and (el.find("math") or el.find("img")):
+                counts["equation"] += 1
+            else:
+                violation("replaced text that is not a raw web address, contents entry, or equation", el)
+
+    # 3. what the remediation reports as left out, and as corrected
+    for d in dispositions or []:
+        if d.get("category") in LAYOUT_DISPOSITIONS:
+            counts["artifacts"] += 1
+        else:
+            violation(f"text left out for a reason not on the list: {d.get('category')}", d.get("text", ""))
+    for c in corrections or []:
+        if scanned and c.get("category") in SCAN_CORRECTIONS:
+            counts["ocr_restoration"] += 1
+        else:
+            violation(f"text correction not allowed here: {c.get('category')}",
+                      f"{c.get('before', '')} → {c.get('after', '')}")
+    if content:
+        for cat, n in (content.get("allowed_differences") or {}).items():
+            if cat == "moved (reading order)":
+                counts["reading_order"] += n
+            elif cat in _LAYOUT_CATS:
+                counts["artifacts"] += n
+    return {"ok": not bad, "counts": {k: counts[k] for k in ALLOWED if counts[k]}, "violations": bad[:200],
+            "violation_count": len(bad)}
+
+
+def itemized() -> list:
+    """The allowed changes as rows for a report: (id, description, requirement)."""
+    return [(k, d, r) for k, (d, r) in ALLOWED.items()]

@@ -73,6 +73,10 @@ def test_sample(name, tmp_path):
     if r["parts_content_check"] is not None:
         assert r["parts_content_check"]["identical"], r["parts_content_check"]["unexplained"][:10]
     assert r["pdf_text_check"]["identical"], r["pdf_text_check"]["differences"][:10]
+    # 2b. every change is on the itemized list of allowed accessibility changes
+    assert r["allowed_changes_check"]["ok"], r["allowed_changes_check"]["violations"][:10]
+    if r["parts_allowed_changes_check"] is not None:
+        assert r["parts_allowed_changes_check"]["ok"], r["parts_allowed_changes_check"]["violations"][:10]
     # 3. WCAG 2.1 AA automated checks on the HTML, and reflow at 320 px
     assert "violations" in r["axe"], r["axe"]
     assert r["axe"]["violations"] == [], r["axe"]["violations"]

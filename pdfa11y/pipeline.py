@@ -49,6 +49,7 @@ def apply_fixes(doc, fixes: dict) -> int:
                                         "before": _h.unescape(wrong), "after": re.sub(r"\[\^(\w+)\]", r"\1", _h.unescape(right))})
         return out
     trans = fixes.pop("__transcriptions__", []) if isinstance(fixes, dict) else []
+    fixes.pop("__keep_as_read__", None)             # used by extract_scan before this step
     for b in doc.blocks:
         b.text = sub(b.text)
         if getattr(b, "html", None):
@@ -97,9 +98,12 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     before = audit_pdf(src)
     scanned = before["info"].get("scanned_pages", 0) >= 0.5 * before["info"]["pages"]
 
+    fixes = json.load(open(fixes_json)) if fixes_json else {}
     if scanned:
-        from .extract_scan import build_document
-        doc = build_document(src, os.path.basename(src))
+        from . import extract_scan
+        # reviewer said "keep as OCR read" for these: no automatic look-alike correction
+        extract_scan.KEEP_AS_READ = set(fixes.get("__keep_as_read__", []) or [])
+        doc = extract_scan.build_document(src, os.path.basename(src))
         icons = {}
     else:
         from . import extract_digital
@@ -108,7 +112,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         icons = dict(extract_digital.ICON_STORE)
 
     # ---- reviewer corrections ("wrong": "right"), applied as whole-text replacements
-    applied_fixes = apply_fixes(doc, json.load(open(fixes_json))) if fixes_json else 0
+    applied_fixes = apply_fixes(doc, fixes) if fixes else 0
     if applied_fixes:
         doc.notes.append(f"Applied {applied_fixes} proofreading corrections from the reviewer's fixes file.")
     suspects = suspect_words(doc) if scanned else []
@@ -184,6 +188,14 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         parts_html = [open(p["file"]).read() for p in parts_out]
         parts_content = verify.content_check(orig_lines, parts_html, doc.dispositions, doc.corrections)
 
+    # ---- final check: every change is on the itemized list of allowed accessibility changes
+    from . import allowed_changes
+    allowed = allowed_changes.check(html_str, doc.dispositions, doc.corrections, scanned, content)
+    parts_allowed = None
+    if parts_out:
+        parts_allowed = allowed_changes.check(parts_html, doc.dispositions, doc.corrections, scanned,
+                                              parts_content, main_html=html_str)
+
     has_math = any(b.kind == "equation" for b in doc.blocks)
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
     render.render_pdf(pdf_html, pdf_path, doc.title)
@@ -206,6 +218,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "low_conf_words": getattr(doc, "low_conf_words", [])[:80],
         "ocr_suspects": suspects, "fixes_applied": applied_fixes,
         "content_check": content, "parts_content_check": parts_content, "pdf_text_check": pdf_text,
+        "allowed_changes_check": allowed, "parts_allowed_changes_check": parts_allowed,
         "corrections": doc.corrections, "dispositions": doc.dispositions, "html": html_path,
         "low_conf_count": len(getattr(doc, "low_conf_words", [])),
         "outputs": {"html": html_path, "pdf": pdf_path},
