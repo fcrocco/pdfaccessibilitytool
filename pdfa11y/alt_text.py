@@ -15,11 +15,15 @@ import re
 PROMPT_FIGURE = """You are writing alt text for an image in a course document that must meet WCAG 2.1 AA.
 Context (text just before the image, or its caption): {ctx}
 Reply with JSON only: {{"alt": "...", "description": "..."}}
-- "alt": the image's PURPOSE in this context, at most 120 characters (LMS checkers flag longer alt text).
-  Screenshots: name the screen and the key value or highlighted element. Charts: the main finding. No "Image of".
+- "alt": the image's PURPOSE in this context, one sentence of at most 120 characters (LMS checkers flag longer).
+  Screenshots: start with the screen's name, then the key values or the highlighted/selected element the text
+  refers to. Charts: the main finding, naming what is compared. Logos and badges: the name or words they show.
+  Copy names, numbers and words exactly as they appear in the image or context; never invent or guess them.
+  Never start with "Image of", "Picture of", "Photo of" or "Screenshot of".
 - "description": only for complex images (charts, diagrams, data-dense screens) - the full detail a reader needs,
   1-4 sentences; otherwise "".
-If the image is purely decorative (logo repeated, ornament), reply exactly: DECORATIVE"""
+If the image is purely decorative (ornament, divider, background), reply with the single word DECORATIVE
+instead of JSON."""
 
 ALT_MAX = 120
 # Reply length limits. Figures reply with JSON that can carry a 1-4 sentence description, and some
@@ -127,8 +131,11 @@ def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
         alt = str(js.get("alt") or "").strip()
         if not alt:
             raise BadReply("the reply had no alt text")
+        if alt.upper().rstrip(".") == "DECORATIVE":
+            return {"alt": "", "decorative": True}
         out = {"alt": alt, "decorative": False}
-        if str(js.get("description") or "").strip():
+        desc = str(js.get("description") or "").strip()
+        if desc and desc.upper().rstrip(".") not in ("DECORATIVE", "NONE", "N/A"):
             out["description"] = str(js["description"]).strip()
         return out
     if "```" in t or len(t) > 600:
@@ -151,15 +158,19 @@ def short_alt(text: str, limit: int = ALT_MAX) -> str:
             return cut[:k].rstrip(",;") + "\u2026"
     return cut + "\u2026"
 
-PROMPT_ICON = """This small image is an inline icon/button inside a sentence of software instructions:
+PROMPT_ICON = """This small image is an icon or button that appears inside a sentence of software instructions:
 "{ctx}"
-Reply with ONLY the short accessible name a screen reader should announce in that sentence (1-4 words,
-e.g. "Go button", "Value help", "Save"). If it is purely decorative, reply exactly: DECORATIVE"""
+Reply with ONLY the name a screen reader should say in place of the icon, so the sentence still makes sense
+(1-4 words, no period, no quotes). If the button shows a word, use that word exactly. Otherwise name what it
+does, not what it looks like ("Search", not "Magnifying glass").
+Examples: Go button / Value help / Save / Search / Expand menu
+If it is purely decorative (adds nothing to the sentence), reply exactly: DECORATIVE"""
 
 
 PROMPT_EQUATION = """This image is a numbered display equation from a scientific article. Context: "{ctx}"
 Reply with JSON only: {{"latex": "<LaTeX for the equation, without the equation number>",
-"speech": "<how a screen reader should say it in plain English, e.g. 'a equals 1 over n times n minus 1, ...'>"}}"""
+"speech": "<how a screen reader should say it in plain English, e.g. 'a equals 1 over n times n minus 1, ...'>"}}
+In the JSON, write each LaTeX backslash twice (\\\\frac). Trust the image over the context's text layer."""
 
 
 def load_sidecar(path):

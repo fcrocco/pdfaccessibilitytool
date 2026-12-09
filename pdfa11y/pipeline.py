@@ -119,6 +119,29 @@ def suspect_words(doc, limit: int = 200):
     return [{"word": w, "context": c} for w, c in list(seen.items())[:limit]]
 
 
+def gather_images(doc, icons: dict):
+    """Every image that needs alt text: key -> png, plus the context and kind (figure/equation/icon) sent to AI."""
+    images, contexts, kinds = {}, {}, {}
+    for b in doc.blocks:
+        if b.kind == "figure":
+            images[b.img_id] = b.img_bytes
+            contexts[b.img_id] = (b.caption + " | " if b.caption else "") + (b.review_note or "")
+            kinds[b.img_id] = "figure"
+        elif b.kind == "equation":
+            images[b.img_id] = b.img_bytes
+            contexts[b.img_id] = f"Equation ({b.caption}); text layer reads: {b.text}"
+            kinds[b.img_id] = "equation"
+    for key, png in icons.items():
+        images[key] = png
+        kinds[key] = "icon"
+        ctx = next((x.text for x in doc.blocks if x.html and f"\x00ICON:{key}\x00" in x.html), "")
+        if not ctx:
+            ctx = next((" ".join(str(c) for r in x.rows for c in r) for x in doc.blocks
+                        if x.kind == "table" and any(f"\x00ICON:{key}\x00" in (c or "") for r in x.rows for c in r)), "")
+        contexts[key] = ctx[:400]
+    return images, contexts, kinds
+
+
 def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | None = None,
               max_words: int = 3000, fixes_json: str | None = None, ai: bool = True, notice: bool = False) -> dict:
     """ai=False keeps the document entirely on this server: no image or text is sent to any AI model,
@@ -160,24 +183,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                                                  scanned) if notice else None
 
     # ---- alt text
-    images, contexts, kinds = {}, {}, {}
-    for b in doc.blocks:
-        if b.kind == "figure":
-            images[b.img_id] = b.img_bytes
-            contexts[b.img_id] = (b.caption + " | " if b.caption else "") + (b.review_note or "")
-            kinds[b.img_id] = "figure"
-        elif b.kind == "equation":
-            images[b.img_id] = b.img_bytes
-            contexts[b.img_id] = f"Equation ({b.caption}); text layer reads: {b.text}"
-            kinds[b.img_id] = "equation"
-    for key, png in icons.items():
-        images[key] = png
-        kinds[key] = "icon"
-        ctx = next((x.text for x in doc.blocks if x.html and f"\x00ICON:{key}\x00" in x.html), "")
-        if not ctx:
-            ctx = next((" ".join(str(c) for r in x.rows for c in r) for x in doc.blocks
-                        if x.kind == "table" and any(f"\x00ICON:{key}\x00" in (c or "") for r in x.rows for c in r)), "")
-        contexts[key] = ctx[:400]
+    images, contexts, kinds = gather_images(doc, icons)
     from .providers import NoAI, from_env
     provider = from_env() if ai else NoAI()
     ai_log: list = []
