@@ -13,7 +13,7 @@ On your own computer there is no sign-in.
 
 ## 1. Upload
 
-Go to **Upload**, drag the PDF into the dashed box (or use **Choose file**), and optionally type a **folder** name (a course, department, project, or anything else) so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; you can change a document's folder on its page.
+Go to **Upload**, drag the PDF into the large dashed box (or click **Choose a file**), and optionally type a **folder** name (a course, department, project, or anything else) so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; you can change a document's folder on its page.
 
 **AI-drafted alt text**: turn on the switch to have AI write a first draft of each image's alt text. The switch
 is greyed out until an AI service is set up on the **AI settings** page (choose Claude and paste an API key, or

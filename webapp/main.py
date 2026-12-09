@@ -75,6 +75,19 @@ templates.env.globals["STATUS_LABELS"] = db.STATUS_LABELS
 templates.env.globals["settings"] = settings
 
 
+def _static_version():
+    """Short hash of the CSS and JS, added to their URLs so browsers fetch the new files after an update."""
+    import hashlib
+    h = hashlib.sha1()
+    for name in ("style.css", "app.js"):
+        with open(os.path.join(HERE, "static", name), "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()[:10]
+
+
+templates.env.globals["static_version"] = _static_version()
+
+
 # ---------------------------------------------------------------- security: sign-in and form tokens
 SESSION_COOKIE = "pdfa11y_session"
 PUBLIC_PATHS = ("/healthz", "/login")
