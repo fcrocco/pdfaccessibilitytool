@@ -102,8 +102,9 @@
 {% endif %}
 
 <h2>LMS checker rules (modeled on Panorama and Ally)</h2>
-{% if result.lms %}
-<ul>{% for f in result.lms %}<li><strong>{{ f.severity | capitalize }}:</strong> {{ f.message }}</li>{% endfor %}</ul>
+{% set lms = result.lms | rejectattr("rule", "equalto", "content-length") | list %}{# documents checked before the length note was dropped #}
+{% if lms %}
+<ul>{% for f in lms %}<li><strong>{{ f.severity | capitalize }}:</strong> {{ f.message }}</li>{% endfor %}</ul>
 {% else %}<p>No findings.</p>{% endif %}
 
 <h2>What still needs a person</h2>

@@ -60,8 +60,8 @@ The renderer now prevents what YuJa Panorama flagged on the syllabus and SAP out
 - DOI links read "Online version (DOI 10.xxxx/…)"; other links whose text is a raw URL are renamed from their label, e.g. "Virtual Office Link: https://…zoom.us/…" → "Virtual Office on Zoom";
 - words split by letter-spacing are rejoined when the joined form is a dictionary word ("h omepage" → "homepage"),
   and a reference whose last line drifted into a new paragraph is joined back onto its list item;
-- documents with six or more sections get a Contents list. (The checker still notes pages over 3,000 words as an
-  advisory; the tool no longer splits documents into parts.)
+- documents with six or more sections get a Contents list. (The tool doesn't split documents into parts or flag
+  their length: a reading's length can't change without changing the author's text.)
 
 ## Scanned-page handling (added with the Shirky and Swift samples)
 

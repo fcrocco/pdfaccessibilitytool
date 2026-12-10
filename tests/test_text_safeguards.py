@@ -381,3 +381,10 @@ def test_output_pdf_has_no_empty_tags_and_starts_at_h1(tmp_path):
     render.render_pdf(html_str, path, "T")
     st = verify.pdf_structure_check(path)
     assert st["empty_tags"] == 0 and st["heading_order_problems"] == 0
+
+
+def test_lms_checks_do_not_flag_length():
+    """A reading's length can't change without changing the author's text, so it isn't flagged."""
+    from pdfa11y import verify
+    html = "<main><p>" + "word " * 9000 + "</p></main>"
+    assert verify.lms_checks(html) == []

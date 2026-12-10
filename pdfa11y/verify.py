@@ -150,8 +150,9 @@ def html_visible_text(html_str: str) -> str:
     return h.unescape(t)
 
 
-def lms_checks(html_str: str, max_words: int = 3000) -> list:
-    """Rules that LMS accessibility checkers (YuJa Panorama, Anthology Ally) apply beyond axe-core."""
+def lms_checks(html_str: str) -> list:
+    """Rules that LMS accessibility checkers (YuJa Panorama, Anthology Ally) apply beyond axe-core.
+    No length rule: a reading's length can't change without changing the author's text."""
     import html as H
     issues = []
     body = re.sub(r"<style.*?</style>", "", html_str, flags=re.S)
@@ -187,10 +188,6 @@ def lms_checks(html_str: str, max_words: int = 3000) -> list:
     if long_alt:
         issues.append({"rule": "alt-too-long", "severity": "minor", "count": len(long_alt),
                        "message": "Alternative description longer than 120 characters"})
-    words = len(H.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<footer.*?</footer>", "", body, flags=re.S))).split())
-    if words > max_words:
-        issues.append({"rule": "content-length", "severity": "minor", "count": words,
-                       "message": f"Content longer than {max_words} words ({words})"})
     return issues
 
 
