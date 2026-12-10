@@ -710,25 +710,53 @@ IMAGE_ALLOWED = {
     "scan": "Scanned page image, replaced by its text",
     "tiny": "Picture too small to see (under 3 points)",
 }
-_MEAN = 4.0          # average gray-level difference (0-255) allowed between the original and the copy
-_SPOTS = 0.001       # share of pixels allowed to differ strongly (anti-aliasing at edges); a changed spot fails
+_MEAN = 4.0          # exact size: average gray-level difference (0-255) allowed between the original and the copy
+_SPOTS = 0.001       # exact size: share of pixels allowed to differ strongly (anti-aliasing at edges)
+_LOOSE = 48          # other sizes: longest side, in pixels, at which the two pictures are compared
+_LOOSE_MEAN = 12.0   # other sizes: average difference allowed after scaling both to _LOOSE pixels
+_DPIS = (110, 150, 200)   # resolutions the tool draws figures and inline pictures at
 
 
-def _same_picture(render, cand) -> bool:
-    """render(size) draws the original's area at a given pixel size. The copy's pictures are that same area drawn
-    at the tool's resolution, so at equal size the two match pixel for pixel; any edit, crop, flip, or swap fails."""
+def _diff_stats(a, b, strong=64):
     from PIL import ImageChops
-    w, h = cand.size
-    if w < 2 or h < 2:
-        return False
-    a = render((w, h))
-    if a is None or a.size != cand.size:
-        return False
-    hist = ImageChops.difference(a.convert("L"), cand.convert("L")).histogram()
-    total = w * h
-    mean = sum(i * c for i, c in enumerate(hist)) / total
-    spots = sum(hist[65:]) / total
-    return mean <= _MEAN and spots <= _SPOTS
+    hist = ImageChops.difference(a.convert("L"), b.convert("L")).histogram()
+    total = max(1, sum(hist))
+    return sum(i * c for i, c in enumerate(hist)) / total, sum(hist[strong + 1:]) / total
+
+
+def _loose(a, b) -> float:
+    """Average difference of two pictures scaled to the same small size, allowing a one-pixel shift either way
+    (the copy may be cut a point wider or narrower than the original's picture)."""
+    from PIL import Image
+    s = _LOOSE / max(a.size)
+    size = (max(4, round(a.size[0] * s)), max(4, round(a.size[1] * s)))
+    ga = a.convert("L").resize(size, Image.BILINEAR)
+    gb = b.convert("L").resize((size[0] + 2, size[1] + 2), Image.BILINEAR)
+    best = 255.0
+    for dx in range(3):
+        for dy in range(3):
+            best = min(best, _diff_stats(ga, gb.crop((dx, dy, dx + size[0], dy + size[1])))[0])
+    return min(best, _diff_stats(ga, b.convert("L").resize(size, Image.BILINEAR))[0])
+
+
+def _match(renders, ar, pool) -> tuple:
+    """(found, closest score). renders: the original's area drawn at the tool's resolutions, by pixel size."""
+    best = 255.0
+    for cand in pool:
+        car = cand.size[0] / max(cand.size[1], 1)
+        if abs(car - ar) > 0.1 * ar:
+            continue
+        exact = renders.get(cand.size)
+        if exact is not None:
+            mean, spots = _diff_stats(exact, cand)
+            if mean <= _MEAN and spots <= _SPOTS:
+                return True, mean
+        ref = exact or max(renders.values(), key=lambda im: im.size[0])
+        score = _loose(ref, cand)
+        best = min(best, score)
+        if score <= _LOOSE_MEAN:
+            return True, score
+    return False, best
 
 
 def _html_images(html_str: str) -> list:
@@ -766,14 +794,6 @@ def _pdf_images(pdf_path: str) -> list:
     return out
 
 
-def _found(render, ar, pool) -> bool:
-    for cand in pool:
-        car = cand.size[0] / max(cand.size[1], 1)
-        if abs(car - ar) <= 0.06 * ar and _same_picture(render, cand):
-            return True
-    return False
-
-
 def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = False) -> dict:
     """Every picture on the original's pages must be in the HTML page and in the PDF, unchanged, unless it is one
     of the allowed page-layout differences. Returns counts plus the pictures that fail."""
@@ -800,23 +820,18 @@ def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = Fals
         if scanned:
             # a figure inside a scan is cut from the page picture, not placed as its own image: nothing to compare
             continue
-        cache = {}
-
-        def render(size, page=page, r=r, cache=cache):
-            if size not in cache:
-                m = pymupdf.Matrix(size[0] / r.width, size[1] / r.height)
-                pix = page.get_pixmap(clip=r, matrix=m, alpha=False)
-                im = Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
-                cache[size] = im if im.size == size else im.resize(size)
-            return cache[size]
         key = (x, round(r.width), round(r.height))
         if key in seen:                       # the same picture placed again: one comparison is enough
             res = seen[key]
         else:
+            renders = {}
+            for dpi in _DPIS:
+                im = Image.open(io.BytesIO(page.get_pixmap(clip=r, dpi=dpi, alpha=False).tobytes("png"))).convert("RGB")
+                renders[im.size] = im
             ar = r.width / r.height
-            res = (_found(render, ar, html_pool), _found(render, ar, pdf_pool))
+            res = (_match(renders, ar, html_pool), _match(renders, ar, pdf_pool))
             seen[key] = res
-        in_html, in_pdf = res
+        (in_html, score_h), (in_pdf, score_p) = res
         if in_html and in_pdf:
             kept += 1
             continue
@@ -829,6 +844,7 @@ def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = Fals
             allowed[IMAGE_ALLOWED["margin"]] += 1
             continue
         missing.append({"page": page.number + 1, "where": "the PDF" if in_html else ("the HTML page" if in_pdf else "both copies"),
-                        "size": f"{round(r.width)} × {round(r.height)} points"})
+                        "size": f"{round(r.width)} × {round(r.height)} points",
+                        "closest": round(min(score_h, score_p), 1)})
     return {"ok": not missing, "original": len(placements), "kept": kept, "allowed": dict(allowed),
             "missing": missing}

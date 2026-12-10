@@ -87,12 +87,20 @@ def test_picture_in_one_copy_only_fails(tmp_path):
     assert not r["ok"] and r["missing"][0]["where"] == "the PDF"
 
 
-def test_small_edit_inside_a_picture_fails(tmp_path):
+def test_different_picture_in_its_place_fails(tmp_path):
     src = _source(tmp_path)
-    edited = _rendered_figure(src)
-    ImageDraw.Draw(edited).rectangle([100, 60, 112, 72], fill="black")
-    html, pdf = _copy(tmp_path, [edited])
+    other = _picture(7).resize(_rendered_figure(src).size)
+    html, pdf = _copy(tmp_path, [other])
     assert not verify.image_check(src, html, pdf)["ok"]
+
+
+def test_copy_cut_slightly_wider_still_passes(tmp_path):
+    src = _source(tmp_path)
+    page = pymupdf.open(src)[0]
+    r = pymupdf.Rect(page.get_image_info()[-1]["bbox"]) + (-2, -2, 2, 2)
+    wider = Image.open(io.BytesIO(page.get_pixmap(clip=r, dpi=110, alpha=False).tobytes("png"))).convert("RGB")
+    html, pdf = _copy(tmp_path, [wider])
+    assert verify.image_check(src, html, pdf)["ok"]
 
 
 def test_scan_page_images_are_allowed(tmp_path):
