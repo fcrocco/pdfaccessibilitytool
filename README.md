@@ -63,7 +63,7 @@ settings, sign-in (university SSO or local accounts), data retention, backups, A
 pdfa11y/     the remediation engine (audit, extract, render, verify, AI providers)
 webapp/      the web app (FastAPI): pages, job queue, review logic, templates
 tools/       axe-core accessibility check (Node)
-samples/     reviewed alt text and OCR corrections for the six pilot samples (no PDFs)
+samples/     reviewed alt text and OCR corrections for the pilot samples (no PDFs)
 tests/       unit and end-to-end tests, the app's own accessibility check, and the sample regression suite
 deploy/      Ubuntu install script, systemd service, reverse proxy example
 ```

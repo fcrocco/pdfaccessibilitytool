@@ -1,4 +1,4 @@
-"""Regression suite: the six pilot sample PDFs must keep passing every check.
+"""Regression suite: the pilot sample PDFs must keep passing every check.
 
 The sample PDFs are copyrighted course materials, so they are NOT in this repository. Put them in a folder
 and point SAMPLES_DIR at it:
@@ -28,6 +28,13 @@ SAMPLES = {
     "castells": ("castells_manuel2002_ocr*.pdf", None, None, "scanned"),
     "shirky": ("shirky_ch2_2008a*.pdf", "shirky.alt.json", "shirky.fixes.json", "scanned"),
     "modest": ("A Modest Proposal*.pdf", None, "modest.fixes.json", "scanned"),
+    # Microsoft Publisher layout: two justified columns ~4 pt apart, tables touching each other, Symbol bullets
+    "ez6": ("5.0-ez6*.pdf", None, None, "born-digital"),
+}
+
+# "Needs a person" review items a sample keeps by design (a person signs them off in the app)
+REVIEW_ITEMS = {
+    "ez6": {"image-of-text-review"},    # the cover is a full-page picture with text in it
 }
 
 pytestmark = pytest.mark.skipif(not SAMPLES_DIR, reason="set SAMPLES_DIR to the folder with the sample PDFs")
@@ -87,7 +94,8 @@ def test_sample(name, tmp_path):
         assert p["axe_violations"] == 0, p
         assert not [f for f in p["lms"] if f["severity"] in ("major", "serious", "minor")], p["lms"]
     # 4. output PDF: clean re-audit, PDF/UA marker, title, language, alt on every figure
-    assert r["after_pdf"]["issues"] == [], r["after_pdf"]["issues"]
+    left = [i for i in r["after_pdf"]["issues"] if i["check"] not in REVIEW_ITEMS.get(name, set())]
+    assert left == [], left
     s = r["pdf_structure"]
     assert s["pdfua_identifier"] and s["title"] and s["lang"]
     assert s["figures_with_alt"] == s["figures"]

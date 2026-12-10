@@ -15,7 +15,7 @@ import pdfplumber
 import pymupdf
 
 from .model import Block, Document
-from .symbols import fix_text, span_text_with_spaces
+from .symbols import PUA_BULLETS, fix_text, span_text_with_spaces
 
 BULLETS = "•▪●◦–‣⁃■o-"
 ICON_FONTS = re.compile(r"emoji|wingding|webding|symbol(?!mt)|zapf", re.I)
@@ -34,8 +34,9 @@ class Item:
 
 
 # ------------------------------------------------------------------ reading order
-def xy_cut(items, depth=0):
-    """Recursive XY-cut: columns before rows when a real column gutter exists."""
+def xy_cut(items, depth=0, cuts=()):
+    """Recursive XY-cut: columns before rows when a real column gutter exists. `cuts` are known
+    column boundaries (see _frame_gutters) that count as gutters even when narrower than 9 pt."""
     if len(items) <= 1 or depth > 300:
         return sorted(items, key=lambda it: (it.bbox.y0, it.bbox.x0))
     # vertical gutters
@@ -45,16 +46,20 @@ def xy_cut(items, depth=0):
         if it.bbox.x0 - reach >= 9:
             vcuts.append((reach + it.bbox.x0) / 2)
         reach = max(reach, it.bbox.x1)
+    for c in cuts:
+        if all(it.bbox.x1 <= c + 3 or it.bbox.x0 >= c - 3 for it in items) and \
+                not any(abs(c - v) < 9 for v in vcuts):
+            vcuts.append(c)
     band_h = max(it.bbox.y1 for it in items) - min(it.bbox.y0 for it in items)
     for c in vcuts:
-        left = [it for it in items if it.bbox.x1 <= c]
-        right = [it for it in items if it.bbox.x0 >= c]
+        left = [it for it in items if it.bbox.x1 <= c or (c in cuts and (it.bbox.x0 + it.bbox.x1) / 2 < c)]
+        right = [it for it in items if it.bbox.x0 >= c or (c in cuts and (it.bbox.x0 + it.bbox.x1) / 2 >= c)]
         lh = (max(i.bbox.y1 for i in left) - min(i.bbox.y0 for i in left)) if left else 0
         rh = (max(i.bbox.y1 for i in right) - min(i.bbox.y0 for i in right)) if right else 0
         if left and right and lh > 0.35 * band_h and rh > 0.35 * band_h and len(left) >= 2 and len(right) >= 2:
             top_l, top_r = min(i.bbox.y0 for i in left), min(i.bbox.y0 for i in right)
             if abs(top_l - top_r) < 30 or not _has_hgap(items):
-                return xy_cut(left, depth + 1) + xy_cut(right, depth + 1)
+                return xy_cut(left, depth + 1, cuts) + xy_cut(right, depth + 1, cuts)
     # horizontal cut at the widest clear gap (classic XY-cut), then recurse
     ys = sorted(items, key=lambda it: it.bbox.y0)
     bottom, best, at = ys[0].bbox.y1, 0, None
@@ -64,8 +69,19 @@ def xy_cut(items, depth=0):
             best, at = g, k
         bottom = max(bottom, it.bbox.y1)
     if at is None:
+        # no clear gap, e.g. a full-width table touching the columns above it: split where the
+        # item that spans a known column boundary starts or ends, so the columns stay apart
+        for c in cuts:
+            spans = [it for it in items if it.bbox.x0 < c - 3 and it.bbox.x1 > c + 3]
+            if not spans or len(spans) == len(items):
+                continue
+            for y in sorted({it.bbox.y0 for it in spans} | {it.bbox.y1 for it in spans}):
+                above = [it for it in items if it.bbox.y1 <= y + 2]
+                below = [it for it in items if it.bbox.y0 >= y - 2 and it.bbox.y1 > y + 2]
+                if above and below and len(above) + len(below) == len(items):
+                    return xy_cut(above, depth + 1, cuts) + xy_cut(below, depth + 1, cuts)
         return sorted(items, key=lambda it: (round(it.bbox.y0 / 3), it.bbox.x0))
-    return xy_cut(ys[:at], depth + 1) + xy_cut(ys[at:], depth + 1)
+    return xy_cut(ys[:at], depth + 1, cuts) + xy_cut(ys[at:], depth + 1, cuts)
 
 
 def _has_hgap(items):
@@ -76,6 +92,51 @@ def _has_hgap(items):
             return True
         bottom = max(bottom, it.bbox.y1)
     return False
+
+
+
+def _frame_gutters(frames, lines, page_h, page_w):
+    """Column boundaries between side-by-side text frames whose gutter is too narrow for the
+    whitespace test in xy_cut (desktop-publishing layouts, e.g. Microsoft Publisher, can leave
+    only a few points between justified columns).
+
+    frames: (bbox, number of lines with text) of each text block as the PDF stores it; a frame's
+    box keeps its full height even when its text fills only the top of it. A boundary counts
+    only when two column-wide frames (each over 30% of the page width, so never a label beside
+    its value) sit next to each other across it, the frames on each side reach down a quarter of
+    the page, both sides hold several lines there, and no line of text crosses it there."""
+    boxes = [pymupdf.Rect(r) for r, n in frames if n >= 1]
+    cands = {}
+    for a in boxes:
+        for b in boxes:
+            top, bot = max(a.y0, b.y0), min(a.y1, b.y1)
+            if a is not b and -0.5 <= b.x0 - a.x1 < 9 and bot > top and min(a.width, b.width) > 0.3 * page_w:
+                c = round((a.x1 + b.x0) / 2, 1)
+                t0, b0 = cands.get(c, (top, bot))
+                cands[c] = (min(t0, top), max(b0, bot))
+    cuts = []
+    for c in sorted(cands):
+        left = [r for r in boxes if r.x1 <= c + 3]
+        right = [r for r in boxes if r.x0 >= c - 3]
+        if not left or not right:
+            continue
+        if max(r.y1 for r in left) - min(r.y0 for r in left) < 0.25 * page_h or \
+                max(r.y1 for r in right) - min(r.y0 for r in right) < 0.25 * page_h:
+            continue
+        top, bot = cands[c]
+        band = [L for L in lines if L["bbox"].y1 > top and L["bbox"].y0 < bot]
+        if any(L["bbox"].x0 < c - 3 and L["bbox"].x1 > c + 3 for L in band):
+            continue
+        ls, rs = [L for L in band if L["bbox"].x1 <= c + 3], [L for L in band if L["bbox"].x0 >= c - 3]
+        if len(ls) < 5 or len(rs) < 3:
+            continue
+        if not cuts or c - cuts[-1] >= 9:                # one boundary per gutter
+            cuts.append(c)
+    return cuts
+
+
+def _side(x, cuts):
+    return sum(1 for c in cuts if x > c)
 
 
 # ------------------------------------------------------------------ helpers
@@ -133,9 +194,12 @@ def build_document(path: str, source_name: str) -> Document:
     # ---------- pass 1: raw lines with spans (spacing rebuilt from glyphs, symbol fonts repaired)
     counters_glob = Counter()
     page_lines = []
+    page_frames = []
     size_chars = Counter()
     for pno, page in enumerate(doc):
         d = page.get_text("rawdict", sort=False)
+        page_frames.append([(b["bbox"], sum(1 for l in b["lines"] if any(c["c"].strip() for s in l["spans"] for c in s["chars"])))
+                            for b in d["blocks"] if b["type"] == 0])
         lines = []
         for bi, b in enumerate(d["blocks"]):
             if b["type"] != 0:
@@ -147,6 +211,7 @@ def build_document(path: str, source_name: str) -> Document:
                 for s in l["spans"]:
                     for s2 in _split_at_tabs(s):
                         raw = span_text_with_spaces(s2)
+                        raw = "".join(PUA_BULLETS.get(c, c) for c in raw)   # a bullet, not a repaired symbol
                         s2["text"] = fix_text(s2["font"], raw)
                         if s2["text"] != raw:
                             counters_glob["symbols"] += sum(1 for a, b2 in zip(raw, s2["text"]) if a != b2) or 1
@@ -237,6 +302,7 @@ def build_document(path: str, source_name: str) -> Document:
     for pno, page in enumerate(doc):
         H, Wp = page.rect.height, page.rect.width
         lines = page_lines[pno]
+        cuts = _frame_gutters(page_frames[pno], lines, H, Wp)
         links = [(pymupdf.Rect(lk["from"]), lk["uri"]) for lk in page.get_links() if lk.get("uri")]
         hl_rects = []
         for dr in page.get_drawings():
@@ -256,24 +322,36 @@ def build_document(path: str, source_name: str) -> Document:
         # tables (ruled) via pdfplumber
         ppage = plum.pages[pno]
         table_rects = []
+        cell_rects = []                                  # where ruled-table text is actually read from
         tables = _ruled_tables(ppage)
         for t in tables:
-            rows = t.extract()
-            if len(rows) < 2 or max(len(r) for r in rows) < 2:
-                continue
-            r = pymupdf.Rect(t.bbox)
-            table_rects.append(r)
-            cells = [[(pymupdf.Rect(c) if c else None) for c in row.cells] for row in t.rows]
-            items.append(Item("table", r, pno, {"rows": rows, "cells": cells}))
+            all_rows = t.extract()
+            all_cells = [[(pymupdf.Rect(c) if c else None) for c in row.cells] for row in t.rows]
+            for rows, cells in _split_stacked_tables(all_rows, all_cells):
+                if len(rows) < 2 or max(len(r) for r in rows) < 2:
+                    continue
+                r = pymupdf.Rect()
+                for crow in cells:
+                    for c in crow:
+                        if c is not None:
+                            r |= c
+                table_rects.append(r)
+                cell_rects += [c for crow in cells for c in crow if c is not None]
+                items.append(Item("table", r, pno, {"rows": rows, "cells": cells}))
         # unruled tables via column alignment
         free = [L for L in lines if not any(L["bbox"].intersects(tr) for tr in table_rects)]
         hrules = _join_rules([d_["rect"] for d_ in page.get_drawings() if d_["rect"].height < 1.6 and d_["rect"].width > 3])
-        for r, rows, hspans in _aligned_tables(free, body, hrules):
-            table_rects.append(r)
-            items.append(Item("table", r, pno, {"rows": rows, "hspans": hspans}))
+        cols_free = defaultdict(list)
+        for L in free:                                   # a table never spans a frame gutter
+            cols_free[_side((L["bbox"].x0 + L["bbox"].x1) / 2, cuts)].append(L)
+        for col_lines in cols_free.values():
+            for r, rows, hspans in _aligned_tables(col_lines, body, hrules):
+                table_rects.append(r)
+                cell_rects.append(r)
+                items.append(Item("table", r, pno, {"rows": rows, "hspans": hspans}))
 
         small_imgs = [pymupdf.Rect(i["bbox"]) for i in page.get_image_info() if pymupdf.Rect(i["bbox"]).height < 2.4 * body]
-        lines = _merge_baseline_fragments(lines, table_rects, Wp, margin_mode, small_imgs)
+        lines = _merge_baseline_fragments(lines, table_rects, Wp, margin_mode, small_imgs, cuts)
 
         # images
         for info in page.get_image_info(xrefs=True):
@@ -309,18 +387,19 @@ def build_document(path: str, source_name: str) -> Document:
                     L.setdefault("inline", []).append((r, png, f"{s['font'].split('+')[-1]}#{s['color']:06x}"))
                     counters["glyph_icons"] += 1
 
-        # text lines (excluding those inside tables)
+        # text lines (excluding those read into table cells; text inside a table's outline but in
+        # no cell, such as a neighbouring column, stays as text rather than being lost)
         margin_items = []
         for L in lines:
             c = pymupdf.Point((L["bbox"].x0 + L["bbox"].x1) / 2, (L["bbox"].y0 + L["bbox"].y1) / 2)
-            if any(c in tr for tr in table_rects):
+            if any(c in tr for tr in cell_rects):
                 continue
             if margin_mode and L["bbox"].x0 > 0.74 * Wp and L["bbox"].width < 0.24 * Wp:
                 margin_items.append(L)
                 continue
             items.append(Item("line", L["bbox"], pno, L))
 
-        ordered = xy_cut(items)
+        ordered = xy_cut(items, cuts=cuts)
 
         # ---------- turn ordered items into blocks
         para = None
@@ -635,11 +714,14 @@ def _split_at_tabs(span):
     chars = span.get("chars") or []
     if len(chars) < 2:
         return [span]
+    # justified text stretches every word space of a line by the same amount; tab stops leave uneven jumps
+    sp = [b["bbox"][0] - a["bbox"][2] for a, b in zip(chars, chars[1:]) if a["c"] == " " and b["c"] != " "]
+    justified = len(sp) >= 2 and max(sp) - min(sp) < 0.15 * span["size"]
     parts, cur = [], [chars[0]]
     for a, b in zip(chars, chars[1:]):
         gap = b["bbox"][0] - a["bbox"][2]
         # a tab stop shows up as a jump after the space glyph (ordinary word spaces abut the next glyph)
-        if gap > 1.6 * span["size"] or (a["c"] == " " and b["c"] != " " and gap > 0.3 * span["size"]):
+        if gap > 1.6 * span["size"] or (not justified and a["c"] == " " and b["c"] != " " and gap > 0.3 * span["size"]):
             parts.append(cur); cur = []
         cur.append(b)
     parts.append(cur)
@@ -1059,6 +1141,8 @@ def _rejoin_split_words(blocks):
         def j(m):
             a, b = m.group(1), m.group(2)
             w = (a + b).lower()
+            if sum(ch.isupper() for ch in a) > 1:
+                return m.group(0)                        # "STR and" is an abbreviation and a word, not "STRand"
             if w in _SPELL and (b.lower() not in _SPELL or (len(a) > 1 and a.lower() not in _SPELL)):
                 return a + b
             return m.group(0)
@@ -1108,6 +1192,27 @@ def _ruled_tables(ppage):
                                   "snap_tolerance": 3, "join_tolerance": 3})
     except Exception:
         return []
+
+
+def _split_stacked_tables(rows, cells):
+    """pdfplumber joins ruled tables whose borders touch (a narrow table sitting on a full-width
+    one) into one grid. Split it where the rows' horizontal extent changes."""
+    def extent(crow):
+        cs = [c for c in crow if c is not None]
+        return (min(c.x0 for c in cs), max(c.x1 for c in cs)) if cs else None
+    groups = []
+    for row, crow in zip(rows, cells):
+        e = extent(crow)
+        if groups and (e is None or groups[-1][2] is None or
+                       (abs(e[0] - groups[-1][2][0]) < 6 and abs(e[1] - groups[-1][2][1]) < 6)):
+            groups[-1][0].append(row); groups[-1][1].append(crow)
+            if groups[-1][2] is None:
+                groups[-1][2] = e
+        else:
+            groups.append([[row], [crow], e])
+    if len(groups) < 2 or any(len(g[0]) < 2 for g in groups):
+        return [(rows, cells)]                           # one table (or a ragged row): leave as found
+    return [(g[0], g[1]) for g in groups]
 
 
 def _cell_html(lines, rect, links, hl_rects):
@@ -1191,7 +1296,7 @@ def _merge_split_tables(blocks):
     return out
 
 
-def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=()):
+def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(), cuts=()):
     """Join line pieces that share a baseline and are separated by a small gap (e.g. around an inline icon)."""
     def in_table(L):
         c = pymupdf.Point((L["bbox"].x0 + L["bbox"].x1) / 2, (L["bbox"].y0 + L["bbox"].y1) / 2)
@@ -1208,7 +1313,8 @@ def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=())
             size = max((s["size"] for s in A["spans"]), default=10)
             icon_between = any(r.x0 >= A["bbox"].x1 - 2 and r.x1 <= L["bbox"].x0 + 2 and abs((r.y0 + r.y1) / 2 - ya) < size
                                for r in small_imgs)
-            if abs(ya - yb) < 3 and -1 <= gap and (gap < 1.3 * size or (icon_between and gap < 90)):
+            across = any(A["bbox"].x0 < c <= L["bbox"].x0 + 3 for c in cuts)    # neighbouring column, not a fragment
+            if abs(ya - yb) < 3 and -1 <= gap and not across and (gap < 1.3 * size or (icon_between and gap < 90)):
                 A = dict(A)
                 last = dict(A["spans"][-1])
                 if not last["text"].endswith(" ") and not L["spans"][0]["text"].startswith(" ") and gap > 0.1 * size:
