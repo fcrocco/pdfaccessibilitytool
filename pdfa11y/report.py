@@ -75,7 +75,8 @@ def build(results, out_path):
         cc, pt = r["content_check"], r["pdf_text_check"]
         ac = r.get("allowed_changes_check")
         at = r.get("attribution_check")
-        ok = cc["identical"] and pt["identical"] \
+        ic = r.get("image_check")
+        ok = cc["identical"] and pt["identical"] and (ic is None or ic["ok"]) \
             and (ac is None or ac["ok"]) and (at is None or at["ok"])
         rows.append(f"<tr><th scope='row'>{html.escape(LABELS.get(name, name))}</th>"
                     f"<td>{'Identical' if cc['identical'] else 'CHANGED'}</td>"
@@ -83,13 +84,19 @@ def build(results, out_path):
                     f"<td>{cc['original_tokens']:,}</td><td>{'Pass' if ok else 'Fail'}</td></tr>")
         h = open(r["html"]).read() if r.get("html") else ""
         add = additions(h)
-        allowed = "".join(f"<li>{html.escape(k)}: {v:,}</li>" for k, v in cc["allowed_differences"].items())
+        allowed = "".join(f"<li>{html.escape(k)}: {v:,}</li>" for k, v in
+                          list(cc["allowed_differences"].items()) + list(((ic or {}).get("allowed") or {}).items()))
         addl = "".join(f"<li>{html.escape(k)}: {v}</li>" for k, v in add.items() if v)
         sec = [f"<h2>{html.escape(LABELS.get(name, name))}</h2>",
-               f"<p><strong>Result:</strong> {'the remediated text matches the original word for word, apart from the accessibility changes listed below.' if ok else 'differences found — see below.'}</p>",
+               f"<p><strong>Result:</strong> {'the remediated text and images match the original, apart from the accessibility changes listed below.' if ok else 'differences found — see below.'}</p>",
                f"<h3>Accessibility Additions and Replacements</h3><ul>{addl}</ul>",
                _allowed_table(ac), _attribution(at),
-               f"<h3>Differences That Are Not Content</h3><ul>{allowed}</ul>"]
+               f"<h3>Allowed Differences</h3><ul>{allowed}</ul>"]
+        if ic:
+            sec.append(f"<h3>Images</h3><p>{ic['kept']} image{'' if ic['kept'] == 1 else 's'} found unchanged in the HTML page "
+                       f"and the PDF.</p>" + ("<ul>" + "".join(
+                           f"<li>Page {m['page']}: an image of {html.escape(m['size'])} is missing or changed in "
+                           f"{html.escape(m['where'])}.</li>" for m in ic["missing"]) + "</ul>" if ic["missing"] else ""))
         if cc["unexplained"]:
             sec.append("<h3>Unexplained Differences</h3><ul>" + "".join(
                 f"<li>{html.escape(u['type'])}: “{html.escape(u['token'])}” — {html.escape(u['context'])}</li>" for u in cc["unexplained"]) + "</ul>")
