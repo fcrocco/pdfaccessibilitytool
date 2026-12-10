@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import ai_settings, db, jobs, users, worker
 from .config import settings
+from pdfa11y.providers import _norm as _norm_provider, guess_where
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -691,12 +692,32 @@ def about(request: Request):
 
 
 # ---------------------------------------------------------------- AI settings
+# The page offers three choices. "online" and "openai-compatible" (a model on this computer or your own server)
+# both use the OpenAI-style chat API, which almost every AI provider accepts; they differ only in how the
+# service is described to staff and whether an API key is required. "anthropic" (Claude's own API) is still
+# accepted from .env and from settings saved before this change, and shows as an online service.
+ANTHROPIC_OPENAI_URL = "https://api.anthropic.com/v1"
+
+
+def _page_choice(cfg: dict) -> str:
+    """Which radio button a saved configuration belongs to."""
+    p = _norm_provider(cfg.get("provider", "none"))
+    if p == "anthropic":
+        return "online"
+    if p == "openai-compatible":
+        where = (cfg.get("where") or "").lower()
+        return "online" if (where or guess_where(cfg.get("base_url", ""))) == "online" else "openai-compatible"
+    return "none"
+
+
 def _settings_page(request, status_code=200, errors=None, form=None, test=None):
     cur = ai_settings.saved() or {}
     using_env = not ai_settings.saved()
+    shown = cur or ai_settings.effective()
+    legacy = _norm_provider(shown.get("provider", "")) == "anthropic"
     return page(request, "settings.html", status_code=status_code, title="AI settings", errors=errors or [],
-                form=form or {"provider": (cur or ai_settings.effective()).get("provider", "none"),
-                              "model": cur.get("model", ""), "base_url": cur.get("base_url", "")},
+                form=form or {"provider": _page_choice(shown), "model": cur.get("model", ""),
+                              "base_url": ANTHROPIC_OPENAI_URL if legacy and cur else cur.get("base_url", "")},
                 key_hint=ai_settings.masked_key(cur), using_env=using_env, env_cfg=ai_settings.describe() if using_env else None,
                 locked=ai_settings.locked(), allow_ai=settings.allow_ai, ai=ai_settings.describe(),
                 ai_available=ai_available(), test=test,
@@ -721,21 +742,26 @@ async def settings_save(request: Request):
     base_url = str(form.get("base_url", "")).strip().rstrip("/")
     new_key = str(form.get("api_key", "")).strip()
     old = ai_settings.saved() or {}
-    keep_key = old.get("api_key", "") if old.get("provider") == choice else ""
-    cfg = {"provider": choice if choice in ("none", "anthropic", "openai-compatible") else "none"}
+    if choice == "anthropic":          # an older form, or a bookmark: Claude's API is now one online service
+        choice = "online"
+    choice = choice if choice in ("none", "online", "openai-compatible") else "none"
+    keep_key = old.get("api_key", "") if old and _page_choice(old) == choice else ""
     errors = []
-    if cfg["provider"] == "anthropic":
-        cfg.update(model=model or "claude-sonnet-5-5", api_key=new_key or keep_key)
-        if not cfg["api_key"]:
-            errors.append(("api_key", "Enter the API key for Claude. It starts with sk-ant-."))
-    elif cfg["provider"] == "openai-compatible":
-        cfg.update(model=model, base_url=base_url, api_key=new_key or keep_key)
+    if choice == "none":
+        cfg = {"provider": "none"}
+    else:
+        online = choice == "online"
+        cfg = {"provider": "openai-compatible", "where": "online" if online else "local",
+               "base_url": base_url, "model": model, "api_key": new_key or keep_key}
         if not base_url.startswith(("http://", "https://")):
-            errors.append(("base_url", "Enter the model server's address, starting with http:// or https://."))
+            errors.append(("base_url", "Enter the service's API address, starting with https://."
+                           if online else "Enter the model server's address, starting with http:// or https://."))
         if not model:
-            errors.append(("model", "Enter the model's name, as the model server lists it."))
+            errors.append(("model", "Enter the model's name, exactly as the service lists it."))
+        if online and not cfg["api_key"]:
+            errors.append(("api_key", "Enter the API key from your AI service's account."))
     if errors:
-        return _settings_page(request, 400, errors, {"provider": cfg["provider"], "model": model, "base_url": base_url})
+        return _settings_page(request, 400, errors, {"provider": choice, "model": model, "base_url": base_url})
     ai_settings.save(cfg)
     test = None
     if cfg["provider"] != "none" and form.get("action") == "test":

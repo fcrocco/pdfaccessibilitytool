@@ -165,13 +165,18 @@ Only the alt-text step can use AI. Text extraction, OCR, tagging, tables and the
 - `ALT_PROVIDER=anthropic` with `ANTHROPIC_API_KEY`: Claude API. Use an institutional agreement, not a personal
   account. Claude is also available through Amazon Bedrock and Google Vertex AI under existing cloud contracts;
   those can be added as providers.
-- `ALT_PROVIDER=openai-compatible` with `ALT_BASE_URL` and `ALT_MODEL`: a self-hosted open-weight vision model
-  (for example under Ollama or vLLM on a GPU server), or an institutional AI gateway. Requests ask the model not
+- `ALT_PROVIDER=openai-compatible` with `ALT_BASE_URL` and `ALT_MODEL` (and `ALT_API_KEY` if needed): any API that
+  accepts OpenAI-style chat requests with images. That covers a self-hosted open-weight vision model (for example
+  under Ollama or vLLM on a GPU server), an institutional AI gateway, and most online AI services: OpenRouter
+  (`https://openrouter.ai/api/v1`), DeepInfra (`https://api.deepinfra.com/v1/openai`), OpenAI
+  (`https://api.openai.com/v1`), Google Gemini (`https://generativelanguage.googleapis.com/v1beta/openai`) and
+  Anthropic (`https://api.anthropic.com/v1`). Optional `ALT_WHERE=online` or `local` sets how the service is
+  described to staff (an online service or a self-hosted model); if unset, it is guessed from the address. Requests ask the model not
   to use a "thinking" step (`reasoning_effort: none`), which thinking models such as Gemma 4 or Qwen 3.5 need in
   order to return alt text; a server that rejects the setting is asked again without it.
 
-The provider can also be chosen in the app itself, on the **AI settings** page (pick a service, paste an API key
-or a model server address, and test the connection). Settings saved there are stored in `DATA_DIR/ai_settings.json`,
+The provider can also be chosen in the app itself, on the **AI settings** page (pick an online AI service or a model on your own
+server, enter its API address, model name and key, and test the connection). Settings saved there are stored in `DATA_DIR/ai_settings.json`,
 readable only by the app's user, and take priority over `.env`. To manage AI only through `.env`, set
 `AI_SETTINGS_LOCKED=1`; to turn AI off completely, set `ALLOW_AI=0`.
 

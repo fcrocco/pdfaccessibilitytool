@@ -18,7 +18,7 @@ cd tools && npm install axe-core playwright-core && cd ..
 # axe check uses an installed Chrome; set CHROME=/path/to/chrome if it isn't at /usr/bin/google-chrome
 ```
 
-Optional AI alt text: see `pdfa11y/providers.py` (Claude API, or a self-hosted model behind an
+Optional AI alt text: see `pdfa11y/providers.py` (any online API or self-hosted model behind an
 OpenAI-compatible endpoint). Clear this with data governance first: it sends the images and the surrounding text
 to the model. `--no-ai` keeps a document entirely local, and every AI request is written to `<name>_ai_log.json`.
 
@@ -43,7 +43,7 @@ To audit only: `python -c "from pdfa11y.audit import audit_pdf; import json; pri
 | `pdfa11y/extract_scan.py` | Fix (scans): spread splitting, image cleanup + Tesseract OCR, running-head removal, skew-aware paragraphs, headings, look-alike OCR corrections. |
 | `pdfa11y/symbols.py` | Repairs math/symbol fonts that map glyphs to the wrong Unicode (verified table for Elsevier Adv* fonts), rebuilds missing spaces from glyph positions, and expands ligatures. Unknown symbol fonts are flagged, not guessed. |
 | `pdfa11y/alt_text.py` | Alt text: reviewed sidecar JSON, else an AI draft (if allowed for the document), else placeholder (flagged as blocking). With AI on, each figure is sent with its caption, the text before and after it, and the words Tesseract reads inside it with high confidence (`pipeline.gather_images`); a repeated image is described once. Compare prompt versions with `tools/compare_alt_prompts.py`. |
-| `pdfa11y/providers.py` | Swappable AI providers: none, Claude API, or OpenAI-compatible (self-hosted models). |
+| `pdfa11y/providers.py` | Swappable AI providers: none, Claude API, or OpenAI-compatible (any online API or a self-hosted model). |
 | `pdfa11y/render.py` | Semantic HTML (lang, title, headings, th scope and colspans, captions, figure alt, MathML equations, reflow-safe tables) and PDF/UA-1 via WeasyPrint, with equations retagged as <Formula> carrying spoken alt text. |
 | `pdfa11y/verify.py` + `tools/axe_check.js` | Verify: axe-core (wcag2a/2aa/21a/21aa) + 320 px reflow in headless Chrome, re-audit of the output PDF, figure-alt count, word-level fidelity vs. source, and LMS-checker rules modeled on YuJa Panorama / Ally (table captions, raw-URL link text, vague link text, adjacent links to the same URL, empty links, invalid mailto, content length). |
 

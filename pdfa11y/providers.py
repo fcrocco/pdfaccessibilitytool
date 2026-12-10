@@ -5,10 +5,12 @@ check) runs on this server. Choose the provider with environment variables:
 
   ALT_PROVIDER=none               no AI at all; images get a "description needed" placeholder for staff
   ALT_PROVIDER=anthropic          Claude API (needs ANTHROPIC_API_KEY; ALT_MODEL, default claude-sonnet-5-5)
-  ALT_PROVIDER=openai-compatible  any server that speaks the OpenAI chat API with images, e.g. a self-hosted
-                                  open-weight vision model under Ollama or vLLM, or an institutional gateway.
+  ALT_PROVIDER=openai-compatible  any server that speaks the OpenAI chat API with images: a self-hosted
+                                  open-weight vision model under Ollama or vLLM, an institutional gateway, or an
+                                  online API (OpenRouter, DeepInfra, OpenAI, Google Gemini, Anthropic, ...).
                                   Needs ALT_BASE_URL (e.g. http://localhost:11434/v1) and ALT_MODEL;
-                                  ALT_API_KEY if the server wants one.
+                                  ALT_API_KEY if the server wants one. ALT_WHERE=online or local only changes how
+                                  the service is described to staff; if unset, it is guessed from the address.
 
 If ALT_PROVIDER is not set, the Claude API is used when ANTHROPIC_API_KEY is set, otherwise none.
 To add another provider, write a class with `name`, `model` and `describe(png, prompt, max_tokens) -> str`.
@@ -60,8 +62,10 @@ class OpenAICompatibleProvider:
     name = "openai-compatible"
 
     def __init__(self, base_url: str | None = None, model: str | None = None, api_key: str | None = None,
-                 timeout: float = 120):
+                 timeout: float = 120, where: str | None = None):
         self.base_url = (base_url or os.environ.get("ALT_BASE_URL", "")).rstrip("/")
+        where = (where if where is not None else os.environ.get("ALT_WHERE", "")).strip().lower()
+        self.where = where if where in ("online", "local") else guess_where(self.base_url)
         self.model = model or os.environ.get("ALT_MODEL", "")
         self.api_key = api_key if api_key is not None else os.environ.get("ALT_API_KEY", "")
         self.timeout = timeout
@@ -108,7 +112,27 @@ def strip_thinking(text: str) -> str:
 
 
 PROVIDER_LABELS = {"none": "No AI", "anthropic": "Claude (Anthropic API)",
-                   "openai-compatible": "Self-hosted or institutional model (OpenAI-compatible)"}
+                   "openai-compatible": "a self-hosted or institutional model"}
+
+
+def guess_where(base_url: str) -> str:
+    """'local' for a model server on this computer or a private network, else 'online'."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    host = (urlsplit(base_url or "").hostname or "").lower()
+    if not host or host == "localhost" or host.endswith((".local", ".internal", ".lan")) or "." not in host:
+        return "local"
+    try:
+        ip = ipaddress.ip_address(host)
+        return "local" if (ip.is_private or ip.is_loopback or ip.is_link_local) else "online"
+    except ValueError:
+        return "online"
+
+
+def online_label(base_url: str) -> str:
+    from urllib.parse import urlsplit
+    host = (urlsplit(base_url or "").hostname or "").lower()
+    return f"an online AI service ({host})" if host else "an online AI service"
 
 
 def _norm(choice: str) -> str:
@@ -124,7 +148,7 @@ def from_config(cfg: dict):
             return AnthropicProvider(model=cfg.get("model") or None, api_key=cfg["api_key"])
         if choice == "openai-compatible":
             return OpenAICompatibleProvider(base_url=cfg.get("base_url") or "", model=cfg.get("model") or "",
-                                            api_key=cfg.get("api_key") or "")
+                                            api_key=cfg.get("api_key") or "", where=cfg.get("where") or "")
     except Exception:
         return NoAI()
     return NoAI()
@@ -140,7 +164,8 @@ def env_config() -> dict:
                 "model": os.environ.get("ALT_MODEL", "")}
     if choice == "openai-compatible":
         return {"provider": choice, "base_url": os.environ.get("ALT_BASE_URL", ""),
-                "model": os.environ.get("ALT_MODEL", ""), "api_key": os.environ.get("ALT_API_KEY", "")}
+                "model": os.environ.get("ALT_MODEL", ""), "api_key": os.environ.get("ALT_API_KEY", ""),
+                "where": os.environ.get("ALT_WHERE", "")}
     return {"provider": "none"}
 
 
@@ -155,6 +180,7 @@ def to_env(cfg: dict) -> dict:
             env.pop("ALT_MODEL")
     elif choice == "openai-compatible":
         env["ALT_API_KEY"] = cfg.get("api_key") or ""
+        env["ALT_WHERE"] = cfg.get("where") or ""
     return env
 
 
@@ -168,6 +194,9 @@ def describe(p) -> dict:
     info = {"provider": p.name, "label": PROVIDER_LABELS.get(p.name, p.name), "model": getattr(p, "model", "")}
     if isinstance(p, OpenAICompatibleProvider):
         info["base_url"] = p.base_url
+        info["where"] = p.where
+        if p.where == "online":
+            info["label"] = online_label(p.base_url)
     return info
 
 

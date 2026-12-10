@@ -16,7 +16,7 @@ On your own computer there is no sign-in.
 Go to **Upload**, drag the PDF into the large dashed box (or click **Choose a file**), and optionally pick one of your **folders** from the menu, or choose **New folder…** and type a name (a course, department, project, or anything else), so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; you can change a document's folder on its page.
 
 **AI-drafted alt text**: turn on the switch to have AI write a first draft of each image's alt text. The switch
-is greyed out until an AI service is set up on the **AI settings** page (choose Claude and paste an API key, or
+is greyed out until an AI service is set up on the **AI settings** page (choose an online AI service and enter its API address, model and key, or
 enter the address of a model on your own server, then press **Save and test the connection**). Leave it off for library-licensed readings (journal articles, e-book chapters) unless the
 license allows AI tools. With it off, nothing leaves the server and you write the alt text yourself.
 

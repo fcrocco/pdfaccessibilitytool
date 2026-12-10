@@ -72,8 +72,18 @@ def test_from_env_selects_provider(monkeypatch):
     monkeypatch.setenv("ALT_MODEL", "some-vision-model")
     p = providers.from_env()
     assert p.name == "openai-compatible" and p.model == "some-vision-model"
+    assert p.where == "local"
     monkeypatch.delenv("ALT_BASE_URL")
     assert providers.from_env().name == "none"      # misconfigured -> no AI, never a crash
+
+
+def test_where_is_guessed_from_the_address_unless_given():
+    g = providers.guess_where
+    assert g("http://localhost:11434/v1") == g("http://192.168.1.20:8000/v1") == g("http://gpu-box:8000/v1") == "local"
+    assert g("https://openrouter.ai/api/v1") == g("https://api.deepinfra.com/v1/openai") == "online"
+    p = providers.from_config({"provider": "openai-compatible", "base_url": "https://ai.campus.edu/v1", "model": "m",
+                               "where": "local"})
+    assert p.where == "local" and providers.describe(p)["label"] == "a self-hosted or institutional model"
 
 
 class _Resp:
