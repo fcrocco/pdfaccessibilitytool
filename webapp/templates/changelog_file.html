@@ -1,0 +1,9 @@
+{% extends "_record_file.html" %}
+{% block about %}
+<p>A dated record of every change made to this document while it was made accessible: what the tool changed in each run, and each change a reviewer made or approved, oldest first.</p>
+<p>This is not the content check report, which is evidence that the text of the latest version matches the original. This log is the history of how the document got there.</p>
+{% endblock %}
+{% block entries %}
+{% if not entries %}<p>Nothing has been logged yet.</p>{% endif %}
+{% include "_changelog_entries.html" %}
+{% endblock %}

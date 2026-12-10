@@ -1,0 +1,8 @@
+{% extends "_record_file.html" %}
+{% block about %}
+<p>Every request this document sent to an AI model, in every run of the tool, with the exact text that went with each image. Only the alt-text step can use AI, and only when it was allowed for this document.</p>
+<p>The alt text the AI drafted, and what the reviewer did with it, is in the change log.</p>
+{% endblock %}
+{% block entries %}
+{% include "_ai_log_entries.html" %}
+{% endblock %}

@@ -141,7 +141,7 @@ def test_documents_are_private(local_env):
     webapp.worker.run_job(jid)
     assert alice.get(f"/jobs/{jid}").status_code == 200
     for path in ("", "/review", "/report", "/download", "/files/html", "/preview", "/changes", "/ai-log",
-                 "/status.json", "/review/approve-all"):
+                 "/files/changelog", "/files/ai-log", "/status.json", "/review/approve-all"):
         assert bob.get(f"/jobs/{jid}{path}").status_code == 404, path
     t = tok(bob)
     for path in ("/delete", "/retry", "/folder", "/notice", "/review", "/report/confirm"):

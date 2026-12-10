@@ -606,15 +606,21 @@ def report_confirm(request: Request, job_id: str, csrf: str = Form(""), confirme
                             status_code=303)
 
 
-@app.get("/jobs/{job_id}/ai-log", response_class=HTMLResponse)
-def ai_log_page(request: Request, job_id: str):
-    job = get_job(request, job_id)
+def _ai_runs(job) -> list:
+    """Each run's AI request log, as (run number, log)."""
     runs = []
     for n in range(1, job["run_no"] + 1):
-        p = os.path.join(jobs.run_dir(job_id, n), f"{job['short_name']}_ai_log.json")
+        p = os.path.join(jobs.run_dir(job["id"], n), f"{job['short_name']}_ai_log.json")
         if os.path.exists(p):
             with open(p) as f:
                 runs.append((n, json.load(f)))
+    return runs
+
+
+@app.get("/jobs/{job_id}/ai-log", response_class=HTMLResponse)
+def ai_log_page(request: Request, job_id: str):
+    job = get_job(request, job_id)
+    runs = _ai_runs(job)
     return page(request, "ai_log.html", title=f"AI use: {job['original_name']}", job=job, runs=runs)
 
 
@@ -632,6 +638,28 @@ def download_page(request: Request, job_id: str):
 DOWNLOAD_NAMES = {"html": "{n} - accessible.html", "pdf": "{n} - accessible.pdf",
                   "report": "{n} - content check report.html"}
 MEDIA = {"html": "text/html", "pdf": "application/pdf", "report": "text/html"}
+
+
+def _record_file(template: str, filename: str, job: dict, **ctx) -> Response:
+    """A record to keep with the downloads (change log, AI use log) as one self-contained, accessible HTML file.
+    The server's copy is deleted with the document, so this is the faculty member's own copy."""
+    body = templates.get_template(template).render(job=job, delete_on=jobs.delete_on(job), now=time.time(), **ctx)
+    name = f"{os.path.splitext(job['original_name'])[0]} - {filename}.html"
+    return Response(body, media_type="text/html", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
+@app.get("/jobs/{job_id}/files/changelog")
+def download_change_log(request: Request, job_id: str):
+    job = get_job(request, job_id)
+    return _record_file("changelog_file.html", "change log", job, heading="Change log",
+                        entries=jobs.read_changes(job_id))
+
+
+@app.get("/jobs/{job_id}/files/ai-log")
+def download_ai_log(request: Request, job_id: str):
+    job = get_job(request, job_id)
+    return _record_file("ai_log_file.html", "AI use log", job, heading="AI use log", runs=_ai_runs(job))
 
 
 @app.get("/jobs/{job_id}/files/{label}")

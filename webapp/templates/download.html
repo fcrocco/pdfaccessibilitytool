@@ -13,12 +13,21 @@
 {% endif %}
 {% if notice %}<p>These files start with the fair use cover page. To leave it out, <a href="/jobs/{{ job.id }}">remove it on the document's page</a>, or delete the first page of the PDF and the boxed note at the top of the HTML.</p>{% endif %}
 {% if delete_on %}<p>The files on this server, and the document's change log, are deleted automatically on {{ delete_on | day }}. Keep your downloaded copies.</p>{% endif %}
+<h2>For students</h2>
 <ul class="downloads">
   {% if outputs.html %}<li><a href="/jobs/{{ job.id }}/files/html" download>Accessible HTML page</a>
     <span class="hint">One self-contained file. Upload it to Moodle as a File, or paste it into a Page. <a href="/jobs/{{ job.id }}/preview">Preview it in the browser</a>.</span></li>{% endif %}
   {% if outputs.pdf %}<li><a href="/jobs/{{ job.id }}/files/pdf" download>Tagged PDF (PDF/UA)</a>
     <span class="hint">Same content as the HTML, as a single-column tagged PDF.</span></li>{% endif %}
+</ul>
+<h2>For your records</h2>
+<p>These three files are not for students. The check report shows the final text matches the original, the change log is the history of every change along the way, and the AI use log lists what was sent to an AI model.</p>
+<ul class="downloads">
   {% if outputs.report %}<li><a href="/jobs/{{ job.id }}/files/report" download>Content check report</a>
-    <span class="hint">Evidence that the text is unchanged, for your records.</span></li>{% endif %}
+    <span class="hint">A snapshot of the latest version: the tool's comparison of its text with the original PDF, word for word, and the list of accessibility changes it was allowed to make.</span></li>{% endif %}
+  <li><a href="/jobs/{{ job.id }}/files/changelog" download>Change log</a>
+    <span class="hint">A dated history of everything that happened to this document: the upload, each run of the tool, AI drafts, and every edit and approval in the review, with who made it. <a href="/jobs/{{ job.id }}/changes">Read it in the browser</a>.</span></li>
+  <li><a href="/jobs/{{ job.id }}/files/ai-log" download>AI use log</a>
+    <span class="hint">Every request this document sent to an AI model for alt text, with the exact text sent with each image{{ '' if job.ai_allowed else ' (AI was off for this document, so it says nothing was sent)' }}. <a href="/jobs/{{ job.id }}/ai-log">Read it in the browser</a>.</span></li>
 </ul>
 {% endblock %}

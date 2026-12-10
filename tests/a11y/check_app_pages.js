@@ -43,6 +43,12 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
     await page.goto(base + p);
     await check(p);
   }
+  // The record files offered for download (change log, AI use log) open as attachments, so load their HTML directly
+  if (jobId) for (const f of ['changelog', 'ai-log']) {
+    const r = await ctx.request.get(`${base}/jobs/${jobId}/files/${f}`);
+    await page.setContent(await r.text());
+    await check(`/jobs/${jobId}/files/${f} (downloaded file)`);
+  }
   // Error states: upload with no file, and approving an image with empty alt text
   await page.goto(base + '/');
   await page.click('main button[type=submit]');

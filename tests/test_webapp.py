@@ -99,7 +99,20 @@ def test_full_flow_upload_review_rebuild_download(app_env):
     for label, ctype in (("html", "text/html"), ("pdf", "application/pdf"), ("report", "text/html")):
         r = client.get(f"/jobs/{job_id}/files/{label}")
         assert r.status_code == 200 and r.headers["content-type"].startswith(ctype)
-    assert "final files" in client.get(f"/jobs/{job_id}/download").text
+    dl = client.get(f"/jobs/{job_id}/download").text
+    assert "final files" in dl and f"/jobs/{job_id}/files/changelog" in dl and "Content check report" in dl
+    # the change log downloads as its own accessible HTML file, with the review's alt text edit in it
+    r = client.get(f"/jobs/{job_id}/files/changelog")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert r.headers["content-disposition"] == "attachment; filename*=UTF-8''handout%20-%20change%20log.html"
+    assert '<html lang="en">' in r.text and "<h1>Change log: handout.pdf</h1>" in r.text
+    assert "Gray placeholder box" in r.text and "remediation run 2" in r.text
+    assert "not the content check report" in r.text
+    r = client.get(f"/jobs/{job_id}/files/ai-log")
+    assert r.status_code == 200
+    assert r.headers["content-disposition"].endswith("handout%20-%20AI%20use%20log.html")
+    assert "<h1>AI use log: handout.pdf</h1>" in r.text and "Nothing from this document was sent" in r.text
+    assert f"/jobs/{job_id}/files/ai-log" in dl
     assert client.get(f"/jobs/{job_id}/preview").headers["content-security-policy"] == "sandbox"
     assert "Nothing from this document was sent" in client.get(f"/jobs/{job_id}/ai-log").text
     assert "Identical" in client.get(f"/jobs/{job_id}/report").text
