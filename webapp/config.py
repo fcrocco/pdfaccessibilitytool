@@ -17,7 +17,6 @@ class Settings:
     job_timeout: int = field(default_factory=lambda: int(os.environ.get("JOB_TIMEOUT_SECONDS", "1800")))
     max_upload_mb: int = field(default_factory=lambda: int(os.environ.get("MAX_UPLOAD_MB", "100")))
     retention_days: int = field(default_factory=lambda: int(os.environ.get("RETENTION_DAYS", "30")))
-    max_words: int = field(default_factory=lambda: int(os.environ.get("MAX_WORDS", "3000")))
     # AI is off for every document unless the uploader ticks the box, and the box only appears when the
     # server has an AI provider configured (pdfa11y/providers.py) and ALLOW_AI is not turned off.
     allow_ai: bool = field(default_factory=lambda: _bool(os.environ.get("ALLOW_AI"), True))

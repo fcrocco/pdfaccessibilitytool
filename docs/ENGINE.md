@@ -28,7 +28,7 @@ to the model. `--no-ai` keeps a document entirely local, and every AI request is
 python -m pdfa11y.pipeline input.pdf out/ --name mydoc [--alt mydoc.alt.json] [--fixes mydoc.fixes.json] [--no-ai]
 ```
 
-Writes `out/mydoc_accessible.html` (with a Contents list when it has 6+ sections), `out/mydoc_part1.html`… (a split set, each part under `--max-words`, default 3000, written only when the document is longer), `out/mydoc_accessible.pdf`, `out/mydoc_result.json` (audit before,
+Writes `out/mydoc_accessible.html` (with a Contents list when it has 6+ sections), `out/mydoc_accessible.pdf`, `out/mydoc_result.json` (audit before,
 re-audit after, axe-core results, PDF/UA structure stats, text fidelity), `out/mydoc_ai_log.json`, `out/images/` (each image
 with an `index.json`, for the review screen), and `out/mydoc_html_view.png`.
 
@@ -60,10 +60,8 @@ The renderer now prevents what YuJa Panorama flagged on the syllabus and SAP out
 - DOI links read "Online version (DOI 10.xxxx/…)"; other links whose text is a raw URL are renamed from their label, e.g. "Virtual Office Link: https://…zoom.us/…" → "Virtual Office on Zoom";
 - words split by letter-spacing are rejoined when the joined form is a dictionary word ("h omepage" → "homepage"),
   and a reference whose last line drifted into a new paragraph is joined back onto its list item;
-- documents over 3,000 words get a Contents list and a split set of parts that each stay under the limit. Parts break at
-  H2, then H3, then between paragraphs (heading repeated with "(continued)"), and image descriptions count toward the limit.
-
-To keep a split set's part-to-part links working in Moodle, upload the parts together into one Folder resource.
+- documents with six or more sections get a Contents list. (The checker still notes pages over 3,000 words as an
+  advisory; the tool no longer splits documents into parts.)
 
 ## Scanned-page handling (added with the Shirky and Swift samples)
 
@@ -81,7 +79,7 @@ To keep a split set's part-to-part links working in Moodle, upload the parts tog
 
 ## Content fidelity rule (do not change the text)
 
-A remediated copy (HTML single page, HTML split set, or PDF) must carry the original's text unchanged. Text may
+A remediated copy (HTML page or PDF) must carry the original's text unchanged. Text may
 be added or replaced **only** where an accessibility requirement needs it, and every such change is marked in the
 HTML so it can be checked:
 
@@ -90,7 +88,7 @@ HTML so it can be checked:
 | Alt text, expandable image descriptions | WCAG 1.1.1 | `alt` attribute; `<details data-a11y="added">` |
 | Table caption derived from the sentence that introduces the table | LMS checkers (Panorama, Ally) | `<caption data-a11y="added">` |
 | Descriptive link name for a raw web address | WCAG 2.4.4 | `data-a11y-original="…the original text…"` |
-| Contents list, part navigation, part titles, “(continued)” headings, “Notes” heading | WCAG 2.4.5 / split for LMS limits | `data-a11y="added"` |
+| Contents list, “Notes” heading | WCAG 2.4.5 | `data-a11y="added"` |
 | “Margin note:”, “Handwritten note:”, “(highlighted)” labels | WCAG 1.3.1 / 1.4.1 | `data-a11y="added"` |
 | Contents entry page numbers replaced by links | page numbers don't exist in a reflowed page | `data-a11y-original` |
 | Equation shown as MathML (HTML) or image + spoken text (PDF) | WCAG 1.1.1 / 1.3.1 | `data-a11y-original` |
@@ -111,12 +109,11 @@ After every run the pipeline compares, word for word and mark for mark (case inc
 
 1. the original (PDF text, or raw OCR for scans) against the HTML single page, with marked additions taken out and
    marked replacements put back to their original wording;
-2. the original against the split set read in order;
-3. the remediated PDF against its HTML.
+2. the remediated PDF against its HTML.
 
 Differences are sorted into the allowed categories above (plus reading-order moves and spacing such as
 `β1` vs `β<sub>1</sub>`). Anything else is reported as an unexplained difference and the check fails. A lost space
-between two words ("Correspondingauthors") also fails. Results go in `content_check`, `parts_content_check` and
+between two words ("Correspondingauthors") also fails. Results go in `content_check` and
 `pdf_text_check` in the result JSON; `pdfa11y.report.build()` writes a readable report.
 
 ### The final check: only allowed changes (`allowed_changes.check`)
@@ -127,7 +124,7 @@ addition and replacement in the copy is checked against that list, with the text
 list may only name the document's own headings, a derived table caption must quote the document, a replaced
 link text must have been a raw web address, labels are a fixed set ("Margin note:", "Handwritten note:",
 "(highlighted)"), and text left out or corrected must carry an allowed reason (OCR corrections only for scans).
-Anything else fails (`allowed_changes_check`, `parts_allowed_changes_check` in the result JSON), so marking
+Anything else fails (`allowed_changes_check` in the result JSON), so marking
 text can never slip a change past the content check. In the web app such a failure keeps the files as drafts
 and cannot be confirmed away; an ordinary content-check difference can be confirmed by a person on the report
 page, for that run only.

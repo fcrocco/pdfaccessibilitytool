@@ -12,7 +12,6 @@ import subprocess
 import sys
 import threading
 import time
-import zipfile
 
 from . import ai_settings, db, jobs, users
 from .config import settings
@@ -29,8 +28,7 @@ def run_job(job_id: str) -> None:
     os.makedirs(rdir, exist_ok=True)
     review = jobs.load_review(job_id)
     alt_path, fixes_path = jobs.write_sidecars(job_id, review, rdir) if n > 1 else (None, None)
-    cmd = [sys.executable, "-m", "pdfa11y.pipeline", jobs.source_path(job_id), rdir, "--name", job["short_name"],
-           "--max-words", str(settings.max_words)]
+    cmd = [sys.executable, "-m", "pdfa11y.pipeline", jobs.source_path(job_id), rdir, "--name", job["short_name"]]
     if alt_path:
         cmd += ["--alt", alt_path]
     if fixes_path:
@@ -98,12 +96,7 @@ def _log_run(job_id, n, result):
 
 
 def _package(job, rdir, result):
-    """Zip the split-for-LMS parts and write the content-fidelity report."""
-    parts = [p["file"] for p in (result.get("parts") or []) if os.path.exists(p["file"])]
-    if parts:
-        with zipfile.ZipFile(os.path.join(rdir, f"{job['short_name']}_parts.zip"), "w", zipfile.ZIP_DEFLATED) as z:
-            for p in parts:
-                z.write(p, os.path.basename(p))
+    """Write the content-fidelity report."""
     try:
         from pdfa11y import report
         report.build([(job["original_name"], result)], os.path.join(rdir, "content_check_report.html"))

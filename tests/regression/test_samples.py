@@ -52,7 +52,6 @@ def metrics(r):
         "kind": r["kind"],
         "blocks": r["blocks"],
         "original_tokens": r["content_check"]["original_tokens"],
-        "parts": len(r["parts"]),
         "images": len(r["alts"]),
         "issues_before": sorted({i["check"] for i in r["before"]["issues"]}),
     }
@@ -77,29 +76,22 @@ def test_sample(name, tmp_path):
     assert r["kind"] == kind
     # 2. content fidelity: the text is unchanged, apart from allowed accessibility changes
     assert r["content_check"]["identical"], r["content_check"]["unexplained"][:10]
-    if r["parts_content_check"] is not None:
-        assert r["parts_content_check"]["identical"], r["parts_content_check"]["unexplained"][:10]
     assert r["pdf_text_check"]["identical"], r["pdf_text_check"]["differences"][:10]
     # 2b. every change is on the itemized list of allowed accessibility changes
     assert r["allowed_changes_check"]["ok"], r["allowed_changes_check"]["violations"][:10]
-    if r["parts_allowed_changes_check"] is not None:
-        assert r["parts_allowed_changes_check"]["ok"], r["parts_allowed_changes_check"]["violations"][:10]
     # 2c. title, author and copyright notices kept (text and metadata)
     assert r["attribution_check"]["ok"], r["attribution_check"]["violations"]
     # 3. WCAG 2.1 AA automated checks on the HTML, and reflow at 320 px
     assert "violations" in r["axe"], r["axe"]
     assert r["axe"]["violations"] == [], r["axe"]["violations"]
     assert r["axe"]["reflow"]["textOverflowing"] == 0
-    for p in r["parts"]:
-        assert p["axe_violations"] == 0, p
-        assert not [f for f in p["lms"] if f["severity"] in ("major", "serious", "minor")], p["lms"]
     # 4. output PDF: clean re-audit, PDF/UA marker, title, language, alt on every figure
     left = [i for i in r["after_pdf"]["issues"] if i["check"] not in REVIEW_ITEMS.get(name, set())]
     assert left == [], left
     s = r["pdf_structure"]
     assert s["pdfua_identifier"] and s["title"] and s["lang"]
     assert s["figures_with_alt"] == s["figures"]
-    # 5. LMS-checker rules: only the length advisory (handled by the parts) and source-carried review items
+    # 5. LMS-checker rules: only the length advisory and source-carried review items
     assert {f["rule"] for f in r["lms"]} <= {"content-length", "invalid-mailto"}, r["lms"]
     # 6. nothing was sent to an AI model
     assert r["ai"]["requests"] == 0
@@ -115,7 +107,6 @@ def test_sample(name, tmp_path):
     assert name in base, "no baseline yet: run once with UPDATE_BASELINE=1"
     exp = base[name]
     assert got["issues_before"] == exp["issues_before"]
-    assert got["parts"] == exp["parts"]
     assert got["images"] == exp["images"]
     if kind == "born-digital":
         assert got["blocks"] == exp["blocks"]

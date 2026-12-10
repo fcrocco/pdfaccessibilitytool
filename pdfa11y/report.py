@@ -13,7 +13,7 @@ def additions(html_str):
     for el in soup.select('[data-a11y="added"]'):
         cls = " ".join(el.get("class") or [])
         kind = {"caption": "table caption (derived from the text that introduces the table)",
-                "details": "expandable image description", "nav": "navigation (contents / parts)",
+                "details": "expandable image description", "nav": "navigation (contents list)",
                 }.get(el.name)
         if kind is None:
             if "label" in cls:
@@ -21,7 +21,7 @@ def additions(html_str):
             elif "sr-only" in cls:
                 kind = "screen-reader cue for highlighted text"
             elif re.fullmatch(r"h\d", el.name):
-                kind = "heading for a split part or a repeated “(continued)” heading"
+                kind = "heading (added as a label)"
             else:
                 kind = f"{el.name} (added)"
         c[kind] += 1
@@ -36,15 +36,15 @@ def additions(html_str):
     return c
 
 
-def _allowed_table(ac, pac):
+def _allowed_table(ac):
     """The itemized list of allowed changes (pdfa11y/allowed_changes.py), with this document's counts."""
     if not ac:
         return ""
     from .allowed_changes import itemized
-    ok = ac["ok"] and (pac is None or pac["ok"])
+    ok = ac["ok"]
     rows = "".join(f"<tr><th scope='row'>{html.escape(d)}</th><td>{html.escape(q)}</td><td>{ac['counts'].get(k, 0):,}</td></tr>"
                    for k, d, q in itemized())
-    viol = ac["violations"] + (pac["violations"] if pac else [])
+    viol = ac["violations"]
     out = ("<h3>Final check: every change is on the list of allowed accessibility changes</h3>"
            f"<p><strong>{'Passed: nothing outside this list was changed.' if ok else 'Failed: changes outside the list are shown below.'}</strong></p>"
            "<table><caption>Allowed changes</caption><thead><tr><th scope='col'>Allowed change</th>"
@@ -72,14 +72,13 @@ def _attribution(at):
 def build(results, out_path):
     rows, sections = [], []
     for name, r in results:
-        cc, pc, pt = r["content_check"], r.get("parts_content_check"), r["pdf_text_check"]
-        ac, pac = r.get("allowed_changes_check"), r.get("parts_allowed_changes_check")
+        cc, pt = r["content_check"], r["pdf_text_check"]
+        ac = r.get("allowed_changes_check")
         at = r.get("attribution_check")
-        ok = cc["identical"] and (pc is None or pc["identical"]) and pt["identical"] \
-            and (ac is None or ac["ok"]) and (pac is None or pac["ok"]) and (at is None or at["ok"])
+        ok = cc["identical"] and pt["identical"] \
+            and (ac is None or ac["ok"]) and (at is None or at["ok"])
         rows.append(f"<tr><th scope='row'>{html.escape(LABELS.get(name, name))}</th>"
                     f"<td>{'Identical' if cc['identical'] else 'CHANGED'}</td>"
-                    f"<td>{'—' if pc is None else ('Identical' if pc['identical'] else 'CHANGED')}</td>"
                     f"<td>{'Matches' if pt['identical'] else 'DIFFERS'}</td>"
                     f"<td>{cc['original_tokens']:,}</td><td>{'Pass' if ok else 'Fail'}</td></tr>")
         h = open(r["html"]).read() if r.get("html") else ""
@@ -89,7 +88,7 @@ def build(results, out_path):
         sec = [f"<h2>{html.escape(LABELS.get(name, name))}</h2>",
                f"<p><strong>Result:</strong> {'the remediated text matches the original word for word, apart from the accessibility changes listed below.' if ok else 'differences found — see below.'}</p>",
                f"<h3>Accessibility additions and replacements</h3><ul>{addl}</ul>",
-               _allowed_table(ac, pac), _attribution(at),
+               _allowed_table(ac), _attribution(at),
                f"<h3>Differences that are not content</h3><ul>{allowed}</ul>"]
         if cc["unexplained"]:
             sec.append("<h3>Unexplained differences</h3><ul>" + "".join(
@@ -132,9 +131,9 @@ list bullets, and line-break hyphens are page layout, not content. Every other d
 <p>A final check then confirms that every change is on the itemized list of allowed accessibility changes
 (each tied to a WCAG 2.1 AA success criterion); anything else fails.</p>
 <p>The check compares every word and punctuation mark, case included, of the original PDF (for scans, the OCR text of
-the page images) with the remediated HTML single page, the split set read in order, and the remediated PDF.</p>
+the page images) with the remediated HTML page and the remediated PDF.</p>
 <table><caption>Summary</caption><thead><tr><th scope="col">Document</th><th scope="col">HTML single page</th>
-<th scope="col">HTML split set</th><th scope="col">PDF vs. HTML</th><th scope="col">Words and marks compared</th>
+<th scope="col">PDF vs. HTML</th><th scope="col">Words and marks compared</th>
 <th scope="col">Result</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
 {''.join(sections)}
 </main></body></html>"""

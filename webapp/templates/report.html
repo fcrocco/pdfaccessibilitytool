@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf_field %}
 {% block content %}
-{% set cc = result.content_check %}{% set pc = result.parts_content_check %}{% set pt = result.pdf_text_check %}
+{% set cc = result.content_check %}{% set pt = result.pdf_text_check %}
 <h1>Check report: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/report">Download this report as a file</a></p>
 
@@ -12,16 +12,15 @@
   <thead><tr><th scope="col">Comparison</th><th scope="col">Result</th><th scope="col">Unexplained differences</th></tr></thead>
   <tbody>
     <tr><th scope="row">Original vs. HTML page</th><td>{{ 'Identical' if cc.identical else 'Changed' }}</td><td>{{ cc.unexplained_count }}</td></tr>
-    {% if pc %}<tr><th scope="row">Original vs. split-for-LMS parts</th><td>{{ 'Identical' if pc.identical else 'Changed' }}</td><td>{{ pc.unexplained_count }}</td></tr>{% endif %}
     <tr><th scope="row">HTML page vs. PDF</th><td>{{ 'Matches' if pt.identical else 'Differs' }}</td><td>{{ pt.differences|length }}</td></tr>
   </tbody>
 </table>
 <p>{{ '{:,}'.format(cc.original_tokens) }} words and marks compared.</p>
 
-{% set ac = result.allowed_changes_check %}{% set pac = result.parts_allowed_changes_check %}
+{% set ac = result.allowed_changes_check %}
 {% if ac %}
 <h3>Final check: every change is on the list of allowed accessibility changes</h3>
-<p>The tool may only make the changes below, each required by WCAG 2.1 AA or by the LMS accessibility checkers. Any other change fails this check. {% if ac.ok and (not pac or pac.ok) %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
+<p>The tool may only make the changes below, each required by WCAG 2.1 AA or by the LMS accessibility checkers. Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
 <table class="data">
   <caption>Allowed changes and how many this document has</caption>
   <thead><tr><th scope="col">Allowed change</th><th scope="col">Required by</th><th scope="col">In this document</th></tr></thead>
@@ -36,7 +35,7 @@
   {% if at.title %}Title: “{{ at.title }}”.{% endif %} {% if at.author %}Author: {{ at.author }} (in the HTML and the PDF's details).{% endif %}
   {% if at.notices %}Copyright and permission notices kept in the text: {% for n in at.notices %}“{{ n }}”{{ '' if loop.last else '; ' }}{% endfor %}.{% elif not at.title and not at.author %}The original PDF lists no title, author or copyright notice in its margins.{% endif %}</p>
 {% endif %}
-{% set viol = (ac.violations or []) + ((pac.violations or []) if pac else []) + ((at.violations or []) if at else []) %}
+{% set viol = (ac.violations or []) + ((at.violations or []) if at else []) %}
 {% if viol %}
 <h3>Changes that are not on the list (these fail the check)</h3>
 <ul>{% for v in viol %}<li>{{ v.what }}: “{{ v.text }}”</li>{% endfor %}</ul>
@@ -91,7 +90,6 @@
       <td>{% if axe.error is defined %}Could not run: {{ axe.error[:200] }}{% else %}{{ axe.violations|length }} violation{{ '' if axe.violations|length == 1 else 's' }}{% endif %}</td></tr>
     {% if axe.reflow is defined %}<tr><th scope="row">Reflow at phone width (320 pixels, WCAG 1.4.10)</th>
       <td>{{ 'Passes: no sideways scrolling' if axe.reflow.textOverflowing == 0 else axe.reflow.textOverflowing ~ ' text blocks overflow' }}</td></tr>{% endif %}
-    {% for p in result.parts %}<tr><th scope="row">Split part: {{ p.title }}</th><td>{{ p.axe_violations }} violations</td></tr>{% endfor %}
     <tr><th scope="row">Re-audit of the output PDF</th><td>{{ result.after_pdf.issues|length }} problem{{ '' if result.after_pdf.issues|length == 1 else 's' }}</td></tr>
     <tr><th scope="row">PDF/UA identifier, title and language</th>
       <td>{{ 'Present' if result.pdf_structure.pdfua_identifier else 'Missing' }}; “{{ result.pdf_structure.title }}”; {{ result.pdf_structure.lang or 'no language' }}</td></tr>
@@ -105,7 +103,7 @@
 
 <h2>LMS checker rules (modeled on Panorama and Ally)</h2>
 {% if result.lms %}
-<ul>{% for f in result.lms %}<li><strong>{{ f.severity | capitalize }}:</strong> {{ f.message }}{% if f.rule == 'content-length' and result.parts %} The split-for-LMS parts handle this.{% endif %}</li>{% endfor %}</ul>
+<ul>{% for f in result.lms %}<li><strong>{{ f.severity | capitalize }}:</strong> {{ f.message }}</li>{% endfor %}</ul>
 {% else %}<p>No findings.</p>{% endif %}
 
 <h2>What still needs a person</h2>

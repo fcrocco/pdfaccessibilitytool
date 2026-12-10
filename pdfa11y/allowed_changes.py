@@ -33,8 +33,6 @@ ALLOWED = {
     "contents": ("Contents list linking to the document's own headings", "WCAG 2.4.5 Multiple Ways"),
     "contents_links": ("Contents entries: page numbers replaced by links; the original is kept",
                        "WCAG 2.4.5 Multiple Ways (page numbers don't exist in a reflowed page)"),
-    "part_navigation": ("Navigation between the parts of a long document split for the LMS, part titles, "
-                        "and “(continued)” on a heading repeated at a split", "WCAG 2.4.5 / 2.4.6 and the LMS length limit"),
     "table_caption": ("Table caption taken from the sentence or heading that introduces the table",
                       "LMS checkers (Panorama, Ally); WCAG 1.3.1"),
     "notes_heading": ("“Notes” heading over footnotes gathered from the page bottoms (scans)",
@@ -50,7 +48,6 @@ ALLOWED = {
 # Text the tool itself writes for a label. Nothing else may appear in an added label.
 FIXED_TEXT = {
     "labels": {"Margin note:", "Handwritten note:", "(highlighted)"},
-    "continued": {"(continued)"},
     "notes_heading": {"Notes"},
     "image_description": {"Image description"},
     "contents": {"Contents"},
@@ -109,9 +106,6 @@ def _heading_texts(soups) -> set:
         for h in s.find_all(re.compile(r"^h[1-6]$")):
             t = _norm(h.get_text(" "))
             out.add(t)
-            out.add(_norm(re.sub(r"\(continued\)$", "", t)))
-        if s.find("title"):
-            out.add(_norm(re.sub(r"\s*\(part \d+ of \d+:.*\)$", "", s.find("title").get_text())))
     return out
 
 
@@ -125,29 +119,23 @@ def _body_text(soup) -> str:
 
 
 def check(html_str, dispositions: list | None = None, corrections: list | None = None,
-          scanned: bool = False, content: dict | None = None, main_html: str | None = None,
+          scanned: bool = False, content: dict | None = None,
           notice: list | None = None) -> dict:
     """Every change in the copy must be one of ALLOWED, with the text that kind allows.
 
-    html_str: the remediated page, or the list of split parts. main_html: the single page, whose headings
-    the part navigation may name. content: the content_check result, for the counts of layout changes.
+    html_str: the remediated page (or a list of pages). content: the content_check result, for the counts of layout changes.
     notice: the cover page's paragraphs when one was asked for (fair_use_notice); otherwise a cover page fails.
     Returns {"ok", "counts": {allowed id: n}, "violations": [{"what", "text"}]}."""
     from bs4 import BeautifulSoup
     htmls = html_str if isinstance(html_str, list) else [html_str]
     soups = [BeautifulSoup(h, "lxml") for h in htmls]
-    ref = soups + ([BeautifulSoup(main_html, "lxml")] if main_html else [])
-    headings = _heading_texts(ref)
+    headings = _heading_texts(soups)
     # Added navigation may show a heading in sentence case ("COURSE DESCRIPTION" -> "Course description");
     # the heading itself is unchanged, so names in added navigation are compared without case.
     lower = {h.lower() for h in headings}
 
     def is_heading(t):
         return t.lower() in lower
-
-    def names_headings(t):                  # a part title: "<heading>" or "<heading> to <heading>"
-        return is_heading(t) or any(is_heading(a) and is_heading(b) for a, b in
-                                    (t.split(" to ", 1) for _ in [0] if " to " in t))
     counts, bad = Counter(), []
 
     def violation(what, el_or_text):
@@ -194,27 +182,11 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
                 else:
                     violation("contents entry that is not a heading of the document",
                               next((t for t in links if not is_heading(t)), txt))
-            elif el.name == "nav" and "parts" in cls:
-                p = el.find("p")
-                items = [_norm(li.get_text(" ")) for li in el.find_all("li")]
-                stray = [t for t in items if not names_headings(t)]
-                if (p is None or re.fullmatch(r"Part \d+ of \d+", _norm(p.get_text()))) and not stray:
-                    counts["part_navigation"] += 1
-                else:
-                    violation("part navigation naming something that is not a heading", stray[0] if stray else txt)
             elif re.fullmatch(r"h[1-6]", el.name):
-                t = _norm(re.sub(r"\s*\(continued\)$", "", txt))
                 if txt in FIXED_TEXT["notes_heading"]:
                     counts["notes_heading"] += 1
-                elif txt.endswith("(continued)") and is_heading(t):
-                    counts["part_navigation"] += 1
-                elif ": " in txt and any(txt.startswith(h + ": ") and names_headings(txt[len(h) + 2:])
-                                         for h in headings if h):
-                    counts["part_navigation"] += 1                  # "<document title>: <part title>"
                 else:
-                    violation("added heading that is not a part title, “(continued)”, or “Notes”", el)
-            elif el.name == "span" and txt in FIXED_TEXT["continued"]:
-                counts["part_navigation"] += 1
+                    violation("added heading that is not “Notes”", el)
             elif el.name == "span" and txt in FIXED_TEXT["labels"]:
                 counts["labels"] += 1
             elif el.name == "caption":

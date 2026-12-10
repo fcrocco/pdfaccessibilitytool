@@ -228,7 +228,7 @@ def test_copyright_footer_is_kept_once_and_counted_as_content(tmp_path):
     assert len(keep) == 1 and "Example Press" in lines[keep[0]][4]
 
     from pdfa11y.pipeline import remediate
-    r = remediate(path, str(tmp_path / "out"), name="footer", ai=False, max_words=0)
+    r = remediate(path, str(tmp_path / "out"), name="footer", ai=False)
     assert r["attribution_check"]["ok"], r["attribution_check"]
     assert r["attribution_check"]["author"] == "A. Author"
     assert r["content_check"]["identical"], r["content_check"]["unexplained"]

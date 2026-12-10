@@ -189,12 +189,10 @@ def review_status(job, result, review) -> dict:
     scanned = bool(result and result.get("kind") == "scanned")
     ocr_pending = scanned and not review.get("ocr_reviewed")
     content_ok = bool(result and result.get("content_check", {}).get("identical")
-                      and (result.get("parts_content_check") is None or result["parts_content_check"].get("identical"))
                       and result.get("pdf_text_check", {}).get("identical"))
     # every change is on the itemized list of allowed accessibility changes (pdfa11y/allowed_changes.py);
     # a change outside the list can't be confirmed away: the files stay drafts
     allowed_ok = bool(result) and (result.get("allowed_changes_check") or {"ok": True}).get("ok") \
-        and (result.get("parts_allowed_changes_check") or {"ok": True}).get("ok") \
         and (result.get("attribution_check") or {"ok": True}).get("ok")     # title, author, copyright kept
     # The text must match the original. If the check found differences, the files stay drafts until a person
     # has compared each one with the original and confirmed it on the report page (for this run only).
@@ -218,7 +216,7 @@ def outputs(job) -> dict:
     n = job["short_name"]
     out = {}
     for label, fn in (("html", f"{n}_accessible.html"), ("pdf", f"{n}_accessible.pdf"),
-                      ("report", "content_check_report.html"), ("parts_zip", f"{n}_parts.zip")):
+                      ("report", "content_check_report.html")):
         p = os.path.join(d, fn)
         if os.path.exists(p):
             out[label] = p

@@ -18,8 +18,7 @@
    "tags-on-bad-text"
   ],
   "kind": "scanned",
-  "original_tokens": 11135,
-  "parts": 5
+  "original_tokens": 11135
  },
  "ez6": {
   "blocks": {
@@ -41,8 +40,7 @@
    "table-headers"
   ],
   "kind": "born-digital",
-  "original_tokens": 20171,
-  "parts": 7
+  "original_tokens": 20171
  },
  "modest": {
   "blocks": {
@@ -63,8 +61,7 @@
    "untagged"
   ],
   "kind": "scanned",
-  "original_tokens": 5433,
-  "parts": 3
+  "original_tokens": 5433
  },
  "molliq": {
   "blocks": {
@@ -87,8 +84,7 @@
    "untagged"
   ],
   "kind": "born-digital",
-  "original_tokens": 11340,
-  "parts": 4
+  "original_tokens": 11340
  },
  "sap_fi_ar": {
   "blocks": {
@@ -110,8 +106,7 @@
    "table-untagged"
   ],
   "kind": "born-digital",
-  "original_tokens": 6349,
-  "parts": 3
+  "original_tokens": 6349
  },
  "shirky": {
   "blocks": {
@@ -134,8 +129,7 @@
    "two-up-spread"
   ],
   "kind": "scanned",
-  "original_tokens": 9617,
-  "parts": 4
+  "original_tokens": 9617
  },
  "syllabus": {
   "blocks": {
@@ -156,7 +150,6 @@
    "tab-order"
   ],
   "kind": "born-digital",
-  "original_tokens": 4093,
-  "parts": 2
+  "original_tokens": 4093
  }
 }
