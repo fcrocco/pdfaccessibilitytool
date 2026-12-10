@@ -22,7 +22,7 @@ images that already have an entry. Approvals alone don't trigger a rebuild.
 ```bash
 pip install -r requirements-dev.txt && (cd tools && npm install)
 python -m pytest                                   # unit + end-to-end web app tests (generated PDF, ~10 s)
-SAMPLES_DIR=/path/to/samples python -m pytest tests/regression -v   # the six pilot samples (~10 min)
+SAMPLES_DIR=/path/to/samples python -m pytest tests/regression -v   # the six pilot samples + 5.0-ez6.pdf (~10 min)
 ```
 
 The regression suite asserts, for each sample: content check identical (single page, split set, PDF), zero axe

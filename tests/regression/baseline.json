@@ -21,6 +21,29 @@
   "original_tokens": 11135,
   "parts": 5
  },
+ "ez6": {
+  "blocks": {
+   "aside": 0,
+   "figure": 38,
+   "heading": 348,
+   "list": 43,
+   "para": 351,
+   "table": 10,
+   "toc": 0
+  },
+  "images": 38,
+  "issues_before": [
+   "bookmarks",
+   "doc-title",
+   "image-of-text",
+   "math-unstructured",
+   "no-text-layer",
+   "table-headers"
+  ],
+  "kind": "born-digital",
+  "original_tokens": 20171,
+  "parts": 7
+ },
  "modest": {
   "blocks": {
    "aside": 0,

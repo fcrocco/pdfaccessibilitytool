@@ -31,6 +31,10 @@ def font_map(font: str):
     return None
 
 
+# Private-use code points that Word's Symbol/Wingdings bullets extract as. The page shows a bullet, but a
+# screen reader announces nothing (or "private use character") and list detection can't see it.
+PUA_BULLETS = {"\uf0b7": "•", "\uf0a7": "▪"}
+
 LIGATURES = {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st"}
 
 
@@ -38,6 +42,8 @@ def fix_text(font: str, text: str) -> str:
     m = font_map(font)
     if m:
         text = "".join(m.get(c, c) for c in text)
+    if any(c in PUA_BULLETS for c in text):
+        text = "".join(PUA_BULLETS.get(c, c) for c in text)
     if any(c in LIGATURES for c in text):
         text = "".join(LIGATURES.get(c, c) for c in text)   # ligature glyphs break search, copy and some readers
     return text

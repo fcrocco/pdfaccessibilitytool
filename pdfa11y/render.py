@@ -218,7 +218,11 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             for it in b.items:
                 it = html.escape(it) if doc.source_kind == "scanned" else inline(it)
                 if b.ordered and not refs:
-                    it = re.sub(r"^\s*(?:<[^>]+>)*\s*\d{1,2}[.)]\s*", "", it)
+                    # drop the printed number (the <ol> numbers the item) but keep the markup around it
+                    # balanced: "<strong>1.</strong> Text" -> "Text", "<b>2</b>. Text" -> "Text"
+                    it = re.sub(r"^\s*((?:<[^/][^>]*>)*)\s*\d{1,2}((?:</[^>]+>)*)[.)]((?:\s*</[^>]+>)*)\s*",
+                                lambda m: m.group(1) + m.group(2) + m.group(3).replace(" ", ""), it)
+                    it = re.sub(r"^((?:<(\w+)[^>]*>\s*</\2>)+)", "", it).lstrip()
                 items.append(f"<li>{it}</li>")
             cls = ' class="refs"' if refs else ""
             if not refs and not b.ordered and all(re.match(r"\s*\d{1,2}\.\s", it) for it in b.items):
@@ -246,10 +250,15 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             is_html = getattr(b, "html_cells", False)
             # drop columns that are empty everywhere
             keep = [c for c in range(ncol) if any(c < len(r) and (r[c] or "").strip() for r in rows)]
-            label = (b.caption.split(".")[0] if b.caption else (_sentence(last_heading) + " table") if last_heading else "Data table")
+            # a title row printed across the top of the table ("Armor") names it better than the last heading
+            first = [re.sub(r"<[^>]+>", "", c or "").strip() for c in rows[0]] if rows else []
+            title_row = first[0] if len([c for c in first if c]) == 1 and first[0] and len(first[0]) <= 60 and len(rows) > 2 else ""
+            title_row = html.unescape(title_row) if is_html else title_row
+            label = (b.caption.split(".")[0] if b.caption else (title_row + " table") if title_row else
+                     (_sentence(last_heading) + " table") if last_heading else "Data table")
             small = " keep" if len(rows) <= 24 else ""
             t = [f'<div class="table-wrap{small}" role="region" tabindex="0" aria-label="{html.escape(label)}"><table>']
-            cap_text = b.caption or _intro_caption(last_para) or (_sentence(last_heading) if last_heading else "")
+            cap_text = b.caption or title_row or _intro_caption(last_para) or (_sentence(last_heading) if last_heading else "")
             if cap_text:
                 added = "" if b.caption else ' data-a11y="added"'          # derived for the checker's caption rule
                 t.append(f"<caption{added}>{html.escape(cap_text)}</caption>")

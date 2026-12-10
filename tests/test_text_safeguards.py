@@ -300,3 +300,57 @@ def test_cover_page_toggle_and_change_log(app_env):
     # the log is deleted with the document
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
     assert not os.path.exists(webapp.jobs.job_dir(job_id))
+
+
+# ---------------------------------------------------------------- desktop-publishing layouts (ez6 sample)
+def test_columns_a_few_points_apart_stay_apart(tmp_path):
+    """Publisher-style justified columns 4 pt apart: lines on the same baseline must not be merged
+    across the columns, and the left column is read before the right one."""
+    import pymupdf
+    from pdfa11y.extract_digital import build_document
+    path = str(tmp_path / "cols.pdf")
+    doc = pymupdf.open()
+    page = doc.new_page()
+    left = " ".join(f"Left column sentence {i} talks about armor and shields." for i in range(24))
+    right = " ".join(f"Right column sentence {i} talks about spells and slots." for i in range(24))
+    page.insert_textbox(pymupdf.Rect(40, 40, 304, 500), left, fontsize=10, align=3)
+    page.insert_textbox(pymupdf.Rect(308, 40, 572, 500), right, fontsize=10, align=3)
+    doc.save(path)
+    text = "\n".join(b.text or "" for b in build_document(path, "cols").blocks)
+    assert "shields. Right" not in text and "armor and Right" not in text
+    assert text.index("Left column sentence 23") < text.index("Right column sentence 0")
+
+
+def test_touching_ruled_tables_are_split():
+    import pymupdf
+    from pdfa11y.extract_digital import _split_stacked_tables
+    R = pymupdf.Rect
+    narrow = [[R(40, y, 150, y + 10), R(150, y, 300, y + 10), None] for y in (300, 310, 320)]
+    wide = [[R(40, y, 150, y + 10), R(150, y, 300, y + 10), R(300, y, 560, y + 10)] for y in (330, 340, 350)]
+    rows = [["a", "b", None]] * 3 + [["c", "d", "e"]] * 3
+    parts = _split_stacked_tables(rows, narrow + wide)
+    assert [len(r) for r, _ in parts] == [3, 3]
+    # one grid, or a single ragged row, stays one table
+    assert len(_split_stacked_tables(rows[3:], wide)) == 1
+    assert len(_split_stacked_tables(rows[2:], narrow[2:] + wide)) == 1
+
+
+def test_abbreviation_before_a_word_is_not_joined():
+    from pdfa11y.extract_digital import _rejoin_split_words
+    from pdfa11y.model import Block
+    b = Block("para", text="Your STR and CON each increase by 2.")
+    assert _rejoin_split_words([b])[0].text == "Your STR and CON each increase by 2."
+
+
+def test_symbol_font_bullet_becomes_a_real_bullet():
+    from pdfa11y.symbols import fix_text
+    assert fix_text("SymbolMT", " Darkvision") == "• Darkvision"
+
+
+def test_numbered_list_marker_in_bold_leaves_balanced_markup():
+    from pdfa11y.model import Block, Document
+    from pdfa11y.render import render_html
+    items = ["<strong>1. </strong>Use DEX for attack.", "<strong>2</strong>. Roll 1d4 instead."]
+    doc = Document("t", "en", [Block("list", items=items, ordered=True)], "x.pdf", "born-digital")
+    h = render_html(doc, {}, {})
+    assert "<li>Use DEX for attack.</li>" in h and "<li>Roll 1d4 instead.</li>" in h
