@@ -28,12 +28,6 @@
   </tbody>
 </table>
 {% set at = result.attribution_check %}
-{% if at %}
-<h3>Attribution: title, author and copyright notices</h3>
-<p>{% if at.ok %}<strong>Passed: kept unchanged.</strong>{% else %}<strong>Failed: see below.</strong>{% endif %}
-  {% if at.title %}Title: “{{ at.title }}”.{% endif %} {% if at.author %}Author: {{ at.author }} (in the HTML and the PDF's details).{% endif %}
-  {% if at.notices %}Copyright and permission notices kept in the text: {% for n in at.notices %}“{{ n }}”{{ '' if loop.last else '; ' }}{% endfor %}.{% elif not at.title and not at.author %}The original PDF lists no title, author or copyright notice in its margins.{% endif %}</p>
-{% endif %}
 {% set viol = (ac.violations or []) + ((at.violations or []) if at else []) %}
 {% if viol %}
 <h3>Changes that are not on the list (these fail the check)</h3>
@@ -105,6 +99,11 @@
     {% set jumps = ps.reading_order_jumps %}
     <tr><th scope="row">Reading order in the PDF (“Check reading order”)</th><td>LMS checker (Panorama); WCAG 1.3.2</td>
       <td>{% if not jumps %}No jumps back up a page{% else %}{{ jumps|length }} jump{{ '' if jumps|length == 1 else 's' }} back up a page, on page{{ '' if jumps|map(attribute='page')|unique|list|length == 1 else 's' }} {{ jumps|map(attribute='page')|unique|join(', ') }}{% endif %}</td></tr>
+    {% endif %}
+    {% set at = result.attribution_check %}
+    {% if at %}
+    <tr><th scope="row">Title, author and copyright notices kept from the original</th><td>Copyright law (17 U.S.C. § 1202)</td>
+      <td>{% if not at.ok %}Failed: see the changes that are not on the list{% elif not at.title and not at.author and not at.notices %}Passed: the original has none to keep{% else %}Passed: kept unchanged.{% if at.title %} Title: “{{ at.title }}”.{% endif %}{% if at.author %} Author: {{ at.author }}.{% endif %}{% if at.notices %} Notices: {% for n in at.notices %}“{{ n }}”{{ '' if loop.last else '; ' }}{% endfor %}.{% endif %}{% endif %}</td></tr>
     {% endif %}
     {{ lms_row("table-caption", "Every table has a caption", "LMS checkers (Panorama, Ally)") }}
     {{ lms_row("link-text-url", "Link text isn't a raw web address", "WCAG 2.4.4") }}
