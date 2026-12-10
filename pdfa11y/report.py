@@ -62,7 +62,7 @@ def _attribution(at):
             f"Author: {html.escape(at['author'])}." if at.get("author") else "",
             ("Copyright and permission notices kept: " + "; ".join(f"“{html.escape(n)}”" for n in at["notices"]) + ".")
             if at.get("notices") else ""]
-    out = (f"<h3>Attribution: title, author and copyright notices</h3><p><strong>{'Kept unchanged.' if at['ok'] else 'Failed.'}"
+    out = (f"<h3>Attribution: title, author, and copyright notices</h3><p><strong>{'Kept unchanged.' if at['ok'] else 'Failed.'}"
            f"</strong> {' '.join(b for b in bits if b)}</p>")
     if at.get("violations"):
         out += "<ul>" + "".join(f"<li>{html.escape(v['what'])}: “{html.escape(v['text'])}”</li>" for v in at["violations"]) + "</ul>"

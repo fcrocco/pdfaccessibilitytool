@@ -39,7 +39,7 @@
         <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="2" data-maxlen="{{ alt_max }}" aria-describedby="alt_{{ it.i }}-hint alt_{{ it.i }}-count{% if err %} alt_{{ it.i }}-error{% endif %}" {% if err %}aria-invalid="true"{% endif %}>{{ it.alt }}</textarea>
         <p class="char-count" id="alt_{{ it.i }}-count">{{ it.alt|length }} of {{ alt_max }} characters</p>
         {% if it.kind != 'icon' %}
-        <label for="desc_{{ it.i }}">Longer description <span class="optional">(optional, for charts, diagrams and data-heavy screenshots)</span></label>
+        <label for="desc_{{ it.i }}">Longer description <span class="optional">(optional, for charts, diagrams, and data-heavy screenshots)</span></label>
         <textarea id="desc_{{ it.i }}" name="desc_{{ it.i }}" rows="3">{{ it.description }}</textarea>
         {% endif %}
         <div class="checkbox">
@@ -109,7 +109,7 @@
   <p>The tool made no automatic word corrections in this document.</p>
   {% endif %}
   <input type="hidden" name="auto_count" value="{{ auto_fixes|length }}">
-  {% if result.corrections %}<p>Every other change to the OCR text (removed specks, restored drop capitals, joined line-break hyphens) is listed with its before and after on the <a href="/jobs/{{ job.id }}/report#corrections">check report</a>.</p>{% endif %}
+  {% if result.corrections %}<p>Every other change to the OCR text (removed specks, restored drop capitals, and joined line-break hyphens) is listed with its before and after on the <a href="/jobs/{{ job.id }}/report#corrections">check report</a>.</p>{% endif %}
 
   {% set suspect_words = suspects | map(attribute='word') | list %}
   {% set others = [] %}

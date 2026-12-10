@@ -8,7 +8,7 @@ flags in Moodle, ahead of the ADA Title II deadline.
 
 1. **Upload** a PDF (a syllabus, a handout, a scanned reading, a journal article).
 2. The tool **remediates** it in the background: it reads the text (running OCR on scans), rebuilds headings,
-   lists, tables, links and reading order, and turns the result into an accessible HTML page and a tagged PDF.
+   lists, tables, links, and reading order, and turns the result into an accessible HTML page and a tagged PDF.
 3. **Review**: a person approves the alt text for each image and, for scans, proofreads the words the OCR may have
    misread. Saving rebuilds the document with those changes.
 4. **Check report**: proof that the text is unchanged (word for word, apart from allowed accessibility
