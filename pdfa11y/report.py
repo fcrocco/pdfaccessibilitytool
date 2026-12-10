@@ -42,13 +42,13 @@ def _allowed_table(ac):
         return ""
     from .allowed_changes import itemized
     ok = ac["ok"]
-    rows = "".join(f"<tr><th scope='row'>{html.escape(d)}</th><td>{html.escape(q)}</td><td>{ac['counts'].get(k, 0):,}</td></tr>"
-                   for k, d, q in itemized())
+    rows = "".join(f"<tr><th scope='row'>{html.escape(d)}</th><td>{html.escape(src)}</td><td>{html.escape(q)}</td>"
+                   f"<td>{ac['counts'].get(k, 0):,}</td></tr>" for k, d, src, q in itemized())
     viol = ac["violations"]
     out = ("<h3>Final check: every change is on the list of allowed accessibility changes</h3>"
            f"<p><strong>{'Passed: nothing outside this list was changed.' if ok else 'Failed: changes outside the list are shown below.'}</strong></p>"
            "<table><caption>Allowed changes</caption><thead><tr><th scope='col'>Allowed change</th>"
-           f"<th scope='col'>Required by</th><th scope='col'>In this document</th></tr></thead><tbody>{rows}</tbody></table>")
+           f"<th scope='col'>Source</th><th scope='col'>Requirement</th><th scope='col'>In this document</th></tr></thead><tbody>{rows}</tbody></table>")
     if viol:
         out += "<h3>Changes not on the list</h3><ul>" + "".join(
             f"<li>{html.escape(v['what'])}: “{html.escape(v['text'])}”</li>" for v in viol) + "</ul>"
