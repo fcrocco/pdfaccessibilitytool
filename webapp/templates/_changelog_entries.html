@@ -6,7 +6,7 @@
   {% if e.event == 'uploaded' %}
   <p>{{ e.file }}{% if e.by and e.by != 'reviewer' %}, by {{ e.by }}{% endif %}. AI alt text {{ 'allowed' if e.ai_allowed else 'off' }}; fair use cover page {{ 'requested' if e.cover_page else 'not requested' }}.</p>
   {% elif e.event == 'run' %}
-  <p>Text unchanged: {{ 'yes' if e.text_unchanged else 'differences found (see the check report)' }}. Only allowed accessibility changes: {{ 'yes' if e.only_allowed_changes else 'no' }}. Title, author and copyright notices kept: {{ 'yes' if e.attribution_kept else 'no' }}. Requests to an AI model: {{ e.ai_requests }}.</p>
+  <p>Text unchanged: {{ 'yes' if e.text_unchanged else 'differences found (see the check report)' }}. Only allowed accessibility changes: {{ 'yes' if e.only_allowed_changes else 'no' }}. Title, author, and copyright notices kept: {{ 'yes' if e.attribution_kept else 'no' }}. Requests to an AI model: {{ e.ai_requests }}.</p>
   {% if e.changes %}<h3>Accessibility changes made</h3>
   <ul>{% for k, v in e.changes.items() %}<li>{{ k }}: {{ '{:,}'.format(v) }}</li>{% endfor %}</ul>{% endif %}
   {% if e.corrections %}<details><summary>OCR corrections ({{ e.corrections|length }})</summary><ul>{% for c in e.corrections %}<li>{{ c }}</li>{% endfor %}</ul></details>{% endif %}

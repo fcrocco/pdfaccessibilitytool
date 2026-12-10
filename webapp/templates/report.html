@@ -20,7 +20,7 @@
 {% set ac = result.allowed_changes_check %}
 {% if ac %}
 <h3 id="accessibility-checklist">Accessibility Checklist</h3>
-<p>The tool may only make the changes below, each required by WCAG 2.1 AA, PDF/UA or the LMS accessibility checkers (except the optional fair use cover page). Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
+<p>The tool may only make the changes below, each required by WCAG 2.1 AA, PDF/UA, or the LMS accessibility checkers (except the optional fair use cover page). Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
 <table class="data" aria-labelledby="accessibility-checklist">
   <thead><tr><th scope="col">Change the tool may make</th><th scope="col">Required by</th><th scope="col">Rule</th><th scope="col">Times in this document</th></tr></thead>
   <tbody>
@@ -86,8 +86,8 @@
       <td>{% if axe.error is defined %}Could not run: {{ axe.error[:200] }}{% else %}{{ axe.violations|length }} violation{{ '' if axe.violations|length == 1 else 's' }}{% endif %}</td></tr>
     {% if axe.reflow is defined %}<tr><th scope="row">Reflow at phone width (320 pixels)</th><td>WCAG 1.4.10</td>
       <td>{{ 'Passes: no sideways scrolling' if axe.reflow.textOverflowing == 0 else axe.reflow.textOverflowing ~ ' text blocks overflow' }}</td></tr>{% endif %}
-    <tr><th scope="row">Re-audit of the output PDF (tags, alt text, title, language)</th><td>PDF/UA and WCAG 2.1 AA</td><td>{{ result.after_pdf.issues|length }} problem{{ '' if result.after_pdf.issues|length == 1 else 's' }}</td></tr>
-    <tr><th scope="row">PDF/UA identifier, title and language</th><td>PDF/UA; WCAG 2.4.2 and 3.1.1</td>
+    <tr><th scope="row">Re-audit of the output PDF (tags, alt text, title, and language)</th><td>PDF/UA and WCAG 2.1 AA</td><td>{{ result.after_pdf.issues|length }} problem{{ '' if result.after_pdf.issues|length == 1 else 's' }}</td></tr>
+    <tr><th scope="row">PDF/UA identifier, title, and language</th><td>PDF/UA; WCAG 2.4.2 and 3.1.1</td>
       <td>{{ 'Present' if ps.pdfua_identifier else 'Missing' }}; “{{ ps.title }}”; {{ ps.lang or 'no language' }}</td></tr>
     <tr><th scope="row">Figures in the PDF with alt text</th><td>WCAG 1.1.1</td><td>{{ ps.figures_with_alt }} of {{ ps.figures }}</td></tr>
     {% if ps.empty_tags is defined %}
@@ -101,7 +101,7 @@
     {% endif %}
     {% set at = result.attribution_check %}
     {% if at %}
-    <tr><th scope="row">Title, author and copyright notices kept from the original</th><td>Copyright law (17 U.S.C. § 1202)</td>
+    <tr><th scope="row">Title, author, and copyright notices kept from the original</th><td>Copyright law (17 U.S.C. § 1202)</td>
       <td>{% if not at.ok %}Failed: see the changes that are not on the list{% elif not at.title and not at.author and not at.notices %}Passed: the original has none to keep{% else %}Passed: kept unchanged.{% if at.title %} Title: “{{ at.title }}”.{% endif %}{% if at.author %} Author: {{ at.author }}.{% endif %}{% if at.notices %} Notices: {% for n in at.notices %}“{{ n }}”{{ '' if loop.last else '; ' }}{% endfor %}.{% endif %}{% endif %}</td></tr>
     {% endif %}
     {{ lms_row("table-caption", "Every table has a caption", "LMS checkers (Panorama, Ally)") }}

@@ -15,7 +15,7 @@ from collections import Counter
 # id -> (plain-language description, requirement). The order is the order of the report.
 ALLOWED = {
     # structure and metadata: no change to the words
-    "structure": ("Tags for headings, paragraphs, lists, tables (header cells and scope), figures and links",
+    "structure": ("Tags for headings, paragraphs, lists, tables (header cells and scope), figures, and links",
                   "WCAG 1.3.1 Info and Relationships"),
     "reading_order": ("Reading order fixed (for example two columns read one after the other)",
                       "WCAG 1.3.2 Meaningful Sequence"),
