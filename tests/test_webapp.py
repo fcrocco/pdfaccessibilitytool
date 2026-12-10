@@ -113,6 +113,8 @@ def test_full_flow_upload_review_rebuild_download(app_env):
     assert r.headers["content-disposition"].endswith("handout%20-%20AI%20use%20log.html")
     assert "<h1>AI use log: handout.pdf</h1>" in r.text and "Nothing from this document was sent" in r.text
     assert f"/jobs/{job_id}/files/ai-log" in dl
+    for view in ("report", "changes", "ai-log"):  # each report can also be read in the browser
+        assert f'href="/jobs/{job_id}/{view}">Read it in the browser' in dl
     assert client.get(f"/jobs/{job_id}/preview").headers["content-security-policy"] == "sandbox"
     assert "Nothing from this document was sent" in client.get(f"/jobs/{job_id}/ai-log").text
     assert "Identical" in client.get(f"/jobs/{job_id}/report").text
