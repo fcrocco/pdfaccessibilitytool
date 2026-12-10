@@ -103,18 +103,15 @@
     <tr><th scope="row">Reading order in the PDF (Panorama: “Check reading order”)</th>
       <td>{% if not jumps %}No jumps back up a page{% else %}{{ jumps|length }} jump{{ '' if jumps|length == 1 else 's' }} back up a page, on page{{ '' if jumps|map(attribute='page')|unique|list|length == 1 else 's' }} {{ jumps|map(attribute='page')|unique|join(', ') }}{% endif %}</td></tr>
     {% endif %}
+    {% set lms = (result.lms or []) | rejectattr("rule", "equalto", "content-length") | list %}{# older results may still hold the dropped length note #}
+    <tr><th scope="row">Other rules Panorama and Ally check (table captions, link text, alt text length)</th>
+      <td>{% if not lms %}No problems{% else %}<ul>{% for f in lms %}<li>{{ f.severity | capitalize }}: {{ f.message }}</li>{% endfor %}</ul>{% endif %}</td></tr>
   </tbody>
 </table>
 {% if axe.violations %}
 <h3>Accessibility violations</h3>
 <ul>{% for v in axe.violations %}<li>{{ v.help }} ({{ v.impact }}, {{ v.nodes }} element{{ '' if v.nodes == 1 else 's' }})</li>{% endfor %}</ul>
 {% endif %}
-
-<h2>LMS checker rules (modeled on Panorama and Ally)</h2>
-{% set lms = result.lms | rejectattr("rule", "equalto", "content-length") | list %}{# documents checked before the length note was dropped #}
-{% if lms %}
-<ul>{% for f in lms %}<li><strong>{{ f.severity | capitalize }}:</strong> {{ f.message }}</li>{% endfor %}</ul>
-{% else %}<p>No findings.</p>{% endif %}
 
 <h2>What still needs a person</h2>
 <ul>
