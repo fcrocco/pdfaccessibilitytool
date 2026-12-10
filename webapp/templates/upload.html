@@ -2,7 +2,7 @@
 {% from "_macros.html" import csrf_field %}
 {% block content %}
 <h1>Upload a PDF</h1>
-<p>Upload a course PDF. The tool finds its accessibility problems, fixes them, and checks its own work. You then review the alt text (and, for scans, the text read from the page) before downloading an accessible HTML page and a tagged PDF.</p>
+<p>Upload a PDF. The tool finds its accessibility problems, fixes them, and checks its own work. You then review the alt text (and, for scans, the text read from the page) before downloading an accessible HTML page and a tagged PDF.</p>
 {% set form = form or {} %}
 <form action="/upload" method="post" enctype="multipart/form-data" class="stack" novalidate>
   {{ csrf_field(csrf) }}
