@@ -20,12 +20,12 @@
 {% set ac = result.allowed_changes_check %}
 {% if ac %}
 <h3>Final check: every change is on the list of allowed accessibility changes</h3>
-<p>The tool may only make the changes below, each required by WCAG 2.1 AA or by the LMS accessibility checkers. Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
+<p>The tool may only make the changes below, each required by WCAG 2.1 AA, PDF/UA or the LMS accessibility checkers (except the optional fair use cover page). Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
 <table class="data">
   <caption>Allowed changes and how many this document has</caption>
-  <thead><tr><th scope="col">Allowed change</th><th scope="col">Required by</th><th scope="col">In this document</th></tr></thead>
+  <thead><tr><th scope="col">Allowed change</th><th scope="col">Source</th><th scope="col">Requirement</th><th scope="col">In this document</th></tr></thead>
   <tbody>
-  {% for id, desc, req in allowed_list %}<tr><th scope="row">{{ desc }}</th><td>{{ req }}</td><td>{{ '{:,}'.format(ac.counts.get(id, 0)) }}</td></tr>{% endfor %}
+  {% for id, desc, src, req in allowed_list %}<tr><th scope="row">{{ desc }}</th><td>{{ src }}</td><td>{{ req }}</td><td>{{ '{:,}'.format(ac.counts.get(id, 0)) }}</td></tr>{% endfor %}
   </tbody>
 </table>
 {% set at = result.attribution_check %}
@@ -82,30 +82,38 @@
 
 <h2>Accessibility checks</h2>
 {% set axe = result.axe %}
+{% set ps = result.pdf_structure %}
+{% set lms = (result.lms or []) | rejectattr("rule", "equalto", "content-length") | list %}{# older results may still hold the dropped length note #}
+{% macro lms_row(rule, label, source) %}{% set f = lms | selectattr("rule", "equalto", rule) | first %}
+    <tr><th scope="row">{{ label }}</th><td>{{ source }}</td><td>{% if f %}{{ f.severity | capitalize }}: {{ f.count }} found{% else %}No problems{% endif %}</td></tr>{% endmacro %}
 <table class="data">
   <caption>Automated checks on the outputs</caption>
-  <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
+  <thead><tr><th scope="col">Check</th><th scope="col">Source</th><th scope="col">Result</th></tr></thead>
   <tbody>
-    <tr><th scope="row">WCAG 2.1 A and AA rules on the HTML page (axe-core)</th>
+    <tr><th scope="row">Accessibility rules on the HTML page (axe-core)</th><td>WCAG 2.1 A and AA</td>
       <td>{% if axe.error is defined %}Could not run: {{ axe.error[:200] }}{% else %}{{ axe.violations|length }} violation{{ '' if axe.violations|length == 1 else 's' }}{% endif %}</td></tr>
-    {% if axe.reflow is defined %}<tr><th scope="row">Reflow at phone width (320 pixels, WCAG 1.4.10)</th>
+    {% if axe.reflow is defined %}<tr><th scope="row">Reflow at phone width (320 pixels)</th><td>WCAG 1.4.10</td>
       <td>{{ 'Passes: no sideways scrolling' if axe.reflow.textOverflowing == 0 else axe.reflow.textOverflowing ~ ' text blocks overflow' }}</td></tr>{% endif %}
-    <tr><th scope="row">Re-audit of the output PDF</th><td>{{ result.after_pdf.issues|length }} problem{{ '' if result.after_pdf.issues|length == 1 else 's' }}</td></tr>
-    <tr><th scope="row">PDF/UA identifier, title and language</th>
-      <td>{{ 'Present' if result.pdf_structure.pdfua_identifier else 'Missing' }}; “{{ result.pdf_structure.title }}”; {{ result.pdf_structure.lang or 'no language' }}</td></tr>
-    <tr><th scope="row">Figures in the PDF with alt text</th><td>{{ result.pdf_structure.figures_with_alt }} of {{ result.pdf_structure.figures }}</td></tr>
-    {% if result.pdf_structure.empty_tags is defined %}
-    <tr><th scope="row">Empty tags in the PDF (Panorama: “The tag is empty”)</th><td>{{ 'None' if not result.pdf_structure.empty_tags else result.pdf_structure.empty_tags ~ ' found' }}</td></tr>
-    <tr><th scope="row">Heading levels in the PDF (start at 1, none skipped)</th><td>{{ 'Correct' if not result.pdf_structure.heading_order_problems else result.pdf_structure.heading_order_problems ~ ' problem' ~ ('' if result.pdf_structure.heading_order_problems == 1 else 's') }}</td></tr>
+    <tr><th scope="row">Re-audit of the output PDF (tags, alt text, title, language)</th><td>PDF/UA and WCAG 2.1 AA</td><td>{{ result.after_pdf.issues|length }} problem{{ '' if result.after_pdf.issues|length == 1 else 's' }}</td></tr>
+    <tr><th scope="row">PDF/UA identifier, title and language</th><td>PDF/UA; WCAG 2.4.2 and 3.1.1</td>
+      <td>{{ 'Present' if ps.pdfua_identifier else 'Missing' }}; “{{ ps.title }}”; {{ ps.lang or 'no language' }}</td></tr>
+    <tr><th scope="row">Figures in the PDF with alt text</th><td>WCAG 1.1.1</td><td>{{ ps.figures_with_alt }} of {{ ps.figures }}</td></tr>
+    {% if ps.empty_tags is defined %}
+    <tr><th scope="row">Empty tags in the PDF (“The tag is empty”)</th><td>LMS checker (Panorama)</td><td>{{ 'None' if not ps.empty_tags else ps.empty_tags ~ ' found' }}</td></tr>
+    <tr><th scope="row">Heading levels in the PDF (start at 1, none skipped)</th><td>LMS checker (Panorama)</td><td>{{ 'Correct' if not ps.heading_order_problems else ps.heading_order_problems ~ ' problem' ~ ('' if ps.heading_order_problems == 1 else 's') }}</td></tr>
     {% endif %}
-    {% if result.pdf_structure.reading_order_jumps is defined %}
-    {% set jumps = result.pdf_structure.reading_order_jumps %}
-    <tr><th scope="row">Reading order in the PDF (Panorama: “Check reading order”)</th>
+    {% if ps.reading_order_jumps is defined %}
+    {% set jumps = ps.reading_order_jumps %}
+    <tr><th scope="row">Reading order in the PDF (“Check reading order”)</th><td>LMS checker (Panorama); WCAG 1.3.2</td>
       <td>{% if not jumps %}No jumps back up a page{% else %}{{ jumps|length }} jump{{ '' if jumps|length == 1 else 's' }} back up a page, on page{{ '' if jumps|map(attribute='page')|unique|list|length == 1 else 's' }} {{ jumps|map(attribute='page')|unique|join(', ') }}{% endif %}</td></tr>
     {% endif %}
-    {% set lms = (result.lms or []) | rejectattr("rule", "equalto", "content-length") | list %}{# older results may still hold the dropped length note #}
-    <tr><th scope="row">Other rules Panorama and Ally check (table captions, link text, alt text length)</th>
-      <td>{% if not lms %}No problems{% else %}<ul>{% for f in lms %}<li>{{ f.severity | capitalize }}: {{ f.message }}</li>{% endfor %}</ul>{% endif %}</td></tr>
+    {{ lms_row("table-caption", "Every table has a caption", "LMS checkers (Panorama, Ally)") }}
+    {{ lms_row("link-text-url", "Link text isn't a raw web address", "WCAG 2.4.4") }}
+    {{ lms_row("link-text-vague", "Link text isn't vague (“click here”, “more”)", "WCAG 2.4.4") }}
+    {{ lms_row("link-empty", "Every link has text", "WCAG 2.4.4 and 4.1.2") }}
+    {{ lms_row("adjacent-same-url", "No two links in a row to the same address", "LMS checkers (Panorama, Ally)") }}
+    {{ lms_row("invalid-mailto", "Email links have a valid address", "LMS checkers (Panorama, Ally)") }}
+    {{ lms_row("alt-too-long", "Alt text is 120 characters or less", "LMS checkers (Panorama, Ally); your 125-character rule") }}
   </tbody>
 </table>
 {% if axe.violations %}

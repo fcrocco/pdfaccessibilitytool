@@ -22,7 +22,7 @@ ALLOWED = {
     "title": ("Document title set", "WCAG 2.4.2 Page Titled"),
     "language": ("Document language set", "WCAG 3.1.1 Language of Page"),
     "artifacts": ("Running headers and footers, page numbers, repeated table header rows, dot leaders, and "
-                  "line-break hyphens treated as page layout instead of text", "WCAG 1.3.1 / 1.3.2 (PDF/UA artifacts)"),
+                  "line-break hyphens treated as page layout instead of text", "Artifacts (also WCAG 1.3.1 / 1.3.2)"),
     # text added or replaced
     "alt_text": ("Alt text for images (not visible text)", "WCAG 1.1.1 Non-text Content"),
     "image_description": ("Longer image description under a complex image", "WCAG 1.1.1 Non-text Content"),
@@ -34,13 +34,13 @@ ALLOWED = {
     "contents_links": ("Contents entries: page numbers replaced by links; the original is kept",
                        "WCAG 2.4.5 Multiple Ways (page numbers don't exist in a reflowed page)"),
     "table_caption": ("Table caption taken from the sentence or heading that introduces the table",
-                      "LMS checkers (Panorama, Ally); WCAG 1.3.1"),
+                      "Table caption rule (also supports WCAG 1.3.1)"),
     "notes_heading": ("“Notes” heading over footnotes gathered from the page bottoms (scans)",
                       "WCAG 1.3.1 / 2.4.6 Headings and Labels"),
     "labels": ("“Margin note:”, “Handwritten note:” labels and the screen-reader cue “(highlighted)”",
                "WCAG 1.3.1 / 1.4.1 Use of Color"),
     "fair_use_notice": ("Optional cover page “About this accessible copy” (fair use notice), only when asked for",
-                        "Copyright notice for educational use (17 U.S.C. § 107 and § 121); not part of the work"),
+                        "17 U.S.C. § 107 and § 121 (educational use); not part of the work"),
     "ocr_restoration": ("Scans only: OCR misreads corrected to what is printed on the page, each one listed "
                         "with its before and after for a person to check", "WCAG 1.1.1 (text alternative of a scanned page)"),
 }
@@ -236,9 +236,16 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
             "violation_count": len(bad)}
 
 
+# Where each allowed change's requirement comes from, for the report's Source column
+SOURCE = {"table_caption": "LMS checkers (Panorama, Ally)", "artifacts": "PDF/UA",
+          "fair_use_notice": "Copyright law"}
+
+
 def itemized() -> list:
-    """The allowed changes as rows for a report: (id, description, requirement)."""
-    return [(k, d, r) for k, (d, r) in ALLOWED.items()]
+    """The allowed changes as rows for a report: (id, description, source, requirement). The source is WCAG 2.1 AA
+    unless SOURCE says otherwise; a "WCAG " prefix on the requirement is dropped since the source names it."""
+    return [(k, d, SOURCE.get(k, "WCAG 2.1 AA"), r[5:] if r.startswith("WCAG ") else r)
+            for k, (d, r) in ALLOWED.items()]
 
 
 def meaningful_title(title: str) -> bool:
