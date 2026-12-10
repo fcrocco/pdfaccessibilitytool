@@ -47,8 +47,8 @@ def _allowed_table(ac):
     viol = ac["violations"]
     out = ("<h3>Final check: every change is on the list of allowed accessibility changes</h3>"
            f"<p><strong>{'Passed: nothing outside this list was changed.' if ok else 'Failed: changes outside the list are shown below.'}</strong></p>"
-           "<table><caption>Allowed changes</caption><thead><tr><th scope='col'>Allowed change</th>"
-           f"<th scope='col'>Source</th><th scope='col'>Requirement</th><th scope='col'>In this document</th></tr></thead><tbody>{rows}</tbody></table>")
+           "<table><caption>What the tool is allowed to change, and how often it did in this document</caption><thead><tr><th scope='col'>Change the tool may make</th>"
+           f"<th scope='col'>Required by</th><th scope='col'>Rule</th><th scope='col'>Times in this document</th></tr></thead><tbody>{rows}</tbody></table>")
     if viol:
         out += "<h3>Changes not on the list</h3><ul>" + "".join(
             f"<li>{html.escape(v['what'])}: “{html.escape(v['text'])}”</li>" for v in viol) + "</ul>"
