@@ -29,11 +29,12 @@ def pdf_structure_check(pdf_path: str) -> dict:
     import pikepdf
     pdf = pikepdf.open(pdf_path)
     counts = Counter()
-    fig_alt, fig_total, th = 0, 0, 0
+    fig_alt, fig_total, th, empty = 0, 0, 0, 0
+    headings = []
     seen = set()
 
     def rec(e):
-        nonlocal fig_alt, fig_total, th
+        nonlocal fig_alt, fig_total, th, empty
         if isinstance(e, pikepdf.Array):
             for x in e:
                 rec(x)
@@ -48,6 +49,10 @@ def pdf_structure_check(pdf_path: str) -> dict:
             pass
         s = str(e.S)
         counts[s] += 1
+        if "/K" not in e and s not in ("/TD", "/TH", "/TR"):
+            empty += 1                  # what YuJa Panorama reports as "The tag is empty"
+        if re.fullmatch(r"/H[1-6]", s):
+            headings.append(int(s[2]))
         if s == "/Figure":
             fig_total += 1
             if "/Alt" in e and str(e.Alt).strip():
@@ -57,7 +62,9 @@ def pdf_structure_check(pdf_path: str) -> dict:
 
     rec(pdf.Root.StructTreeRoot.K)
     meta = pdf.open_metadata()
+    skips = sum(1 for a, b in zip(headings, headings[1:]) if b > a + 1) + (1 if headings and headings[0] != 1 else 0)
     return {"tags": dict(counts.most_common(14)), "figures": fig_total, "figures_with_alt": fig_alt,
+            "empty_tags": empty, "heading_order_problems": skips,
             "pdfua_identifier": "pdfuaid:part" in str(meta) or "pdfuaid" in pdf.Root.Metadata.read_bytes().decode("latin1"),
             "lang": str(pdf.Root.get("/Lang", "")), "display_doc_title": bool(pdf.Root.get("/ViewerPreferences", {}).get("/DisplayDocTitle", False)),
             "title": str(pdf.docinfo.get("/Title", "")), "bookmarks": len(pymupdf.open(pdf_path).get_toc())}
