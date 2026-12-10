@@ -51,7 +51,7 @@ still needs a person. Use **Preview** to skim the HTML and check that headings a
 - **Accessible HTML page**: one file. Upload to Moodle as a File, or paste into a Page.
 - **Tagged PDF**: same content as the HTML, as a single-column PDF/UA file.
 
-For your records (not for students), each as one HTML file that opens in any browser:
+Under **Reports** (for your records, not for students), each as one HTML file that opens in any browser:
 
 - **Content check report**: a snapshot of the latest version, comparing its text word for word with the
   original PDF. Keep it as evidence that the text is unchanged.

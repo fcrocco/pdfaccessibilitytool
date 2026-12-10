@@ -13,14 +13,14 @@
 {% endif %}
 {% if notice %}<p>These files start with the fair use cover page. To leave it out, <a href="/jobs/{{ job.id }}">remove it on the document's page</a>, or delete the first page of the PDF and the boxed note at the top of the HTML.</p>{% endif %}
 {% if delete_on %}<p>The files on this server, and the document's change log, are deleted automatically on {{ delete_on | day }}. Keep your downloaded copies.</p>{% endif %}
-<h2>Accessible files, for students</h2>
+<h2>Accessible Files</h2>
 <ul class="downloads">
   {% if outputs.html %}<li><a href="/jobs/{{ job.id }}/files/html" download>Accessible HTML page</a>
     <span class="hint">One self-contained file. Upload it to Moodle as a File, or paste it into a Page. <a href="/jobs/{{ job.id }}/preview">Preview it in the browser</a>.</span></li>{% endif %}
   {% if outputs.pdf %}<li><a href="/jobs/{{ job.id }}/files/pdf" download>Tagged PDF (PDF/UA)</a>
     <span class="hint">Same content as the HTML, as a single-column tagged PDF.</span></li>{% endif %}
 </ul>
-<h2>Reports, for your records</h2>
+<h2>Reports</h2>
 <p>These three files are not for students. The check report shows the final text matches the original, the change log is the history of every change along the way, and the AI use log lists what was sent to an AI model.</p>
 <ul class="downloads">
   {% if outputs.report %}<li><a href="/jobs/{{ job.id }}/files/report" download>Content check report</a>
