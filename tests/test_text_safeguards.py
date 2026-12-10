@@ -464,3 +464,69 @@ def test_pictures_are_not_empty_tags_and_numbers_follow_tag_order(tmp_path):
     assert st["mcid_order_pages"] == [] and st["empty_tags"] == 0 and st["figures_with_alt"] == 2
     # the page looks exactly the same
     assert pymupdf.open(out)[0].get_pixmap(dpi=40).samples == pymupdf.open(raw)[0].get_pixmap(dpi=40).samples
+
+
+def test_heading_text_sits_in_the_heading_tag(tmp_path):
+    """Panorama reports a heading whose only content is one span (H > Span > one piece) as an empty tag."""
+    import pikepdf
+    import weasyprint
+    from pdfa11y import render, verify
+    html_str = '<html lang="en"><title>T</title><h1>Short title</h1><p>Body text.</p><h2>Part</h2><p>More.</p>'
+    raw = str(tmp_path / "raw.pdf")
+    weasyprint.HTML(string=html_str).write_pdf(raw, pdf_variant="pdf/ua-1")
+    assert verify.pdf_structure_check(raw)["empty_tags"] >= 2
+    path = str(tmp_path / "o.pdf")
+    render.render_pdf(html_str, path, "T")
+    assert verify.pdf_structure_check(path)["empty_tags"] == 0
+    pdf = pikepdf.open(path)
+    found = []
+
+    def walk(e):
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                walk(x)
+        elif isinstance(e, pikepdf.Dictionary) and "/S" in e:
+            if str(e.S) in ("/H1", "/H2"):
+                found.append(e)
+            elif "/K" in e:
+                walk(e.K)
+    walk(pdf.Root.StructTreeRoot.K)
+    assert len(found) == 2
+    for h in found:
+        kids = h.K if isinstance(h.K, pikepdf.Array) else [h.K]
+        assert all(isinstance(k, int) for k in kids) and "/Pg" in h
+
+
+def test_table_row_broken_across_pages_is_joined():
+    """The rest of a cell at the top of the next page, with the points column blank, joins the row above."""
+    from pdfa11y.extract_digital import _merge_split_tables
+    from pdfa11y.model import Block
+    a = Block("table", rows=[["What", "Points"], ["Quiz", "5"],
+                             ["<p>Project:</p><ul><li>Final submission on the Discussion</li></ul>", "28"]],
+              header_rows=1, page=2)
+    b = Block("table", rows=[["<p>Board (LSA 14), and the text.</p><p>Notes: more.</p>", ""], ["Total", "100%"]],
+              header_rows=0, page=3)
+    out = _merge_split_tables([a, b])
+    assert len(out) == 1 and len(out[0].rows) == 4
+    assert out[0].rows[2] == ["<p>Project:</p><ul><li>Final submission on the Discussion Board (LSA 14), and the "
+                              "text.</li></ul><p>Notes: more.</p>", "28"]
+    # a complete row followed by a row with a blank cell stays two rows
+    c = Block("table", rows=[["What", "Points"], ["Quiz.", "5"]], header_rows=1, page=2)
+    d = Block("table", rows=[["Extra credit", ""]], header_rows=0, page=3)
+    assert len(_merge_split_tables([c, d])[0].rows) == 3
+
+
+def test_html_table_headers_have_scope_and_stay_short():
+    from pdfa11y import render, verify
+    from pdfa11y.model import Document, Block
+    doc = Document(title="T", lang="en", blocks=[], source_kind="born-digital", source_name="t.pdf")
+    grid = Block("table", rows=[["A", "93-100", "A-", "90-92"], ["B", "83-86", "", ""]], header_rows=0)
+    grid.pair_headers = True
+    long = Block("table", rows=[["Assignment", "Points"], ["A very long description of the assignment " * 4, "10"],
+                                ["Quiz", "5"]], header_rows=1)
+    doc.blocks = [Block("heading", text="T", level=1), grid, long]
+    html_str = render.render_html(doc, {}, {})
+    rules = {i["rule"] for i in verify.lms_checks(html_str)}
+    assert "th-no-scope" not in rules and "th-too-long" not in rules
+    assert "<th></th>" not in html_str and '<th scope="row" id=' in html_str
+    assert {i["rule"] for i in verify.lms_checks('<table><tr><th>X</th></tr></table>')} >= {"th-no-scope"}

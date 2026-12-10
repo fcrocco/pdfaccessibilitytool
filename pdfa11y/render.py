@@ -7,6 +7,12 @@ from datetime import date
 
 from .model import Document
 
+ROW_HEADER_MAX = 120     # LMS checkers flag table header cells longer than this
+
+
+def _plain(h):
+    return html.unescape(re.sub(r"<[^>]+>", "", h or "")).strip()
+
 CSS = """
 :root { --ink:#1b1b1b; --muted:#4a4a4a; --accent:#0b5cad; --rule:#c9c9c9; --tint:#f3f6fa; --mark:#fff3a3; }
 * { box-sizing: border-box; }
@@ -293,10 +299,14 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                     cells = []
                     for ci, c in enumerate(r):
                         txt = _cell(r, ci, is_html, inline) if ci < len(r) else ""
-                        if ci % 2 == 0:
-                            cells.append(f'<th id="{tid}-{ri}-{ci}">{txt}</th>')
+                        if ci % 2 == 0 and not _plain(txt):
+                            cells.append("<td></td>")    # nothing to label: an empty header cell is an error
+                        elif ci % 2 == 0:
+                            cells.append(f'<th scope="row" id="{tid}-{ri}-{ci}">{txt}</th>')
                         else:
-                            cells.append(f'<td headers="{tid}-{ri}-{ci - 1}">{txt}</td>')
+                            lab = _cell(r, ci - 1, is_html, inline)
+                            hd = f' headers="{tid}-{ri}-{ci - 1}"' if _plain(lab) else ""
+                            cells.append(f'<td{hd}>{txt}</td>')
                     t.append("<tr>" + "".join(cells) + "</tr>")
                 t.append("</tbody></table></div>")
                 out.append("".join(t))
@@ -309,6 +319,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 if firsts and sum(not _numericish(c) for c in firsts) >= 0.8 * len(firsts) \
                         and rest and sum(_numericish(c) for c in rest) >= 0.6 * len(rest):
                     rowh = True
+            if rowh and any(len(_plain(r[0])) > ROW_HEADER_MAX for r in body_rows if r):
+                rowh = False        # LMS checkers fail header cells over 120 characters: long text is data, not a label
             for r in rows[b.header_rows:]:
                 cells = []
                 for j, c in enumerate(keep):
@@ -564,6 +576,7 @@ def _fix_tags(path):
     has_content(root)
     changed += _merge_line_spans(pdf)
     changed += _unwrap_single_child_groups(pdf)
+    changed += _heading_text_in_heading_tag(pdf)
     changed += _renumber_mcids_in_tag_order(pdf)
     if changed:
         pdf.save(path)
@@ -691,6 +704,68 @@ def _renumber_tags(pdf, page, new):
     root = pdf.Root.StructTreeRoot
     for x in (list(root.K) if isinstance(root.K, pikepdf.Array) else [root.K]):
         walk(x, None)
+
+
+_HEADINGS = {"/H1", "/H2", "/H3", "/H4", "/H5", "/H6"}
+
+
+def _heading_text_in_heading_tag(pdf) -> int:
+    """WeasyPrint puts a heading's text in a <Span> inside the <H1>..<H6> tag. YuJa Panorama reports a heading
+    whose only content is such a span holding one piece of text as "The tag is empty and contains no content"
+    (it matched every Panorama report we have). The heading's text goes directly into the heading tag, as
+    Word and Acrobat tag headings: the plain spans (no attributes of their own) are taken out and their
+    marked content is the heading's own. Nothing on the page changes. Returns how many headings changed."""
+    import pikepdf
+    root = pdf.Root.StructTreeRoot
+    sp_of = {p.objgen: int(p.StructParents) for p in pdf.pages if "/StructParents" in p}
+    tree = pikepdf.NumberTree(root.ParentTree) if "/ParentTree" in root else None
+    n = 0
+    seen = set()
+
+    def plain_span(x):
+        return (isinstance(x, pikepdf.Dictionary) and str(x.get("/S", "")) == "/Span"
+                and set(x.keys()) <= _PLAIN_SPAN_KEYS and "/K" in x
+                and all(isinstance(m, int) for m in (x.K if isinstance(x.K, pikepdf.Array) else [x.K])))
+
+    def visit(e, pg):
+        nonlocal n
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                visit(x, pg)
+            return
+        if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
+            return
+        try:
+            if e.objgen in seen:
+                return
+            seen.add(e.objgen)
+        except Exception:
+            pass
+        pg = e.get("/Pg", pg)
+        if "/K" not in e:
+            return
+        kids = list(e.K) if isinstance(e.K, pikepdf.Array) else [e.K]
+        if str(e.S) in _HEADINGS and kids and all(plain_span(x) for x in kids):
+            pages = {x.get("/Pg", pg).objgen for x in kids if x.get("/Pg", pg) is not None}
+            if len(pages) == 1:                      # MCIDs without an MCR need one page per tag
+                spg = kids[0].get("/Pg", pg)
+                mcids = [int(m) for x in kids for m in (x.K if isinstance(x.K, pikepdf.Array) else [x.K])]
+                e.K = pikepdf.Array(mcids)
+                if "/Pg" not in e or e.Pg.objgen != spg.objgen:
+                    e.Pg = spg
+                sp = sp_of.get(spg.objgen)
+                if tree is not None and sp is not None and sp in tree:
+                    arr = tree[sp]
+                    for m in mcids:
+                        if m < len(arr):
+                            arr[m] = e
+                n += 1
+            return
+        for x in kids:
+            visit(x, pg)
+
+    visit(root.K, None)
+    return n
 
 
 def _unwrap_single_child_groups(pdf) -> int:

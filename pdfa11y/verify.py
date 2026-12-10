@@ -69,7 +69,12 @@ def pdf_structure_check(pdf_path: str) -> dict:
         kids = (list(e.K) if isinstance(e.K, pikepdf.Array) else [e.K]) if "/K" in e else []
         # a grouping tag around one other tag and nothing else (WeasyPrint's wrapper around a picture)
         wrapper = s in ("/NonStruct", "/Span", "/Div") and len(kids) == 1 and _wraps_only_image(kids[0])
-        if (not content or wrapper) and s not in ("/TD", "/TH", "/TR") and "/Alt" not in e and "/ActualText" not in e:
+        # a heading whose only content is another tag holding one piece of text: YuJa Panorama reports it as
+        # empty (this matched every Panorama report we have); the heading should hold its text itself
+        lone = s in ("/H1", "/H2", "/H3", "/H4", "/H5", "/H6") and not any(isinstance(x, int) for x in kids) \
+            and _mcid_count(e) == 1
+        if (not content or wrapper or lone) and s not in ("/TD", "/TH", "/TR") and "/Alt" not in e \
+                and "/ActualText" not in e:
             empty += 1                  # what YuJa Panorama reports as "The tag is empty"
         return content
 
@@ -91,6 +96,19 @@ def mcid_order_pages(pdf) -> list:
     from .render import tag_order_mcids
     order = tag_order_mcids(pdf)
     return [i + 1 for i, p in enumerate(pdf.pages) if order.get(p.objgen, []) != sorted(order.get(p.objgen, []))]
+
+
+def _mcid_count(e) -> int:
+    import pikepdf
+    if isinstance(e, int):
+        return 1
+    if isinstance(e, pikepdf.Array):
+        return sum(_mcid_count(x) for x in e)
+    if isinstance(e, pikepdf.Dictionary):
+        if "/S" in e:
+            return _mcid_count(e.K) if "/K" in e else 0
+        return 1 if str(e.get("/Type", "")) == "/MCR" else 0
+    return 0
 
 
 def _wraps_only_image(e) -> bool:
@@ -294,6 +312,15 @@ def lms_checks(html_str: str) -> list:
     if long_alt:
         issues.append({"rule": "alt-too-long", "severity": "minor", "count": len(long_alt),
                        "message": "Alternative description longer than 120 characters"})
+    ths = re.findall(r"<th\b([^>]*)>(.*?)</th>", body, flags=re.S)
+    noscope = [t for a, t in ths if "scope=" not in a and H.unescape(re.sub("<[^>]+>", "", t)).strip()]
+    if noscope:
+        issues.append({"rule": "th-no-scope", "severity": "minor", "count": len(noscope),
+                       "message": "Table header does not have a scope"})
+    long_th = [t for a, t in ths if len(H.unescape(re.sub("<[^>]+>", "", t)).strip()) > 120]
+    if long_th:
+        issues.append({"rule": "th-too-long", "severity": "minor", "count": len(long_th),
+                       "message": "Table header is longer than 120 characters"})
     return issues
 
 
