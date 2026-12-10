@@ -19,10 +19,9 @@
 
 {% set ac = result.allowed_changes_check %}
 {% if ac %}
-<h3>Final check: every change is on the list of allowed accessibility changes</h3>
+<h3 id="accessibility-checklist">Accessibility Checklist</h3>
 <p>The tool may only make the changes below, each required by WCAG 2.1 AA, PDF/UA or the LMS accessibility checkers (except the optional fair use cover page). Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
-<table class="data">
-  <caption>What the tool is allowed to change, and how often it did in this document</caption>
+<table class="data" aria-labelledby="accessibility-checklist">
   <thead><tr><th scope="col">Change the tool may make</th><th scope="col">Required by</th><th scope="col">Rule</th><th scope="col">Times in this document</th></tr></thead>
   <tbody>
   {% for id, desc, src, req in allowed_list %}<tr><th scope="row">{{ desc }}</th><td>{{ src }}</td><td>{{ req }}</td><td>{{ '{:,}'.format(ac.counts.get(id, 0)) }}</td></tr>{% endfor %}
@@ -80,14 +79,14 @@
 </details>
 {% endif %}
 
-<h2>Accessibility checks</h2>
+<h2 id="remediated-checklist">Remediated Document Checklist</h2>
+<p id="remediated-checklist-desc">Checks run on the finished HTML page and PDF.</p>
 {% set axe = result.axe %}
 {% set ps = result.pdf_structure %}
 {% set lms = (result.lms or []) | rejectattr("rule", "equalto", "content-length") | list %}{# older results may still hold the dropped length note #}
 {% macro lms_row(rule, label, source) %}{% set f = lms | selectattr("rule", "equalto", rule) | first %}
     <tr><th scope="row">{{ label }}</th><td>{{ source }}</td><td>{% if f %}{{ f.severity | capitalize }}: {{ f.count }} found{% else %}No problems{% endif %}</td></tr>{% endmacro %}
-<table class="data">
-  <caption>Checks run on the finished HTML page and PDF</caption>
+<table class="data" aria-labelledby="remediated-checklist" aria-describedby="remediated-checklist-desc">
   <thead><tr><th scope="col">What is checked</th><th scope="col">Required by</th><th scope="col">Result</th></tr></thead>
   <tbody>
     <tr><th scope="row">Accessibility rules on the HTML page (axe-core)</th><td>WCAG 2.1 A and AA</td>
