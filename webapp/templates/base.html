@@ -31,7 +31,7 @@
 {% if message %}<div class="notice" role="status"><p>{{ message }}</p></div>{% endif %}
 {% if errors %}
 <div class="error-summary" role="alert" aria-labelledby="error-summary-title" tabindex="-1" id="error-summary">
-  <h2 id="error-summary-title">There {{ 'is a problem' if errors|length == 1 else 'are ' ~ errors|length ~ ' problems' }}</h2>
+  <h2 id="error-summary-title">There {{ 'Is a Problem' if errors|length == 1 else 'Are ' ~ errors|length ~ ' Problems' }}</h2>
   <ul>{% for field, msg in errors %}<li><a href="#{{ field }}">{{ msg }}</a></li>{% endfor %}</ul>
 </div>
 {% endif %}

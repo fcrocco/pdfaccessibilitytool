@@ -79,7 +79,7 @@ def test_full_flow_upload_review_rebuild_download(app_env):
     assert r.status_code == 400 and 'href="#alt_0"' in r.text
 
     # downloads are drafts until the review is done
-    assert "These are drafts" in client.get(f"/jobs/{job_id}/download").text
+    assert "These Are Drafts" in client.get(f"/jobs/{job_id}/download").text
 
     r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
                     data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "approved_0": "1"})
@@ -105,13 +105,13 @@ def test_full_flow_upload_review_rebuild_download(app_env):
     r = client.get(f"/jobs/{job_id}/files/changelog")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert r.headers["content-disposition"] == "attachment; filename*=UTF-8''handout%20-%20change%20log.html"
-    assert '<html lang="en">' in r.text and "<h1>Change log: handout.pdf</h1>" in r.text
-    assert "Gray placeholder box" in r.text and "remediation run 2" in r.text
+    assert '<html lang="en">' in r.text and "<h1>Change Log: handout.pdf</h1>" in r.text
+    assert "Gray placeholder box" in r.text and "Remediation Run 2" in r.text
     assert "not the content check report" in r.text
     r = client.get(f"/jobs/{job_id}/files/ai-log")
     assert r.status_code == 200
     assert r.headers["content-disposition"].endswith("handout%20-%20AI%20use%20log.html")
-    assert "<h1>AI use log: handout.pdf</h1>" in r.text and "Nothing from this document was sent" in r.text
+    assert "<h1>AI Use Log: handout.pdf</h1>" in r.text and "Nothing from this document was sent" in r.text
     assert f"/jobs/{job_id}/files/ai-log" in dl
     for view in ("report", "changes", "ai-log"):  # each report can also be read in the browser
         assert f'href="/jobs/{job_id}/{view}">Read it in the browser' in dl
@@ -225,7 +225,7 @@ def test_approve_all(app_env):
 
     # an image with no alt text is never approved by "Approve all"
     page = client.get(f"/jobs/{job_id}/review/approve-all").text
-    assert "still need alt text" in page and "Yes, approve" not in page
+    assert "Still Need Alt Text" in page and "Yes, approve" not in page
     client.post(f"/jobs/{job_id}/review/approve-all", data={"csrf": tok})
     assert webapp.jobs.load_review(job_id)["alts"][key]["approved"] is False
 

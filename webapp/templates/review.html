@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf_field, review_title %}
 {% block content %}
-<h1>{{ review_title(status) }}: {{ job.original_name }}</h1>
+<h1>{{ review_title(status) | titlecase }}: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
 {% if busy %}
 <div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back to review.</p></div>
@@ -60,7 +60,7 @@
   {% endif %}
 
   {% if status.scanned %}
-  <h2 id="ocr-heading">Proofread the scanned text</h2>
+  <h2 id="ocr-heading">Proofread the Scanned Text</h2>
   <p>This is a scan, so its words were read from pictures of the pages by text recognition (OCR). OCR sometimes misreads a word, and a misread would reach students and screen readers as if the author wrote it. The tool can't tell a misread from the real text on its own, so a person confirms it before the files count as final.</p>
   <p>These words aren't in the dictionary and may be misreads. Compare each one with the original page. If it's wrong, type what is printed; leave the box empty if it's right. Only restore what's printed: the content rule doesn't allow rewording or fixing the author's spelling.</p>
   {% set fixes = review.fixes or {} %}
@@ -85,7 +85,7 @@
   {% endif %}
   <input type="hidden" name="suspect_count" value="{{ suspects|length }}">
 
-  <h3 id="auto-heading">Corrections the tool made on its own</h3>
+  <h3 id="auto-heading">Corrections the Tool Made on Its Own</h3>
   {% if auto_fixes %}
   <p>Where OCR produced a non-word that one look-alike character away is a real word (for example “rnay” for “may”), the tool put in the real word. Check each one against the page. If the page really prints what OCR read, such as an old spelling or a name, tick <strong>Undo</strong> so the author's spelling is kept.</p>
   <table class="data">

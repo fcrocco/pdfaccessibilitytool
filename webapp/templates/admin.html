@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf_field, text_field %}
 {% block content %}
-<h1>Admin: accounts and usage</h1>
+<h1>Admin: Accounts and Usage</h1>
 <p>Administrators manage accounts and see how much the tool is used. They can't open other people's documents.</p>
 
-<h2>Right now</h2>
+<h2>Right Now</h2>
 <ul>
   <li>Waiting in line: {{ queue.get('queued', 0) }}</li>
   <li>Being remediated: {{ queue.get('running', 0) }} (up to {{ settings.workers }} at a time; up to {{ settings.ai_workers }} at a time using AI)</li>
@@ -38,7 +38,7 @@
   </tbody>
 </table>
 
-<h2>Add an account</h2>
+<h2>Add an Account</h2>
 {% if settings.auth_mode == 'sso' %}
 <p>{% if settings.sso_auto_create %}Anyone the university's sign-on lets in gets an account the first time they visit, so you only need this to set someone up in advance (for example as an admin).{% else %}Only people with an account here can use the tool. Add them by their university user name.{% endif %}</p>
 {% else %}

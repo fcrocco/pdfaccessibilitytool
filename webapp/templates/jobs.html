@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import job_table %}
 {% block content %}
-<h1>All documents{% if selected_label %}: {{ selected_label }}{% endif %}</h1>
+<h1>All Documents{% if selected_label %}: {{ selected_label }}{% endif %}</h1>
 {% if folders or no_folder %}
 <form method="get" action="/jobs" class="filter">
   <label for="folder-filter">Show documents in</label>

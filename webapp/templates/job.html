@@ -14,7 +14,7 @@
 
 {% if job.status in ('queued', 'running') %}
   <div class="panel">
-    <h2>{{ status_label(job) if job.run_no else ('Waiting in line' if job.status == 'queued' else 'Remediating now') }}</h2>
+    <h2>{{ (status_label(job) if job.run_no else ('Waiting in line' if job.status == 'queued' else 'Remediating now')) | titlecase }}</h2>
     {% if job.status == 'queued' and position %}<p>Position in line: {{ position }}.</p>{% endif %}
     {% if job.run_no %}
     <p>Your review is saved. Some of your changes (for example approving an equation) change the finished file, so the tool is building it again with them. Rebuilds go ahead of your new uploads in the line.</p>
@@ -27,7 +27,7 @@
   </div>
 {% elif job.status == 'failed' %}
   <div class="panel panel-error">
-    <h2>Remediation failed</h2>
+    <h2>Remediation Failed</h2>
     <p>The tool couldn't finish this document. You can try again; if it fails again, send the details below to whoever maintains the tool.</p>
     <details><summary>Technical details</summary><pre>{{ job.error }}</pre></details>
     <form method="post" action="/jobs/{{ job.id }}/retry">{{ csrf_field(csrf) }}<button class="button" type="submit">Try again</button></form>
@@ -35,7 +35,7 @@
 {% endif %}
 
 {% if result and status %}
-  <h2>Next steps</h2>
+  <h2>Next Steps</h2>
   <ol class="steps">
     <li class="{{ 'done' if status.complete else 'todo' }}">
       <a href="/jobs/{{ job.id }}/review">{{ review_title(status) }}</a>
@@ -50,7 +50,7 @@
       <span class="step-state">{{ 'Final' if status.complete else 'Drafts until the review is done' }}</span></li>
   </ol>
 
-  <h2>What the tool found and fixed</h2>
+  <h2>What the Tool Found and Fixed</h2>
   {% set before = result.before.issues %}
   {% if before %}
   <table class="data">
@@ -68,14 +68,14 @@
   <p>The audit found no problems in the original PDF.</p>
   {% endif %}
   {% if result.notes %}
-  <h3>Changes made</h3>
+  <h3>Changes Made</h3>
   <ul>{% for n in result.notes %}<li>{{ n }}</li>{% endfor %}</ul>
   {% endif %}
   <p><a href="/jobs/{{ job.id }}/ai-log">See what, if anything, was sent to an AI model</a></p>
 {% endif %}
 <p><a href="/jobs/{{ job.id }}/changes">Change log: every change made to this document</a></p>
 
-<h2>Fair use cover page</h2>
+<h2>Fair Use Cover Page</h2>
 <form method="post" action="/jobs/{{ job.id }}/notice" class="stack">
   {{ csrf_field(csrf) }}
   <p>An optional first page, “About this accessible copy”, saying the author's text is unchanged, the copy is for students enrolled in this course only, and citing fair use (17 U.S.C. § 107) and § 121. {{ 'This document has one.' if notice else 'This document has none.' }} Changing it rebuilds the files.</p>
