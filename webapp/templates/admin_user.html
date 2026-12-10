@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf_field %}
 {% block content %}
-<h1>Manage account: {{ account.display_name or account.username }}</h1>
+<h1>Manage Account: {{ account.display_name or account.username }}</h1>
 <p><a href="/admin">Back to all accounts</a></p>
 {% if new_password %}
 <div class="notice" role="status">
@@ -37,7 +37,7 @@
 </div>
 {% if not account.blocked and not mine %}<p class="hint">Turning off sign-in keeps the account and its documents (they are still deleted after {{ settings.retention_days }} days) but stops the person from using the tool.</p>{% endif %}
 
-<h2>Remove this account</h2>
+<h2>Remove This Account</h2>
 {% if mine %}
 <p>You can't remove your own account. Ask another administrator.</p>
 {% elif last_admin %}

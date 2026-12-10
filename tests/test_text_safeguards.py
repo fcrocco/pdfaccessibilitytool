@@ -88,9 +88,9 @@ def test_content_check_differences_keep_files_as_drafts(app_env):
     st = lambda: webapp.jobs.review_status(webapp.db.get(job_id), webapp.jobs.load_result(webapp.db.get(job_id)),
                                            webapp.jobs.load_review(job_id))
     assert not st()["complete"] and st()["content_pending"]
-    assert "These are drafts" in client.get(f"/jobs/{job_id}/download").text
+    assert "These Are Drafts" in client.get(f"/jobs/{job_id}/download").text
     page = client.get(f"/jobs/{job_id}/report").text
-    assert "Check these differences before using the files" in page and "words are unchanged" in page
+    assert "Check These Differences Before Using the Files" in page and "words are unchanged" in page
 
     # a person confirms, for this version only
     r = client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": tok, "confirmed": "1"}, follow_redirects=False)
@@ -116,7 +116,7 @@ def test_review_lists_automatic_ocr_corrections_and_undo(app_env):
                             {"category": "OCR cleanup (specks, look-alike characters)", "before": ".", "after": ""}]
     _edit_result(webapp, job_id, as_scan)
     page = client.get(f"/jobs/{job_id}/review").text
-    assert "Corrections the tool made on its own" in page and "Automatic corrections (1)" in page
+    assert "Corrections the Tool Made on Its Own" in page and "Automatic corrections (1)" in page
     assert re.search(r'<th scope="row" id="ab_0">rnan</th>\s*<td id="aa_0">man</td>\s*<td>2</td>', page)
 
     tok = csrf(client)
@@ -296,7 +296,7 @@ def test_cover_page_toggle_and_change_log(app_env):
     run = next(e for e in events if e["event"] == "run")
     assert run["text_unchanged"] and run["only_allowed_changes"] and run["attribution_kept"]
     log = client.get(f"/jobs/{job_id}/changes").text
-    assert "remediation run 1" in log and "Image 1: alt text changed" in log and "deleted with the document" in log
+    assert "Remediation Run 1" in log and "Image 1: alt text changed" in log and "deleted with the document" in log
     # the log is deleted with the document
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
     assert not os.path.exists(webapp.jobs.job_dir(job_id))

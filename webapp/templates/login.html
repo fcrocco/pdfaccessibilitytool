@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf_field, text_field %}
 {% block content %}
-<h1>Sign in</h1>
+<h1>Sign In</h1>
 <p>Sign in with the name and password the tool's administrator gave you. The first time, you'll be asked to choose your own password.</p>
 {% set form = form or {} %}
 <form method="post" action="/login" class="stack" novalidate>

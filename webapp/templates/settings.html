@@ -3,11 +3,11 @@
 {% macro ferr(name) -%}{% set e = (errors | selectattr(0, 'equalto', name) | list) %}{% if e %}<p class="field-error" id="{{ name }}-error"><span class="visually-hidden">Error:</span> {{ e[0][1] }}</p>{% endif %}{%- endmacro %}
 {% macro invalid(name) -%}{% if (errors | selectattr(0, 'equalto', name) | list) %}aria-invalid="true"{% endif %}{%- endmacro %}
 {% block content %}
-<h1>AI settings</h1>
+<h1>AI Settings</h1>
 <p>Only the alt-text step can use AI. Here you choose which AI service drafts alt text. Choosing one doesn't turn AI on for every document: each upload still has its own switch, and it starts off.</p>
 
 <div class="panel">
-  <h2>Right now</h2>
+  <h2>Right Now</h2>
   <p>{% if ai_available %}AI alt text is <strong>available</strong>, using {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}{% if ai.base_url %} at {{ ai.base_url }}{% endif %}.{% else %}AI alt text is <strong>not available</strong>: no AI service is set up.{% endif %}
   {% if using_env and ai_available %}This comes from the server's settings file (.env).{% endif %}</p>
 </div>

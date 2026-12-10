@@ -2,10 +2,10 @@
 {% from "_macros.html" import csrf_field %}
 {% block content %}
 {% set cc = result.content_check %}{% set pt = result.pdf_text_check %}
-<h1>Check report: {{ job.original_name }}</h1>
+<h1>Check Report: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/report">Download this report as a file</a></p>
 
-<h2>Content check: is the text unchanged?</h2>
+<h2 id="content-check">Content Check</h2>
 <p>The remediated copy must carry the original's text unchanged. Text may be added or replaced only where an accessibility requirement needs it (alt text, image descriptions, table captions, descriptive link names, navigation). The check compares every word and punctuation mark, capitalization included{% if result.kind == 'scanned' %}, against the text read from the page images{% endif %}.</p>
 <table class="data">
   <caption>Content check results</caption>
@@ -16,11 +16,38 @@
   </tbody>
 </table>
 <p>{{ '{:,}'.format(cc.original_tokens) }} words and marks compared.</p>
+{% if cc.allowed_differences %}
+<table class="data">
+  <caption>Differences that are allowed (page layout or accessibility changes, not the author's words)</caption>
+  <thead><tr><th scope="col">Difference</th><th scope="col">Times in this document</th></tr></thead>
+  <tbody>
+  {% for k, v in cc.allowed_differences.items() %}<tr><th scope="row">{{ k }}</th><td>{{ '{:,}'.format(v) }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if cc.unexplained %}
+<h3>Unexplained Differences (These Fail the Check)</h3>
+<ul>{% for u in cc.unexplained %}<li>{{ u.type }}: “{{ u.token }}”. Context: {{ u.context }}</li>{% endfor %}</ul>
+{% endif %}
+
+{% if result.dispositions %}
+<h3>Text Left Out Because It Is Page Layout, Not Content ({{ result.dispositions|length }})</h3>
+<details><summary>Show what was left out, page by page</summary>
+<ul>{% for d in result.dispositions %}<li>{% if d.page %}Page {{ d.page }}, {% endif %}{{ d.category }}: “{{ d.text }}”</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% if result.kind == 'scanned' and result.corrections %}
+<h3 id="corrections">OCR Corrections to Spot-Check Against the Page ({{ result.corrections|length }})</h3>
+<details><summary>Show every correction with its before and after</summary>
+<ul>{% for c in result.corrections %}<li>{{ c.category }}: “{{ c.before }}” → “{{ c.after }}”</li>{% endfor %}</ul>
+</details>
+{% endif %}
 
 {% set ac = result.allowed_changes_check %}
 {% if ac %}
-<h3 id="accessibility-checklist">Accessibility Checklist</h3>
-<p>The tool may only make the changes below, each required by WCAG 2.1 AA, PDF/UA, or the LMS accessibility checkers (except the optional fair use cover page). Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
+<h2 id="accessibility-checklist">Accessibility Checklist</h2>
+<p>The tool may only make the changes below. Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
 <table class="data" aria-labelledby="accessibility-checklist">
   <thead><tr><th scope="col">Change the tool may make</th><th scope="col">Required by</th><th scope="col">Rule</th><th scope="col">Times in this document</th></tr></thead>
   <tbody>
@@ -30,17 +57,13 @@
 {% set at = result.attribution_check %}
 {% set viol = (ac.violations or []) + ((at.violations or []) if at else []) %}
 {% if viol %}
-<h3>Changes that are not on the list (these fail the check)</h3>
+<h3>Changes That Are Not on the List (These Fail the Check)</h3>
 <ul>{% for v in viol %}<li>{{ v.what }}: “{{ v.text }}”</li>{% endfor %}</ul>
 {% endif %}
 {% endif %}
-{% if cc.unexplained %}
-<h3>Unexplained differences (these fail the check)</h3>
-<ul>{% for u in cc.unexplained %}<li>{{ u.type }}: “{{ u.token }}”. Context: {{ u.context }}</li>{% endfor %}</ul>
-{% endif %}
 {% if not status.content_ok %}
 <div class="panel panel-warn">
-  <h3>Check these differences before using the files</h3>
+  <h3>Check These Differences Before Using the Files</h3>
   {% if not status.allowed_ok %}
   <p>The tool made a change that is not on the list of allowed accessibility changes. That is a problem in the tool, not in your document, so it can't be confirmed away: these files stay drafts. Please report it with this page so it can be fixed.</p>
   {% elif status.diffs_confirmed %}
@@ -56,19 +79,6 @@
   {% endif %}
 </div>
 {% endif %}
-{% if result.dispositions %}
-<h3>Text left out because it is page layout, not content ({{ result.dispositions|length }})</h3>
-<details><summary>Show what was left out, page by page</summary>
-<ul>{% for d in result.dispositions %}<li>{% if d.page %}Page {{ d.page }}, {% endif %}{{ d.category }}: “{{ d.text }}”</li>{% endfor %}</ul>
-</details>
-{% endif %}
-{% if result.kind == 'scanned' and result.corrections %}
-<h3 id="corrections">OCR corrections to spot-check against the page ({{ result.corrections|length }})</h3>
-<details><summary>Show every correction with its before and after</summary>
-<ul>{% for c in result.corrections %}<li>{{ c.category }}: “{{ c.before }}” → “{{ c.after }}”</li>{% endfor %}</ul>
-</details>
-{% endif %}
-
 <h2 id="remediated-checklist">Remediated Document Checklist</h2>
 <p id="remediated-checklist-desc">Checks run on the finished HTML page and PDF.</p>
 {% set axe = result.axe %}
@@ -80,8 +90,7 @@
   <thead><tr><th scope="col">What is checked</th><th scope="col">Required by</th><th scope="col">Result</th></tr></thead>
   <tbody>
     <tr><th scope="row">Text matches the original word for word</th><td>Copyright law (fair use)</td>
-      <td>{% if cc.identical %}Passed{% else %}Failed: {{ cc.unexplained_count }} unexplained difference{{ '' if cc.unexplained_count == 1 else 's' }}{% endif %} ({{ '{:,}'.format(cc.original_tokens) }} words and marks compared){% if cc.allowed_differences %}. Allowed differences:
-        <ul>{% for k, v in cc.allowed_differences.items() %}<li>{{ k }}: {{ '{:,}'.format(v) }}</li>{% endfor %}</ul>{% endif %}</td></tr>
+      <td>{% if cc.identical %}Passed{% else %}Failed: {{ cc.unexplained_count }} unexplained difference{{ '' if cc.unexplained_count == 1 else 's' }}{% endif %}. <a href="#content-check">See the content check</a>.</td></tr>
     <tr><th scope="row">Accessibility rules on the HTML page (axe-core)</th><td>WCAG 2.1 A and AA</td>
       <td>{% if axe.error is defined %}Could not run: {{ axe.error[:200] }}{% else %}{{ axe.violations|length }} violation{{ '' if axe.violations|length == 1 else 's' }}{% endif %}</td></tr>
     {% if axe.reflow is defined %}<tr><th scope="row">Reflow at phone width (320 pixels)</th><td>WCAG 1.4.10</td>
@@ -114,11 +123,11 @@
   </tbody>
 </table>
 {% if axe.violations %}
-<h3>Accessibility violations</h3>
+<h3>Accessibility Violations</h3>
 <ul>{% for v in axe.violations %}<li>{{ v.help }} ({{ v.impact }}, {{ v.nodes }} element{{ '' if v.nodes == 1 else 's' }})</li>{% endfor %}</ul>
 {% endif %}
 
-<h2>What still needs a person</h2>
+<h2>Manual Review Required</h2>
 <ul>
   {% if status.alts_total %}<li>Whether each image's alt text is accurate: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>{% endif %}
   {% if not status.content_ok %}<li>Whether the differences the content check found change the author's words: {{ 'confirmed unchanged' if status.diffs_confirmed else 'not yet checked' }}.</li>{% endif %}

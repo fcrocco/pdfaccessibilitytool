@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Change log: {{ job.original_name }}</h1>
+<h1>Change Log: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/changelog" download>Download the change log</a></p>
 <p>Every change made to this document, by the tool or by a reviewer, newest last.{% if delete_on %} This log is deleted with the document's files on {{ delete_on | day }}.{% endif %}</p>
 {% if not entries %}<p>Nothing has been logged yet.</p>{% endif %}

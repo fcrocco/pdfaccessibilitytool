@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>About this tool</h1>
+<h1>About This Tool</h1>
 <p>This pilot finds and fixes accessibility problems in course PDFs to meet WCAG 2.1 Level AA, then checks its own work. It produces an accessible HTML page and a tagged PDF.</p>
-<h2>What happens to an uploaded file</h2>
+<h2>What Happens to an Uploaded File</h2>
 <ul>
   <li>Text extraction, OCR, tagging, tables, headings, and every check run on this server.</li>
   {% if settings.multi_user %}<li>Only you can open the documents you upload, their change logs, and their downloads. The tool's administrators see how many documents each account has, not the documents themselves.</li>
   {% endif %}<li>Files are deleted automatically {{ settings.retention_days }} days after upload, together with the document's change log (a record of every change the tool and reviewers made). You can delete a document sooner from its page.</li>
   <li><strong>AI:</strong> {% if ai_available %}this server can draft alt text with {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}{% if ai.base_url %} at {{ ai.base_url }}{% endif %}. It's off for every document unless the uploader turns it on. When on, only each image and the text near it are sent, and every request is listed on the document's "AI use" page.{% else %}turned off on this server. Nothing is sent to an AI model; staff write alt text on the review screen.{% endif %}</li>
 </ul>
-<h2>The content rule</h2>
+<h2>The Content Rule</h2>
 <p>A remediated copy carries the original's text unchanged. Text is added or replaced only where an accessibility requirement needs it, and every run checks this word for word. Title, author, and copyright or permission notices are always kept, in the text and in the file's details.</p>
 <h2>Limits</h2>
 <ul>
@@ -17,6 +17,6 @@
   <li>Output is reflowed into one column. Content and order are kept, but it isn't a copy of the original page design.</li>
   <li>Math within sentences stays as text; display equations become MathML.</li>
 </ul>
-<h2>Copyright and licensed materials</h2>
+<h2>Copyright and Licensed Materials</h2>
 <p>Post remediated copies only to the enrolled students of the course, and keep the original copyright notice. For library-licensed readings, check the license before allowing AI alt text.</p>
 {% endblock %}

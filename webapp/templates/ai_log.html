@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>AI use: {{ job.original_name }}</h1>
+<h1>AI Use: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/ai-log" download>Download the AI use log</a></p>
 <p>Only the alt-text step can use AI. This page lists every request this document sent, with the exact text that went with each image.</p>
 {% include "_ai_log_entries.html" %}

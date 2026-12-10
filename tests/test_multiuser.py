@@ -154,7 +154,7 @@ def test_documents_are_private(local_env):
     key = re.search(r'name="key_0" value="([^"]+)"', alice.get(f"/jobs/{jid}/review").text).group(1)
     alice.post(f"/jobs/{jid}/review", data={"csrf": t, "key_0": key, "alt_0": "A gray box"})
     log = alice.get(f"/jobs/{jid}/changes").text
-    assert "review by Alice" in log and "by Alice" in log
+    assert "Review by Alice" in log and "by Alice" in log
     u = webapp.users.by_name("alice")
     assert u["uploads_total"] == 1 and u["runs_total"] == 1
     # only admins change the AI settings; everyone can read them

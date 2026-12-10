@@ -50,7 +50,7 @@ def _allowed_table(ac):
            "<table aria-labelledby='accessibility-checklist'><thead><tr><th scope='col'>Change the tool may make</th>"
            f"<th scope='col'>Required by</th><th scope='col'>Rule</th><th scope='col'>Times in this document</th></tr></thead><tbody>{rows}</tbody></table>")
     if viol:
-        out += "<h3>Changes not on the list</h3><ul>" + "".join(
+        out += "<h3>Changes Not on the List</h3><ul>" + "".join(
             f"<li>{html.escape(v['what'])}: “{html.escape(v['text'])}”</li>" for v in viol) + "</ul>"
     return out
 
@@ -62,7 +62,7 @@ def _attribution(at):
             f"Author: {html.escape(at['author'])}." if at.get("author") else "",
             ("Copyright and permission notices kept: " + "; ".join(f"“{html.escape(n)}”" for n in at["notices"]) + ".")
             if at.get("notices") else ""]
-    out = (f"<h3>Attribution: title, author, and copyright notices</h3><p><strong>{'Kept unchanged.' if at['ok'] else 'Failed.'}"
+    out = (f"<h3>Attribution: Title, Author, and Copyright Notices</h3><p><strong>{'Kept unchanged.' if at['ok'] else 'Failed.'}"
            f"</strong> {' '.join(b for b in bits if b)}</p>")
     if at.get("violations"):
         out += "<ul>" + "".join(f"<li>{html.escape(v['what'])}: “{html.escape(v['text'])}”</li>" for v in at["violations"]) + "</ul>"
@@ -87,17 +87,17 @@ def build(results, out_path):
         addl = "".join(f"<li>{html.escape(k)}: {v}</li>" for k, v in add.items() if v)
         sec = [f"<h2>{html.escape(LABELS.get(name, name))}</h2>",
                f"<p><strong>Result:</strong> {'the remediated text matches the original word for word, apart from the accessibility changes listed below.' if ok else 'differences found — see below.'}</p>",
-               f"<h3>Accessibility additions and replacements</h3><ul>{addl}</ul>",
+               f"<h3>Accessibility Additions and Replacements</h3><ul>{addl}</ul>",
                _allowed_table(ac), _attribution(at),
-               f"<h3>Differences that are not content</h3><ul>{allowed}</ul>"]
+               f"<h3>Differences That Are Not Content</h3><ul>{allowed}</ul>"]
         if cc["unexplained"]:
-            sec.append("<h3>Unexplained differences</h3><ul>" + "".join(
+            sec.append("<h3>Unexplained Differences</h3><ul>" + "".join(
                 f"<li>{html.escape(u['type'])}: “{html.escape(u['token'])}” — {html.escape(u['context'])}</li>" for u in cc["unexplained"]) + "</ul>")
         if r.get("kind") == "scanned":
             corr = defaultdict(list)
             for c in r.get("corrections", []):
                 corr[c["category"]].append(c)
-            sec.append("<h3>OCR corrections to review against the page images</h3>"
+            sec.append("<h3>OCR Corrections to Review Against the Page Images</h3>"
                        "<p>For a scan, “the original” is the text the OCR read from the page. Each change below "
                        "restores what is printed; please spot-check them.</p>")
             for cat, items in corr.items():
@@ -111,13 +111,13 @@ def build(results, out_path):
         for d in r.get("dispositions", []):
             disp[d["category"]].append(d)
         if disp:
-            sec.append("<h3>Text left out because it is page layout, not content</h3>")
+            sec.append("<h3>Text Left Out Because It Is Page Layout, Not Content</h3>")
         for cat, items in disp.items():
             sec.append(f"<details><summary>Removed — {html.escape(cat)} ({len(items)})</summary><ul>" + "".join(
                 f"<li>p. {d.get('page', '')}: {html.escape(d['text'])}</li>" for d in items) + "</ul></details>")
         sections.append("\n".join(sec))
-    heading = ("Content check report: " + LABELS.get(results[0][0], results[0][0])) if len(results) == 1 \
-        else "Content check report: remediated documents"
+    heading = ("Content Check Report: " + LABELS.get(results[0][0], results[0][0])) if len(results) == 1 \
+        else "Content Check Report: Remediated Documents"
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(heading)}</title>
 <style>body{{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;line-height:1.5;color:#1a1a1a}}

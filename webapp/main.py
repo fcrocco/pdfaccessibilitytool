@@ -22,6 +22,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import ai_settings, db, jobs, users, worker
+from .wording import title_case
 from .config import settings
 from pdfa11y.providers import _norm as _norm_provider, guess_where
 
@@ -71,6 +72,7 @@ def _fmt_time(ts):
 templates.env.filters["when"] = _fmt_time
 templates.env.filters["day"] = lambda ts: datetime.datetime.fromtimestamp(ts).strftime("%B %d, %Y").replace(" 0", " ") if ts else ""
 templates.env.filters["lower_first"] = lambda t: t[:1].lower() + t[1:] if t else t
+templates.env.filters["titlecase"] = title_case
 templates.env.filters["capitalize_first"] = lambda t: t[:1].upper() + t[1:] if t else t
 templates.env.globals["STATUS_LABELS"] = db.STATUS_LABELS
 templates.env.globals["status_label"] = db.status_label
@@ -99,7 +101,7 @@ def _secure(request) -> bool:
     return settings.cookie_secure or request.url.scheme == "https"
 
 
-def _plain_error(request, status, detail, title="Sign-in needed"):
+def _plain_error(request, status, detail, title="Sign-In Needed"):
     """An error page from the middleware, before any route runs."""
     request.state.user = None
     return templates.TemplateResponse(request, "error.html", {"title": title, "detail": detail, "code": status,
@@ -271,7 +273,7 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
                                "remediated. Upload this one when some of them have finished."))
     if errors:
         describe_config = ai_settings.describe
-        return page(request, "upload.html", status_code=400, title="Upload a PDF (error)",
+        return page(request, "upload.html", status_code=400, title="Upload a PDF (Error)",
                     ai_available=ai_available(), ai=describe_config(), errors=errors,
                     folders=db.courses(u["id"])[0],
                     form={"folder": folder, "folder_choice": folder_choice if not folder.strip() else NEW_FOLDER,
@@ -299,7 +301,7 @@ def job_list(request: Request, folder: str = "", course: str = ""):
     folder_list, no_folder = db.courses(uid)
     selected = (folder or course).strip()
     label = ("No folder" if selected == db.NO_COURSE else selected) if selected else ""
-    return page(request, "jobs.html", title=f"All documents{': ' + label if label else ''}",
+    return page(request, "jobs.html", title=f"All Documents{': ' + label if label else ''}",
                 jobs=db.all_jobs(uid, course=selected or None), folders=folder_list, no_folder=no_folder,
                 selected=selected, selected_label=label, NO_FOLDER=db.NO_COURSE)
 
@@ -354,7 +356,7 @@ def set_notice(request: Request, job_id: str, notice: str = Form(""), csrf: str 
 @app.get("/jobs/{job_id}/changes", response_class=HTMLResponse)
 def change_log(request: Request, job_id: str):
     job = get_job(request, job_id)
-    return page(request, "changes.html", title=f"Change log: {job['original_name']}", job=job,
+    return page(request, "changes.html", title=f"Change Log: {job['original_name']}", job=job,
                 entries=jobs.read_changes(job_id), delete_on=jobs.delete_on(job))
 
 
@@ -433,7 +435,7 @@ def review_page(request: Request, job_id: str):
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     review = jobs.load_review(job_id)
     status = jobs.review_status(job, result, review)
-    return page(request, "review.html", title=f"{_review_label(status)}: {job['original_name']}", job=job,
+    return page(request, "review.html", title=f"{title_case(_review_label(status))}: {job['original_name']}", job=job,
                 result=result, review=review, items=_review_items(job, result, review),
                 suspects=result.get("ocr_suspects") or [], status=status,
                 auto_fixes=_auto_corrections(result, review),
@@ -496,7 +498,7 @@ async def review_save(request: Request, job_id: str):
     if errors:
         status = jobs.review_status(job, result, review)
         return page(request, "review.html", status_code=400,
-                    title=f"{_review_label(status)} (errors): {job['original_name']}",
+                    title=f"{title_case(_review_label(status))} (Errors): {job['original_name']}",
                     job=job, result=result, review=review, items=_review_items(job, result, review),
                     suspects=result.get("ocr_suspects") or [], status=status,
                 auto_fixes=_auto_corrections(result, review),
@@ -533,7 +535,7 @@ def approve_all_confirm(request: Request, job_id: str):
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     review = jobs.load_review(job_id)
     will, skip = _approve_all_plan(review)
-    return page(request, "approve_all.html", title=f"Approve all images? {job['original_name']}", job=job,
+    return page(request, "approve_all.html", title=f"Approve All Images? {job['original_name']}", job=job,
                 will=will, skip=skip, n_ai=sum(1 for w in will if w["ai"]),
                 total=len(review["alts"]), busy=job["status"] in ("queued", "running"))
 
@@ -580,7 +582,7 @@ def report_page(request: Request, job_id: str):
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     from pdfa11y.allowed_changes import itemized
-    return page(request, "report.html", title=f"Check report: {job['original_name']}", job=job, result=result,
+    return page(request, "report.html", title=f"Check Report: {job['original_name']}", job=job, result=result,
                 allowed_list=itemized(),
                 status=jobs.review_status(job, result, jobs.load_review(job_id)))
 
@@ -623,7 +625,7 @@ def _ai_runs(job) -> list:
 def ai_log_page(request: Request, job_id: str):
     job = get_job(request, job_id)
     runs = _ai_runs(job)
-    return page(request, "ai_log.html", title=f"AI use: {job['original_name']}", job=job, runs=runs)
+    return page(request, "ai_log.html", title=f"AI Use: {job['original_name']}", job=job, runs=runs)
 
 
 @app.get("/jobs/{job_id}/download", response_class=HTMLResponse)
@@ -654,14 +656,14 @@ def _record_file(template: str, filename: str, job: dict, **ctx) -> Response:
 @app.get("/jobs/{job_id}/files/changelog")
 def download_change_log(request: Request, job_id: str):
     job = get_job(request, job_id)
-    return _record_file("changelog_file.html", "change log", job, heading="Change log",
+    return _record_file("changelog_file.html", "change log", job, heading="Change Log",
                         entries=jobs.read_changes(job_id))
 
 
 @app.get("/jobs/{job_id}/files/ai-log")
 def download_ai_log(request: Request, job_id: str):
     job = get_job(request, job_id)
-    return _record_file("ai_log_file.html", "AI use log", job, heading="AI use log", runs=_ai_runs(job))
+    return _record_file("ai_log_file.html", "AI use log", job, heading="AI Use Log", runs=_ai_runs(job))
 
 
 @app.get("/jobs/{job_id}/files/{label}")
@@ -688,7 +690,7 @@ def preview(request: Request, job_id: str):
 
 @app.get("/about", response_class=HTMLResponse)
 def about(request: Request):
-    return page(request, "about.html", title="About this tool", ai=ai_settings.describe(), ai_available=ai_available())
+    return page(request, "about.html", title="About This Tool", ai=ai_settings.describe(), ai_available=ai_available())
 
 
 # ---------------------------------------------------------------- AI settings
@@ -715,7 +717,7 @@ def _settings_page(request, status_code=200, errors=None, form=None, test=None):
     using_env = not ai_settings.saved()
     shown = cur or ai_settings.effective()
     legacy = _norm_provider(shown.get("provider", "")) == "anthropic"
-    return page(request, "settings.html", status_code=status_code, title="AI settings", errors=errors or [],
+    return page(request, "settings.html", status_code=status_code, title="AI Settings", errors=errors or [],
                 form=form or {"provider": _page_choice(shown), "model": cur.get("model", ""),
                               "base_url": ANTHROPIC_OPENAI_URL if legacy and cur else cur.get("base_url", "")},
                 key_hint=ai_settings.masked_key(cur), using_env=using_env, env_cfg=ai_settings.describe() if using_env else None,
@@ -792,7 +794,7 @@ def login_page(request: Request, next: str = "/"):
         return RedirectResponse("/", status_code=303)
     if getattr(request.state, "user", None):
         return RedirectResponse(_safe_next(next), status_code=303)
-    return page(request, "login.html", title="Sign in", errors=[], form={"next": _safe_next(next)})
+    return page(request, "login.html", title="Sign In", errors=[], form={"next": _safe_next(next)})
 
 
 @app.post("/login")
@@ -815,7 +817,7 @@ def login(request: Request, username: str = Form(""), password: str = Form(""), 
                 "blocked": "Your account has been turned off. Contact the tool's administrator."}.get(
                 why, "That sign-in name and password don't match. Check them and try again.")))
     if errors:
-        return page(request, "login.html", status_code=400, title="Sign in (error)", errors=errors,
+        return page(request, "login.html", status_code=400, title="Sign In (Error)", errors=errors,
                     form={"username": username, "next": _safe_next(next)})
     old = request.cookies.get(SESSION_COOKIE)
     users.end_session(old)
@@ -841,7 +843,7 @@ def logout(request: Request, csrf: str = Form("")):
 @app.get("/account", response_class=HTMLResponse)
 def account_page(request: Request):
     u = current_user(request)
-    return page(request, "account.html", title="Your account", account=u, waiting=db.waiting_count(u["id"]),
+    return page(request, "account.html", title="Your Account", account=u, waiting=db.waiting_count(u["id"]),
                 docs=len(db.all_jobs(u["id"], limit=100000)))
 
 
@@ -857,7 +859,7 @@ def account_prefs(request: Request, ai_default: str = Form(""), notice_default: 
 def password_page(request: Request):
     if settings.auth_mode != "local":
         return RedirectResponse("/account", status_code=303)
-    return page(request, "password.html", title="Change your password", errors=[], account=current_user(request))
+    return page(request, "password.html", title="Change Your Password", errors=[], account=current_user(request))
 
 
 @app.post("/account/password")
@@ -877,7 +879,7 @@ def password_change(request: Request, current: str = Form(""), new: str = Form("
     elif new == current:
         errors.append(("new", "Choose a new password that is different from the current one."))
     if errors:
-        return page(request, "password.html", status_code=400, title="Change your password (error)",
+        return page(request, "password.html", status_code=400, title="Change Your Password (Error)",
                     errors=errors, account=u)
     users.set_password(u["id"], new)           # also signs out every other browser
     token = users.start_session(u["id"])
@@ -892,7 +894,7 @@ def password_change(request: Request, current: str = Form(""), new: str = Form("
 def admin_page(request: Request):
     require_admin(request)
     q = db.queue_summary()
-    return page(request, "admin.html", title="Admin: accounts and usage", accounts=users.all_users(), queue=q,
+    return page(request, "admin.html", title="Admin: Accounts and Usage", accounts=users.all_users(), queue=q,
                 errors=[], form={}, new_password=None)
 
 
@@ -913,7 +915,7 @@ def admin_add_user(request: Request, username: str = Form(""), display_name: str
         pw = users.temporary_password() if settings.auth_mode == "local" else None
         created = users.create(name, display_name, email, is_admin=bool(is_admin), password=pw)
     status = 400 if errors else 200
-    return page(request, "admin.html", status_code=status, title="Admin: accounts and usage" + (" (error)" if errors else ""),
+    return page(request, "admin.html", status_code=status, title="Admin: Accounts and Usage" + (" (Error)" if errors else ""),
                 accounts=users.all_users(), queue=db.queue_summary(), errors=errors,
                 form={} if created else {"username": username, "display_name": display_name, "email": email,
                                          "is_admin": is_admin},
@@ -932,7 +934,7 @@ def _target(request, user_id: int):
 def admin_user_page(request: Request, user_id: int):
     me, u = _target(request, user_id)
     acct = next((a for a in users.all_users() if a["id"] == u["id"]), u)
-    return page(request, "admin_user.html", title=f"Manage account: {u['name']}", account=acct, me=me, errors=[],
+    return page(request, "admin_user.html", title=f"Manage Account: {u['name']}", account=acct, me=me, errors=[],
                 new_password=None, last_admin=u["is_admin"] and users.admin_count() <= 1)
 
 
@@ -966,7 +968,7 @@ def admin_user_action(request: Request, user_id: int, action: str = Form(""), co
     if errors or new_password:
         acct = next((a for a in users.all_users() if a["id"] == u["id"]), u)
         return page(request, "admin_user.html", status_code=400 if errors else 200,
-                    title=f"Manage account{' (error)' if errors else ''}: {u['name']}", account=acct, me=me,
+                    title=f"Manage Account{' (Error)' if errors else ''}: {u['name']}", account=acct, me=me,
                     errors=errors, new_password=new_password, last_admin=last_admin)
     return RedirectResponse(f"/admin/users/{u['id']}?msg=account_saved", status_code=303)
 
@@ -983,5 +985,5 @@ async def http_error(request: Request, exc: StarletteHTTPException):
     if not hasattr(request.state, "csrf"):
         request.state.csrf = ""
     detail = "That page doesn't exist." if exc.status_code == 404 and exc.detail == "Not Found" else exc.detail
-    return page(request, "error.html", status_code=exc.status_code, title="Something went wrong",
+    return page(request, "error.html", status_code=exc.status_code, title="Something Went Wrong",
                 detail=detail, code=exc.status_code)

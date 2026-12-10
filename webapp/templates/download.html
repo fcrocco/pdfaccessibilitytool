@@ -5,7 +5,7 @@
 <p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
 {% if not status.complete %}
 <div class="panel panel-warn">
-  <h2>These are drafts</h2>
+  <h2>These Are Drafts</h2>
   <p>The review isn't finished: {{ review_left(status) | lower_first }}. Don't post these files for students until the <a href="/jobs/{{ job.id }}/review">review</a> is done.</p>
 </div>
 {% else %}
