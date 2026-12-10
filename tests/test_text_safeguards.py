@@ -429,3 +429,10 @@ def test_wrapped_cell_lines_become_one_tag(tmp_path):
         return out
     kids = spans(pdf.Root.StructTreeRoot.K, [])
     assert len(kids) == 1 and len(kids[0].K) >= 2        # one span holding every line of the cell
+
+
+def test_lms_checks_do_not_flag_length():
+    """A reading's length can't change without changing the author's text, so it isn't flagged."""
+    from pdfa11y import verify
+    html = "<main><p>" + "word " * 9000 + "</p></main>"
+    assert verify.lms_checks(html) == []

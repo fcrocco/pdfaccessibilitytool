@@ -94,8 +94,8 @@ def test_sample(name, tmp_path):
     # 4b. what YuJa Panorama reports: empty tags, a first heading that isn't H1, skipped levels, reading order
     assert s["empty_tags"] == 0 and s["heading_order_problems"] == 0, s
     assert s["reading_order_jumps"] == [], s["reading_order_jumps"][:5]
-    # 5. LMS-checker rules: only the length advisory and source-carried review items
-    assert {f["rule"] for f in r["lms"]} <= {"content-length", "invalid-mailto"}, r["lms"]
+    # 5. LMS-checker rules: only source-carried review items
+    assert {f["rule"] for f in r["lms"]} <= {"invalid-mailto"}, r["lms"]
     # 6. nothing was sent to an AI model
     assert r["ai"]["requests"] == 0
 
