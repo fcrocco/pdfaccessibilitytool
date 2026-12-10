@@ -91,6 +91,8 @@ def test_sample(name, tmp_path):
     s = r["pdf_structure"]
     assert s["pdfua_identifier"] and s["title"] and s["lang"]
     assert s["figures_with_alt"] == s["figures"]
+    # 4b. what YuJa Panorama reports: empty tags, a first heading that isn't H1, skipped heading levels
+    assert s["empty_tags"] == 0 and s["heading_order_problems"] == 0, s
     # 5. LMS-checker rules: only the length advisory and source-carried review items
     assert {f["rule"] for f in r["lms"]} <= {"content-length", "invalid-mailto"}, r["lms"]
     # 6. nothing was sent to an AI model

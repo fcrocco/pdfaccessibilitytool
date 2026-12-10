@@ -44,7 +44,9 @@ li { margin-bottom: 0.3rem; }
 nav.toc ol { list-style: none; padding-left: 0; }
 nav.contents { background: var(--tint); padding: .6rem 1rem .4rem; margin: 1rem 0 1.5rem; border-radius: 4px; }
 nav.contents h2 { border: 0; margin: .2rem 0 .4rem; padding: 0; font-size: 1.1rem; }
-nav.contents ol { margin: 0 0 .4rem; columns: 2 16rem; }
+/* one column (two columns read out of order in PDF checkers) and no list numbers: many headings carry their
+   own ("1. Introduction"), and a numbered list would show and read "1. 1. Introduction" */
+nav.contents ol { margin: 0 0 .4rem; list-style: none; padding-left: 0; }
 ol.refs { list-style: none; padding-left: 0; font-size: .95rem; }
 ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
 .equation { display: flex; align-items: center; gap: 1rem; margin: 1rem 0 1.2rem; overflow-x: auto; }
@@ -367,14 +369,32 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
         from .allowed_changes import NOTICE_HEADING
         ps = "".join(f"<p>{html.escape(t)}</p>" for t in doc.notice)
         out.insert(0, f'<section class="fair-use-notice" data-a11y="added" aria-labelledby="notice-h">'
-                      f'<h2 id="notice-h">{NOTICE_HEADING}</h2>{ps}</section>')
-    body = "\n".join(out)
+                      f'<h1 id="notice-h">{NOTICE_HEADING}</h1>{ps}</section>')
+    body = "\n".join(_nest_headings(out))
     # provenance goes in a comment, not in the reader's text (no content is added that accessibility does not need)
     footer = f'<!-- Accessible version of "{html.escape(doc.source_name)}", remediated {date.today():%Y-%m-%d}. -->'
     return (f'<!DOCTYPE html>\n<html lang="{doc.lang}">\n<head>\n<meta charset="utf-8">\n'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             f"<title>{html.escape(doc.title)}</title>\n{_meta_tags(doc)}<style>{CSS}</style>\n</head>\n<body>\n<main>\n{body}\n</main>\n"
             f"{footer}\n</body>\n</html>\n")
+
+
+def _nest_headings(out: list) -> list:
+    """Heading levels as checkers (and screen reader users) expect them: the first heading is level 1 and a
+    level is never skipped (H1 -> H3). Relative order is kept: a heading under another one stays under it,
+    siblings stay siblings. Only the tag's level changes, never its text."""
+    stack = []      # (level in the source, level written)
+
+    def repl(m):
+        lvl = int(m.group(1))
+        while stack and stack[-1][0] >= lvl:
+            stack.pop()
+        new = min(stack[-1][1] + 1, 6) if stack else 1
+        stack.append((lvl, new))
+        return f"<h{new}{m.group(2)}</h{new}>"
+
+    # opening and closing tags of one heading are rewritten together; headings never nest in each other
+    return [re.sub(r"<h([1-6])(\b[^>]*>.*?)</h\1>", repl, x, flags=re.S) for x in out]
 
 
 def _meta_tags(doc) -> str:
@@ -423,39 +443,62 @@ def _cell(row, c, is_html, inline):
 def render_pdf(html_str: str, out_path: str, title: str):
     import weasyprint
     weasyprint.HTML(string=html_str).write_pdf(out_path, pdf_variant="pdf/ua-1")
-    _retag_formulas(out_path)
+    _fix_tags(out_path)
 
 
-def _retag_formulas(path):
-    """PDF/UA: equations belong in <Formula> elements (with Alt), not <Figure>."""
+# table cells stay even when empty: removing one would shift the cells after it into the wrong column
+_KEEP_EMPTY = {"/TD", "/TH", "/TR"}
+
+
+def _fix_tags(path):
+    """Tidy WeasyPrint's tag tree:
+    - PDF/UA: equations belong in <Formula> elements (with Alt), not <Figure>.
+    - Empty tags go: WeasyPrint leaves a tag with no content where an inline element (an <em> word, a <sup>)
+      breaks across lines. Checkers such as YuJa Panorama report each one ("The tag is empty and contains
+      no content"), and a screen reader may announce an empty group. Nothing on the page refers to them."""
     import pikepdf
     pdf = pikepdf.open(path, allow_overwriting_input=True)
     root = pdf.Root.get("/StructTreeRoot")
     if root is None:
         return
-    n = 0
+    changed = 0
     seen = set()
 
-    def rec(e):
-        nonlocal n
-        if isinstance(e, pikepdf.Array):
-            for x in e:
-                rec(x)
-            return
-        if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
-            return
+    def has_content(e):
+        """Visit e (a struct element); drop its empty children; True if anything is left in it."""
+        nonlocal changed
         try:
             if e.objgen in seen:
-                return
+                return True
             seen.add(e.objgen)
         except Exception:
             pass
-        if str(e.S) == "/Figure" and str(e.get("/Alt", "")).startswith("Equation "):
+        if str(e.get("/S", "")) == "/Figure" and str(e.get("/Alt", "")).startswith("Equation "):
             e.S = pikepdf.Name("/Formula")
-            n += 1
-        if "/K" in e:
-            rec(e.K)
-    rec(root.K)
-    if n:
+            changed += 1
+        if "/K" not in e:
+            return False
+        k = e.K
+        kids = list(k) if isinstance(k, pikepdf.Array) else [k]
+        keep = []
+        for x in kids:
+            if isinstance(x, pikepdf.Dictionary) and "/S" in x and str(x.get("/Type", "/StructElem")) == "/StructElem":
+                if has_content(x) or str(x.S) in _KEEP_EMPTY or "/Alt" in x or "/ActualText" in x:
+                    keep.append(x)
+                else:
+                    changed += 1
+            else:
+                keep.append(x)          # marked content (MCID), MCR or OBJR: real content
+        if len(keep) != len(kids):
+            if not keep:
+                del e["/K"]
+            elif isinstance(k, pikepdf.Array):
+                e.K = pikepdf.Array(keep)
+            else:
+                e.K = keep[0]
+        return bool(keep)
+
+    has_content(root)
+    if changed:
         pdf.save(path)
     pdf.close()

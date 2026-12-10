@@ -354,3 +354,30 @@ def test_numbered_list_marker_in_bold_leaves_balanced_markup():
     doc = Document("t", "en", [Block("list", items=items, ordered=True)], "x.pdf", "born-digital")
     h = render_html(doc, {}, {})
     assert "<li>Use DEX for attack.</li>" in h and "<li>Roll 1d4 instead.</li>" in h
+
+
+# --- what YuJa Panorama checks in the output PDF (heading order, empty tags, reading order of the contents list)
+def test_headings_start_at_one_and_never_skip():
+    from pdfa11y.render import _nest_headings
+    out = _nest_headings(['<h2 id="a">Cover</h2>', '<h1 id="t">Title</h1>', '<p>x</p>', '<h3 id="b">B</h3>',
+                          '<h3 id="c">C</h3>', '<h4 id="d">D</h4>', '<h2 id="e">E</h2>'])
+    levels = [int(x[2]) for x in out if x.startswith("<h")]
+    assert levels == [1, 1, 2, 2, 3, 2]
+    assert out[3] == '<h2 id="b">B</h2>' and out[2] == "<p>x</p>"
+
+
+def test_output_pdf_has_no_empty_tags_and_starts_at_h1(tmp_path):
+    from pdfa11y import render, verify
+    from pdfa11y.allowed_changes import fair_use_notice
+    from pdfa11y.model import Document, Block
+    doc = Document(title="T", lang="en", blocks=[], source_kind="born-digital", source_name="t.pdf")
+    words = " ".join(f"<em>word{i}</em>" for i in range(200))       # inline elements broken across lines
+    doc.blocks = [Block("heading", text="The title", level=1), Block("para", text="x", html=words)]
+    doc.blocks += [Block("heading", text=f"{i}. Section", level=2) for i in range(1, 8)]
+    doc.notice = fair_use_notice("The title", "", False)
+    html_str = render.render_html(doc, {}, {})
+    assert '<h1 id="notice-h">' in html_str
+    path = str(tmp_path / "o.pdf")
+    render.render_pdf(html_str, path, "T")
+    st = verify.pdf_structure_check(path)
+    assert st["empty_tags"] == 0 and st["heading_order_problems"] == 0
