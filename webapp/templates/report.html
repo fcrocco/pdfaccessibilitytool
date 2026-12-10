@@ -94,10 +94,16 @@
     <tr><th scope="row">Empty tags in the PDF (“The tag is empty”)</th><td>LMS checker (Panorama)</td><td>{{ 'None' if not ps.empty_tags else ps.empty_tags ~ ' found' }}</td></tr>
     <tr><th scope="row">Heading levels in the PDF (start at 1, none skipped)</th><td>LMS checker (Panorama)</td><td>{{ 'Correct' if not ps.heading_order_problems else ps.heading_order_problems ~ ' problem' ~ ('' if ps.heading_order_problems == 1 else 's') }}</td></tr>
     {% endif %}
+    {% if ps.mcid_order_pages is defined %}
+    <tr><th scope="row">Page content numbered in tag order (“Check reading order”)</th><td>LMS checker (Panorama)</td>
+      <td>{% if not ps.mcid_order_pages %}Yes, on every page{% else %}No, on page{{ '' if ps.mcid_order_pages|length == 1 else 's' }} {{ ps.mcid_order_pages|join(', ') }}{% endif %}</td></tr>
+    {% endif %}
     {% if ps.reading_order_jumps is defined %}
     {% set jumps = ps.reading_order_jumps %}
-    <tr><th scope="row">Reading order in the PDF (“Check reading order”)</th><td>LMS checker (Panorama); WCAG 1.3.2</td>
-      <td>{% if not jumps %}No jumps back up a page{% else %}{{ jumps|length }} jump{{ '' if jumps|length == 1 else 's' }} back up a page, on page{{ '' if jumps|map(attribute='page')|unique|list|length == 1 else 's' }} {{ jumps|map(attribute='page')|unique|join(', ') }}{% endif %}</td></tr>
+    {% set other = jumps|rejectattr('in_table')|map(attribute='page')|unique|list %}
+    {% set tbl = jumps|selectattr('in_table')|map(attribute='page')|unique|list %}
+    <tr><th scope="row">Reading order follows the page layout (“Check reading order”)</th><td>LMS checker (Panorama); WCAG 1.3.2</td>
+      <td>{% if not jumps %}Yes, on every page{% else %}{% if other %}Jumps back up the page on page{{ '' if other|length == 1 else 's' }} {{ other|join(', ') }}. {% endif %}{% if tbl %}Panorama will likely show “Check reading order” for page{{ '' if tbl|length == 1 else 's' }} {{ tbl|join(', ') }}: a table cell there holds several paragraphs, and the next cell starts back at the top of the row. The order is correct, because a row is read across, so you can mark that note as checked in Panorama.{% endif %}{% endif %}</td></tr>
     {% endif %}
     {% set at = result.attribution_check %}
     {% if at %}

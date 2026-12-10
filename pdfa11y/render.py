@@ -563,12 +563,191 @@ def _fix_tags(path):
 
     has_content(root)
     changed += _merge_line_spans(pdf)
+    changed += _unwrap_single_child_groups(pdf)
+    changed += _renumber_mcids_in_tag_order(pdf)
     if changed:
         pdf.save(path)
     pdf.close()
 
 
 _PLAIN_SPAN_KEYS = {"/K", "/S", "/Type", "/P", "/Pg"}
+_WRAPPERS = {"/NonStruct", "/Span", "/Div"}
+
+
+def tag_order_mcids(pdf) -> dict:
+    """{page objgen: [mcid, ...]} in the order the tags read them (the structure tree, depth first)."""
+    import pikepdf
+    out = {}
+    seen = set()
+
+    def walk(e, pg):
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                walk(x, pg)
+            return
+        if isinstance(e, int):
+            if pg is not None:
+                out.setdefault(pg.objgen, []).append(int(e))
+            return
+        if not isinstance(e, pikepdf.Dictionary):
+            return
+        if "/S" not in e:
+            if str(e.get("/Type", "")) == "/MCR":
+                mpg = e.get("/Pg", pg)
+                if mpg is not None:
+                    out.setdefault(mpg.objgen, []).append(int(e.MCID))
+            return
+        try:
+            if e.objgen in seen:
+                return
+            seen.add(e.objgen)
+        except Exception:
+            pass
+        if "/K" in e:
+            walk(e.K, e.get("/Pg", pg))
+
+    walk(pdf.Root.StructTreeRoot.K, None)
+    return out
+
+
+def _renumber_mcids_in_tag_order(pdf) -> int:
+    """WeasyPrint numbers a page's marked content in drawing order, and it draws pictures after the text, so a
+    picture read first has the highest number on its page. YuJa Panorama reports a page whose numbers don't
+    go up in tag order as "Check reading order". Each page's marked content is renumbered to follow the tags:
+    the page content, the tags and the ParentTree change together. Nothing moves on the page.
+    Returns how many pages were renumbered."""
+    import pikepdf
+    root = pdf.Root.StructTreeRoot
+    order = tag_order_mcids(pdf)
+    tree = pikepdf.NumberTree(root.ParentTree) if "/ParentTree" in root else None
+    pages_done = 0
+    for page in pdf.pages:
+        seq = order.get(page.objgen, [])
+        if seq == sorted(seq) or len(set(seq)) != len(seq):
+            continue                     # already in order (or an MCID used twice: leave it alone)
+        new = {old: i for i, old in enumerate(seq)}
+        ops = list(pikepdf.parse_content_stream(page))
+        used = set()
+        for operands, op in ops:
+            if str(op) == "BDC" and len(operands) > 1 and isinstance(operands[1], pikepdf.Dictionary) \
+                    and "/MCID" in operands[1]:
+                used.add(int(operands[1].MCID))
+        extra = sorted(used - set(new))      # marked content no tag points at keeps a number after the rest
+        for m in extra:
+            new[m] = len(new)
+        for operands, op in ops:
+            if str(op) == "BDC" and len(operands) > 1 and isinstance(operands[1], pikepdf.Dictionary) \
+                    and "/MCID" in operands[1]:
+                operands[1].MCID = new[int(operands[1].MCID)]
+        page.Contents = pdf.make_stream(pikepdf.unparse_content_stream(ops))
+        _renumber_tags(pdf, page, new)
+        if tree is not None and "/StructParents" in page and int(page.StructParents) in tree:
+            sp = int(page.StructParents)
+            arr = tree[sp]
+            if isinstance(arr, pikepdf.Array):
+                fresh = [None] * len(new)
+                for old, nw in new.items():
+                    if old < len(arr):
+                        fresh[nw] = arr[old]
+                tree[sp] = pdf.make_indirect(pikepdf.Array(fresh)) if arr.is_indirect else pikepdf.Array(fresh)
+        pages_done += 1
+    return pages_done
+
+
+def _renumber_tags(pdf, page, new):
+    """Point the tags of one page at their marked content's new numbers."""
+    import pikepdf
+    seen = set()
+    og = page.objgen
+
+    def walk(e, pg):
+        if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
+            return
+        try:
+            if e.objgen in seen:
+                return
+            seen.add(e.objgen)
+        except Exception:
+            pass
+        pg = e.get("/Pg", pg)
+        if "/K" not in e:
+            return
+        k = e.K
+        kids = list(k) if isinstance(k, pikepdf.Array) else [k]
+        out = []
+        for x in kids:
+            if isinstance(x, int) and pg is not None and pg.objgen == og:
+                out.append(new.get(int(x), int(x)))
+            elif isinstance(x, pikepdf.Dictionary) and "/S" not in x and str(x.get("/Type", "")) == "/MCR":
+                mpg = x.get("/Pg", pg)
+                if mpg is not None and mpg.objgen == og:
+                    x.MCID = new.get(int(x.MCID), int(x.MCID))
+                out.append(x)
+            else:
+                walk(x, pg)
+                out.append(x)
+        e.K = pikepdf.Array(out) if isinstance(k, pikepdf.Array) else out[0]
+
+    root = pdf.Root.StructTreeRoot
+    for x in (list(root.K) if isinstance(root.K, pikepdf.Array) else [root.K]):
+        walk(x, None)
+
+
+def _unwrap_single_child_groups(pdf) -> int:
+    """WeasyPrint wraps each picture (<img> in a <figure>) and equation in one or two grouping tags
+    (NonStruct, Span) that hold nothing but the Figure or Formula. A grouping tag with no text of its own
+    reads as empty to checkers such as YuJa Panorama ("The tag is empty and contains no content"). Such a
+    wrapper (no attributes, exactly one child tag, no content of its own) is replaced by its child."""
+    import pikepdf
+    root = pdf.Root.StructTreeRoot
+    n = 0
+    seen = set()
+
+    def unwrap(x):
+        nonlocal n
+        while (isinstance(x, pikepdf.Dictionary) and str(x.get("/S", "")) in _WRAPPERS
+               and set(x.keys()) <= _PLAIN_SPAN_KEYS and "/K" in x):
+            k = x.K
+            kids = list(k) if isinstance(k, pikepdf.Array) else [k]
+            if len(kids) != 1 or not (isinstance(kids[0], pikepdf.Dictionary) and "/S" in kids[0]):
+                break
+            child = kids[0]
+            if "/P" in x:
+                child.P = x.P
+            if "/Pg" not in child and "/Pg" in x:
+                child.Pg = x.Pg
+            x = child
+            n += 1
+        return x
+
+    def visit(e):
+        if not isinstance(e, pikepdf.Dictionary) or "/K" not in e:
+            return
+        try:
+            if e.objgen in seen:
+                return
+            seen.add(e.objgen)
+        except Exception:
+            pass
+        k = e.K
+        if isinstance(k, pikepdf.Array):
+            new = [unwrap(x) for x in k]
+            for i, x in enumerate(new):
+                if x is not k[i]:
+                    if isinstance(x, pikepdf.Dictionary) and "/S" in x:
+                        x.P = e
+            e.K = pikepdf.Array(new)
+            for x in new:
+                visit(x)
+        elif isinstance(k, pikepdf.Dictionary):
+            x = unwrap(k)
+            if "/S" in x and x.objgen != k.objgen:
+                x.P = e
+                e.K = x
+            visit(x)
+
+    visit(root)
+    return n
 
 
 def _merge_line_spans(pdf) -> int:
@@ -632,4 +811,82 @@ def _merge_line_spans(pdf) -> int:
             visit(e.K, pg)
 
     visit(root.K)
-    return merged
+    return merged + _join_line_marks(pdf)
+
+
+def _join_line_marks(pdf) -> int:
+    """Within one tag, a line's marked content that ends just where the next line's begins (EMC then BDC)
+    becomes one piece of marked content. YuJa Panorama compares the positions of marked content one by one
+    ("Check reading order"), so a wrapped table cell now counts as one block and the next cell, which starts
+    at the top of the row, is no longer "above" the text read before it. Nothing on the page changes."""
+    import pikepdf
+    root = pdf.Root.StructTreeRoot
+    sp_of = {p.objgen: int(p.StructParents) for p in pdf.pages if "/StructParents" in p}
+    tree = pikepdf.NumberTree(root.ParentTree) if "/ParentTree" in root else None
+    holders = {}        # page objgen -> [(tag, [mcids])] for tags holding only MCIDs, two or more, on one page
+    seen = set()
+
+    def walk(e, pg):
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                walk(x, pg)
+            return
+        if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
+            return
+        try:
+            if e.objgen in seen:
+                return
+            seen.add(e.objgen)
+        except Exception:
+            pass
+        pg = e.get("/Pg", pg)
+        if "/K" not in e:
+            return
+        kids = list(e.K) if isinstance(e.K, pikepdf.Array) else [e.K]
+        if pg is not None and len(kids) > 1 and all(isinstance(x, int) for x in kids):
+            holders.setdefault(pg.objgen, []).append((e, [int(x) for x in kids]))
+        for x in kids:
+            walk(x, pg)
+
+    walk(root.K, None)
+    joined = 0
+    for page in pdf.pages:
+        hs = holders.get(page.objgen)
+        if not hs:
+            continue
+        ops = list(pikepdf.parse_content_stream(page))
+        where, closes, stack = {}, {}, []
+        for n, (operands, op) in enumerate(ops):
+            o = str(op)
+            if o in ("BDC", "BMC"):
+                mcid = None
+                if o == "BDC" and len(operands) > 1 and isinstance(operands[1], pikepdf.Dictionary) \
+                        and "/MCID" in operands[1]:
+                    mcid = int(operands[1].MCID)
+                    where[mcid] = n
+                stack.append(mcid)
+            elif o == "EMC" and stack:
+                closes[n] = stack.pop()          # which MCID this EMC ends
+        drop, gone = set(), set()
+        for tag, ms in hs:
+            keep = [ms[0]]
+            for prev, m in zip(ms, ms[1:]):
+                b = where.get(m)
+                if b and closes.get(b - 1) == prev:
+                    drop.update((b - 1, b))      # "EMC BDC" between two lines of one tag
+                    gone.add(m)
+                    joined += 1
+                else:
+                    keep.append(m)
+            if len(keep) != len(ms):
+                tag.K = pikepdf.Array(keep)
+        if drop:
+            page.Contents = pdf.make_stream(pikepdf.unparse_content_stream(
+                [x for n, x in enumerate(ops) if n not in drop]))
+            sp = sp_of.get(page.objgen)
+            if tree is not None and sp is not None and sp in tree:
+                arr = tree[sp]
+                for m in gone:
+                    if m < len(arr):
+                        arr[m] = None
+    return joined
