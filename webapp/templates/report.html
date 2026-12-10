@@ -34,10 +34,6 @@
 <ul>{% for v in viol %}<li>{{ v.what }}: “{{ v.text }}”</li>{% endfor %}</ul>
 {% endif %}
 {% endif %}
-{% if cc.allowed_differences %}
-<h3>Differences that are allowed</h3>
-<ul>{% for k, v in cc.allowed_differences.items() %}<li>{{ k }}: {{ v }}</li>{% endfor %}</ul>
-{% endif %}
 {% if cc.unexplained %}
 <h3>Unexplained differences (these fail the check)</h3>
 <ul>{% for u in cc.unexplained %}<li>{{ u.type }}: “{{ u.token }}”. Context: {{ u.context }}</li>{% endfor %}</ul>
@@ -83,6 +79,9 @@
 <table class="data" aria-labelledby="remediated-checklist" aria-describedby="remediated-checklist-desc">
   <thead><tr><th scope="col">What is checked</th><th scope="col">Required by</th><th scope="col">Result</th></tr></thead>
   <tbody>
+    <tr><th scope="row">Text matches the original word for word</th><td>Copyright law (fair use)</td>
+      <td>{% if cc.identical %}Passed{% else %}Failed: {{ cc.unexplained_count }} unexplained difference{{ '' if cc.unexplained_count == 1 else 's' }}{% endif %} ({{ '{:,}'.format(cc.original_tokens) }} words and marks compared){% if cc.allowed_differences %}. Allowed differences:
+        <ul>{% for k, v in cc.allowed_differences.items() %}<li>{{ k }}: {{ '{:,}'.format(v) }}</li>{% endfor %}</ul>{% endif %}</td></tr>
     <tr><th scope="row">Accessibility rules on the HTML page (axe-core)</th><td>WCAG 2.1 A and AA</td>
       <td>{% if axe.error is defined %}Could not run: {{ axe.error[:200] }}{% else %}{{ axe.violations|length }} violation{{ '' if axe.violations|length == 1 else 's' }}{% endif %}</td></tr>
     {% if axe.reflow is defined %}<tr><th scope="row">Reflow at phone width (320 pixels)</th><td>WCAG 1.4.10</td>
