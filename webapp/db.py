@@ -38,6 +38,19 @@ STATUS_LABELS = {
     "failed": "Failed",
 }
 
+# A document that already ran once goes back in line only to be rebuilt with the reviewer's changes (for example
+# after approving an AI-drafted equation). Say so, so a reviewed document doesn't look as if it were starting over.
+REBUILD_LABELS = {
+    "queued": "Rebuilding soon with your review",
+    "running": "Rebuilding with your review",
+}
+
+
+def status_label(job):
+    if job.get("run_no") and job["status"] in REBUILD_LABELS:
+        return REBUILD_LABELS[job["status"]]
+    return STATUS_LABELS.get(job["status"], job["status"])
+
 
 @contextmanager
 def connect():
@@ -117,9 +130,10 @@ def update(job_id, **fields):
 def _queue_order(con):
     """Waiting documents in the order they will run. People take turns: each person's first waiting document
     comes before anyone's second, so one person uploading twenty readings doesn't hold up everyone else.
-    Within a turn, the document that has waited longest goes first."""
-    queued = con.execute("SELECT id, owner_id, ai_allowed, updated_at FROM jobs WHERE status='queued' "
-                         "ORDER BY updated_at").fetchall()
+    Within a person's documents, rebuilds of documents they already reviewed (run_no > 0) go before new uploads:
+    the reviewer is usually waiting for that one. Otherwise the document that has waited longest goes first."""
+    queued = con.execute("SELECT id, owner_id, ai_allowed, updated_at, run_no FROM jobs WHERE status='queued' "
+                         "ORDER BY (run_no = 0), updated_at").fetchall()
     running = con.execute("SELECT owner_id, ai_allowed FROM jobs WHERE status='running'").fetchall()
     turns = {}
     for r in running:
@@ -128,10 +142,10 @@ def _queue_order(con):
     for q in queued:
         t = turns.get(q["owner_id"], 0)
         turns[q["owner_id"]] = t + 1
-        order.append((t, q["updated_at"], q))
-    order.sort(key=lambda x: (x[0], x[1]))
+        order.append((t, q["run_no"] == 0, q["updated_at"], q))
+    order.sort(key=lambda x: x[:3])
     ai_running = sum(1 for r in running if r["ai_allowed"])
-    return [q for _, _, q in order], ai_running
+    return [x[3] for x in order], ai_running
 
 
 def claim_next(ai_limit=None):

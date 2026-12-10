@@ -188,6 +188,32 @@ def test_people_take_turns_in_the_queue(local_env):
         con.execute("UPDATE jobs SET status='review' WHERE status IN ('queued','running')")
 
 
+def test_rebuilds_go_before_new_uploads(local_env):
+    """A reviewed document sent back for a rebuild (for example after approving an equation) runs before the same
+    person's new uploads, and says it is rebuilding rather than just "Waiting in line"."""
+    _, webapp, pdfdir = local_env
+    carl, dana = signed_in(webapp, "rita"), signed_in(webapp, "sam")
+    pdf = make_pdf(str(pdfdir / "r.pdf"))
+    with webapp.db.connect() as con:
+        con.execute("UPDATE jobs SET status='review' WHERE status IN ('queued','running')")
+    reviewed = job_id_of(upload(carl, pdf))
+    new = [job_id_of(upload(carl, pdf)) for _ in range(2)]
+    d = job_id_of(upload(dana, pdf))
+    webapp.db.update(reviewed, status="queued", run_no=1)  # sent back after the uploads above
+    assert webapp.db.queue_position(reviewed) == 1
+    assert webapp.db.status_label(webapp.db.get(reviewed)) == "Rebuilding soon with your review"
+    assert webapp.db.status_label(webapp.db.get(new[0])) == "Waiting in line"
+    page = carl.get(f"/jobs/{reviewed}").text
+    assert "Rebuilding soon with your review" in page and "Your review is saved" in page
+    assert carl.get(f"/jobs/{reviewed}/status.json").json()["label"] == "Rebuilding soon with your review"
+    assert "Rebuilding soon with your review" in carl.get("/jobs").text
+    # people still take turns: dana's upload goes before carl's second document
+    assert [webapp.db.claim_next() for _ in range(4)] == [reviewed, d, new[0], new[1]]
+    assert webapp.db.status_label(webapp.db.get(reviewed)) == "Rebuilding with your review"
+    with webapp.db.connect() as con:
+        con.execute("UPDATE jobs SET status='review' WHERE status IN ('queued','running')")
+
+
 def test_upload_limit_per_person(local_env, monkeypatch):
     _, webapp, pdfdir = local_env
     erin = signed_in(webapp, "erin")

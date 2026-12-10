@@ -72,6 +72,7 @@ templates.env.filters["day"] = lambda ts: datetime.datetime.fromtimestamp(ts).st
 templates.env.filters["lower_first"] = lambda t: t[:1].lower() + t[1:] if t else t
 templates.env.filters["capitalize_first"] = lambda t: t[:1].upper() + t[1:] if t else t
 templates.env.globals["STATUS_LABELS"] = db.STATUS_LABELS
+templates.env.globals["status_label"] = db.status_label
 templates.env.globals["settings"] = settings
 
 
@@ -325,7 +326,7 @@ def job_page(request: Request, job_id: str):
 @app.get("/jobs/{job_id}/status.json")
 def job_status(request: Request, job_id: str):
     job = get_job(request, job_id)
-    return JSONResponse({"status": job["status"], "label": db.STATUS_LABELS.get(job["status"], job["status"]),
+    return JSONResponse({"status": job["status"], "label": db.status_label(job),
                          "position": db.queue_position(job_id) if job["status"] == "queued" else None,
                          "run_no": job["run_no"]})
 

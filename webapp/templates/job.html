@@ -3,7 +3,7 @@
 {% block content %}
 <h1>{{ job.original_name }}</h1>
 <dl class="meta">
-  <div><dt>Status</dt><dd><span id="job-status" data-poll="/jobs/{{ job.id }}/status.json" data-status="{{ job.status }}">{{ status_badge(job.status) }}</span></dd></div>
+  <div><dt>Status</dt><dd><span id="job-status" data-poll="/jobs/{{ job.id }}/status.json" data-status="{{ job.status }}">{{ status_badge(job) }}</span></dd></div>
   <div><dt>Uploaded</dt><dd>{{ job.created_at | when }}{% if job.submitter %} by {{ job.submitter }}{% endif %}</dd></div>
   <div><dt>Folder</dt><dd>{% if job.course %}<a href="/jobs?folder={{ job.course | urlencode }}">{{ job.course }}</a>{% else %}None{% endif %}</dd></div>
   <div><dt>AI alt text</dt><dd>{{ 'Allowed for this document' if job.ai_allowed else 'Off: nothing was sent to an AI model' }}</dd></div>
@@ -14,9 +14,15 @@
 
 {% if job.status in ('queued', 'running') %}
   <div class="panel">
-    <h2>{% if job.status == 'queued' %}Waiting in line{% else %}Remediating now{% endif %}</h2>
+    <h2>{{ status_label(job) if job.run_no else ('Waiting in line' if job.status == 'queued' else 'Remediating now') }}</h2>
     {% if job.status == 'queued' and position %}<p>Position in line: {{ position }}.</p>{% endif %}
-    <p>{% if job.run_no %}Rebuilding with your review changes.{% else %}The tool is reading the PDF, fixing its structure, and running its checks.{% endif %} This page updates by itself when it's done. You can also leave and come back.</p>
+    {% if job.run_no %}
+    <p>Your review is saved. Some of your changes (for example approving an equation) change the finished file, so the tool is building it again with them. Rebuilds go ahead of your new uploads in the line.</p>
+    <p>Until it finishes, the downloads below are the earlier version, from before these changes.</p>
+    {% else %}
+    <p>The tool is reading the PDF, fixing its structure, and running its checks.</p>
+    {% endif %}
+    <p>This page updates by itself when it's done. You can also leave and come back.</p>
     <p class="no-js-only"><a href="/jobs/{{ job.id }}">Check again</a></p>
   </div>
 {% elif job.status == 'failed' %}
