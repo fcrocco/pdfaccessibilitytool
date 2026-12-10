@@ -49,8 +49,6 @@ still needs a person. Use **Preview** to skim the HTML and check that headings a
 ## 4. Download
 
 - **Accessible HTML page**: one file. Upload to Moodle as a File, or paste into a Page.
-- **Split for LMS**: for documents over 3,000 words. Upload all parts together into one Moodle **Folder** so the
-  links between parts work.
 - **Tagged PDF**: same content as the HTML, as a single-column PDF/UA file.
 - **Content check report**: keep it as evidence.
 

@@ -13,8 +13,7 @@ flags in Moodle, ahead of the ADA Title II deadline.
    misread. Saving rebuilds the document with those changes.
 4. **Check report**: proof that the text is unchanged (word for word, apart from allowed accessibility
    additions), plus the automated WCAG checks on the outputs.
-5. **Download** the HTML page, a split-for-LMS set (each part under Panorama's 3,000-word limit), the tagged PDF,
-   and the report.
+5. **Download** the HTML page, the tagged PDF, and the report.
 
 The app's own pages are built to WCAG 2.1 AA and are tested with axe-core (see `tests/a11y`).
 

@@ -1,7 +1,6 @@
 """Render the document model to accessible HTML and to a tagged PDF/UA-1 (via WeasyPrint)."""
 from __future__ import annotations
 import base64
-import copy
 import html
 import re
 from datetime import date
@@ -46,8 +45,6 @@ nav.toc ol { list-style: none; padding-left: 0; }
 nav.contents { background: var(--tint); padding: .6rem 1rem .4rem; margin: 1rem 0 1.5rem; border-radius: 4px; }
 nav.contents h2 { border: 0; margin: .2rem 0 .4rem; padding: 0; font-size: 1.1rem; }
 nav.contents ol { margin: 0 0 .4rem; columns: 2 16rem; }
-nav.parts { border: 1px solid var(--rule); padding: .5rem 1rem; margin: 0 0 1.2rem; font-size: .95rem; }
-nav.parts ol { margin: .2rem 0; }
 ol.refs { list-style: none; padding-left: 0; font-size: .95rem; }
 ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
 .equation { display: flex; align-items: center; gap: 1rem; margin: 1rem 0 1.2rem; overflow-x: auto; }
@@ -154,8 +151,7 @@ def _numericish(t):
     return bool(t) and re.fullmatch(r"[\d.,\u2013\u2212\-+\u00d7%()\s]+", t) is not None
 
 
-def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False, toc: bool = True,
-                part_nav: str = "") -> str:
+def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False, toc: bool = True) -> str:
     """alt_map: image/icon key -> {"alt": str, "decorative": bool}"""
     out = []
     ids = {}
@@ -202,9 +198,7 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             lvl = max(1, min(6, b.level))
             body = inline(b.html) if b.html else html.escape(b.text)
             body = re.sub(r"</?strong>", "", body).strip()
-            if getattr(b, "continued", False):
-                body = re.sub(r"\s*\(continued\)$", "", body) + '<span data-a11y="added"> (continued)</span>'
-            added = ' data-a11y="added"' if getattr(b, "added", False) or getattr(b, "continued", False) else ""
+            added = ' data-a11y="added"' if getattr(b, "added", False) else ""
             out.append(f'<h{lvl} id="{b.anchor}"{added}>{body}</h{lvl}>')
         elif k == "para":
             ptxt = inline(b.html) if b.html else html.escape(b.text)
@@ -368,8 +362,6 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
         # after the H1 and the short front matter that follows it, before the first H2
         i2 = next((k for k, x in enumerate(out) if k > i1 and x.startswith("<h2")), i1 + 1)
         out.insert(i2, nav)
-    if part_nav:
-        out.insert(1 if out and out[0].startswith("<h1") else 0, part_nav)
     if getattr(doc, "notice", None):
         # optional cover page, kept apart from the work: its own page in the PDF, a boxed note in the HTML
         from .allowed_changes import NOTICE_HEADING
@@ -467,100 +459,3 @@ def _retag_formulas(path):
     if n:
         pdf.save(path)
     pdf.close()
-
-
-def split_parts(doc: Document, max_words: int = 3000, alt_map=None):
-    """Split at H2 boundaries into parts of at most max_words (LMS checkers flag longer pages).
-    Returns a list of (part_title, blocks) or [] when no split is needed."""
-    def words(b):
-        t = b.text or ""
-        if b.kind in ("list", "toc"):
-            t = " ".join(b.items) if b.kind != "dl" else ""
-        if b.kind == "table":
-            t = " ".join(c or "" for r in b.rows for c in r) + " " + " ".join(x[0] for r in (getattr(b, "header_spans", None) or []) for x in r)
-        if b.kind == "dl":
-            t = " ".join(k + " " + " ".join(v) for k, v in b.items)
-        if b.kind in ("figure", "table", "equation"):
-            t += " " + (b.caption or "")
-        if b.kind in ("figure", "equation") and alt_map and getattr(b, "img_id", None):
-            meta = alt_map.get(b.img_id) or {}
-            if isinstance(meta, dict) and not meta.get("decorative"):
-                # checkers count alt text and the expandable image description too
-                t += " " + (meta.get("alt") or "") + " " + (meta.get("description") or "")
-        return len(re.sub("<[^>]+>", " ", t).split())
-    total = sum(words(b) for b in doc.blocks)
-    if total <= max_words:
-        return []
-    sections, cur = [], []
-    for b in doc.blocks:
-        if b.kind == "heading" and b.level <= 2 and cur:
-            sections.append(cur); cur = []
-        cur.append(b)
-    sections.append(cur)
-    budget = max_words - 120                         # room for the part title and navigation
-    # a few stray lines before the first heading (the end of the previous chapter) ride along with the next section
-    merged = []
-    for sec in sections:
-        if merged and sum(words(b) for b in merged[-1]) < 0.05 * max_words and \
-                not any(b.kind == "heading" for b in merged[-1]):
-            merged[-1] = merged[-1] + sec
-        else:
-            merged.append(sec)
-    sections = merged
-    # a section that is too long on its own is divided at its subsection (H3) headings
-    fine = []
-    for sec in sections:
-        if sum(words(b) for b in sec) <= budget:
-            fine.append(sec); continue
-        sub = []
-        for b in sec:
-            if b.kind == "heading" and b.level == 3 and sub:
-                fine.append(sub); sub = []
-            sub.append(b)
-        fine.append(sub)
-    # a subsection still too long is divided between paragraphs, its heading repeated as "(continued)"
-    finer = []
-    for sec in fine:
-        if sum(words(b) for b in sec) <= budget:
-            finer.append(sec); continue
-        head = next((b for b in sec if b.kind == "heading"), None)
-        chunk, n = [], 0
-        for b in sec:
-            w = words(b)
-            if chunk and n + w > budget:
-                finer.append(chunk)
-                chunk, n = [], 0
-                if head is not None:
-                    cont = copy.copy(head)
-                    cont.text = head.text + " (continued)"
-                    cont.continued = True
-                    chunk.append(cont)
-            chunk.append(b); n += w
-        if chunk:
-            finer.append(chunk)
-    sections = finer
-    parts, cur, n = [], [], 0
-    for sec in sections:
-        w = sum(words(b) for b in sec)
-        if cur and n + w > budget:
-            parts.append(cur); cur, n = [], 0
-        cur.extend(sec); n += w
-    if cur:
-        parts.append(cur)
-    out = []
-    for blocks in parts:
-        h2 = [_sentence(re.sub("<[^>]+>", "", b.text)) for b in blocks if b.kind == "heading" and b.level == 2] or \
-             [_sentence(re.sub("<[^>]+>", "", b.text)) for b in blocks if b.kind == "heading" and b.level == 3]
-        anyh = [_sentence(re.sub("<[^>]+>", "", b.text)) for b in blocks if b.kind == "heading"]
-        if not h2 and anyh:
-            name = anyh[0]
-        elif not h2 and out:
-            name = re.sub(r" \(continued\)$", "", out[-1][0]) + " (continued)"
-        elif not h2:
-            name = "Introduction"
-        elif len(h2) == 1:
-            name = h2[0]
-        else:
-            name = f"{h2[0]} to {h2[-1][:1].lower() + h2[-1][1:] if not re.match(r'[A-Z]{2}', h2[-1]) else h2[-1]}"
-        out.append((name, blocks))
-    return out

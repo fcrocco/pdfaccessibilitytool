@@ -203,7 +203,7 @@ def gather_images(doc, icons: dict, ocr: bool = False):
 
 
 def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | None = None,
-              max_words: int = 3000, fixes_json: str | None = None, ai: bool = True, notice: bool = False) -> dict:
+              fixes_json: str | None = None, ai: bool = True, notice: bool = False) -> dict:
     """ai=False keeps the document entirely on this server: no image or text is sent to any AI model,
     and images without reviewed alt text get a placeholder that a person must fill in."""
     os.makedirs(outdir, exist_ok=True)
@@ -258,49 +258,11 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     pdf_path = os.path.join(outdir, f"{name}_accessible.pdf")
     with open(html_path, "w") as f:
         f.write(html_str)
-    # ---- long documents: also write a split set of pages under the LMS word limit
-    parts_out = []
-    parts = render.split_parts(doc, max_words - (130 if doc.notice else 0), alts) if max_words else []
-    if parts:
-        import copy, html as H
-        from .model import Block
-        n = len(parts)
-        h1 = next((b for b in doc.blocks if b.kind == "heading" and b.level == 1), None)
-        h1_text = re.sub("<[^>]+>", "", h1.text) if h1 else doc.title
-        fnames = [f"{name}_part{i + 1}.html" for i in range(n)]
-        for i, (ptitle, blocks) in enumerate(parts):
-            pd = copy.copy(doc)
-            pblocks = list(blocks)
-            if not any(b.kind == "heading" and b.level == 1 for b in pblocks):
-                hb = Block("heading", text=f"{h1_text}: {ptitle}", level=1, page=pblocks[0].page)
-                hb.added = True                              # a page title for this part (navigation aid)
-                pblocks.insert(0, hb)
-            pd.blocks = pblocks
-            pd.title = f"{doc.title} (part {i + 1} of {n}: {ptitle})"
-            lis = "".join(
-                (f'<li><span aria-current="page">{H.escape(t)}</span></li>' if j == i else
-                 f'<li><a href="{fnames[j]}">{H.escape(t)}</a></li>') for j, (t, _) in enumerate(parts))
-            nav = f'<nav class="parts" data-a11y="added" aria-label="Document parts"><p>Part {i + 1} of {n}</p><ol>{lis}</ol></nav>'
-            ph = render.render_html(pd, alts, icons, part_nav=nav)
-            pp = os.path.join(outdir, fnames[i])
-            with open(pp, "w") as f:
-                f.write(ph)
-            parts_out.append({"file": pp, "title": ptitle, "lms": verify.lms_checks(ph, max_words),
-                              "axe": verify.axe_html(pp, pp.replace(".html", "_axe.json"))})
-
     # ---- content fidelity: the copy must say what the original says (see verify.content_check)
     content = verify.content_check(orig_lines, html_str, doc.dispositions, doc.corrections)
-    parts_content = None
-    if parts_out:
-        parts_html = [open(p["file"]).read() for p in parts_out]
-        parts_content = verify.content_check(orig_lines, parts_html, doc.dispositions, doc.corrections)
 
     # ---- final check: every change is on the itemized list of allowed accessibility changes
     allowed = allowed_changes.check(html_str, doc.dispositions, doc.corrections, scanned, content, notice=doc.notice)
-    parts_allowed = None
-    if parts_out:
-        parts_allowed = allowed_changes.check(parts_html, doc.dispositions, doc.corrections, scanned,
-                                              parts_content, main_html=html_str, notice=doc.notice)
 
     has_math = any(b.kind == "equation" for b in doc.blocks)
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
@@ -324,16 +286,13 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "alt_kinds": kinds, "contexts": contexts,
         "low_conf_words": getattr(doc, "low_conf_words", [])[:80],
         "ocr_suspects": suspects, "fixes_applied": applied_fixes,
-        "content_check": content, "parts_content_check": parts_content, "pdf_text_check": pdf_text,
-        "allowed_changes_check": allowed, "parts_allowed_changes_check": parts_allowed,
+        "content_check": content, "pdf_text_check": pdf_text,
+        "allowed_changes_check": allowed,
         "attribution_check": attribution,
         "corrections": doc.corrections, "dispositions": doc.dispositions, "html": html_path,
         "low_conf_count": len(getattr(doc, "low_conf_words", [])),
         "outputs": {"html": html_path, "pdf": pdf_path},
-        "lms": verify.lms_checks(html_str, max_words),
-        "parts": [{"file": p["file"], "title": p["title"], "lms": p["lms"],
-                   "axe_violations": len(p["axe"].get("violations", [])) if isinstance(p["axe"], dict) else None}
-                  for p in parts_out],
+        "lms": verify.lms_checks(html_str),
         "seconds": round(time.time() - t0, 1),
         "ai": {"allowed": ai, "provider": provider.name, "requests": len(ai_log)},
         "blocks": {k: sum(1 for b in doc.blocks if b.kind == k) for k in
@@ -360,10 +319,9 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("pdf"); ap.add_argument("outdir"); ap.add_argument("--alt"); ap.add_argument("--name")
-    ap.add_argument("--max-words", type=int, default=3000, help="also write a split set when longer (0 = never)")
     ap.add_argument("--fixes", help="JSON of proofreading corrections {\"misread\": \"correct\"}")
     ap.add_argument("--no-ai", action="store_true", help="never send anything to an AI model for this document")
     ap.add_argument("--notice", action="store_true", help="add the optional fair use cover page")
     a = ap.parse_args()
-    r = remediate(a.pdf, a.outdir, a.alt, a.name, a.max_words, a.fixes, ai=not a.no_ai, notice=a.notice)
+    r = remediate(a.pdf, a.outdir, a.alt, a.name, a.fixes, ai=not a.no_ai, notice=a.notice)
     print(json.dumps({k: r[k] for k in ("name", "title", "blocks", "seconds")}, indent=1))

@@ -630,8 +630,8 @@ def download_page(request: Request, job_id: str):
 
 
 DOWNLOAD_NAMES = {"html": "{n} - accessible.html", "pdf": "{n} - accessible.pdf",
-                  "parts_zip": "{n} - split for LMS.zip", "report": "{n} - content check report.html"}
-MEDIA = {"html": "text/html", "pdf": "application/pdf", "parts_zip": "application/zip", "report": "text/html"}
+                  "report": "{n} - content check report.html"}
+MEDIA = {"html": "text/html", "pdf": "application/pdf", "report": "text/html"}
 
 
 @app.get("/jobs/{job_id}/files/{label}")

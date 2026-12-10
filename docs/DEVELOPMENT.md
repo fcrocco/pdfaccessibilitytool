@@ -25,7 +25,7 @@ python -m pytest                                   # unit + end-to-end web app t
 SAMPLES_DIR=/path/to/samples python -m pytest tests/regression -v   # the six pilot samples + 5.0-ez6.pdf (~10 min)
 ```
 
-The regression suite asserts, for each sample: content check identical (single page, split set, PDF), zero axe
+The regression suite asserts, for each sample: content check identical (HTML page and PDF), zero axe
 violations, 320 px reflow, clean PDF re-audit with PDF/UA marker/title/language and alt on every figure, only
 advisory LMS findings, no AI requests, and no drift from `tests/regression/baseline.json`. After an intended
 change, re-run with `UPDATE_BASELINE=1` and review the baseline diff.
