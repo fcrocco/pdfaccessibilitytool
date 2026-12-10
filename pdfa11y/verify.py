@@ -66,7 +66,10 @@ def pdf_structure_check(pdf_path: str) -> dict:
             if "/Alt" in e and str(e.Alt).strip():
                 fig_alt += 1
         content = rec(e.K, pg) if "/K" in e else False
-        if not content and s not in ("/TD", "/TH", "/TR") and "/Alt" not in e and "/ActualText" not in e:
+        kids = (list(e.K) if isinstance(e.K, pikepdf.Array) else [e.K]) if "/K" in e else []
+        # a grouping tag around one other tag and nothing else (WeasyPrint's wrapper around a picture)
+        wrapper = s in ("/NonStruct", "/Span", "/Div") and len(kids) == 1 and _wraps_only_image(kids[0])
+        if (not content or wrapper) and s not in ("/TD", "/TH", "/TR") and "/Alt" not in e and "/ActualText" not in e:
             empty += 1                  # what YuJa Panorama reports as "The tag is empty"
         return content
 
@@ -76,19 +79,41 @@ def pdf_structure_check(pdf_path: str) -> dict:
     return {"tags": dict(counts.most_common(14)), "figures": fig_total, "figures_with_alt": fig_alt,
             "empty_tags": empty, "heading_order_problems": skips,
             "reading_order_jumps": reading_order_jumps(pdf_path),
+            "mcid_order_pages": mcid_order_pages(pdf),
             "pdfua_identifier": "pdfuaid:part" in str(meta) or "pdfuaid" in pdf.Root.Metadata.read_bytes().decode("latin1"),
             "lang": str(pdf.Root.get("/Lang", "")), "display_doc_title": bool(pdf.Root.get("/ViewerPreferences", {}).get("/DisplayDocTitle", False)),
             "title": str(pdf.docinfo.get("/Title", "")), "bookmarks": len(pymupdf.open(pdf_path).get_toc())}
 
 
+def mcid_order_pages(pdf) -> list:
+    """Pages whose marked-content numbers don't go up in tag order. YuJa Panorama reports these as
+    "Check reading order" (it compares the numbers with the tag order, not the positions on the page)."""
+    from .render import tag_order_mcids
+    order = tag_order_mcids(pdf)
+    return [i + 1 for i, p in enumerate(pdf.pages) if order.get(p.objgen, []) != sorted(order.get(p.objgen, []))]
+
+
+def _wraps_only_image(e) -> bool:
+    """e is a Figure or Formula, or a plain grouping tag around one (and nothing else)."""
+    import pikepdf
+    if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
+        return False
+    if str(e.S) in ("/Figure", "/Formula"):
+        return True
+    if str(e.S) in ("/NonStruct", "/Span", "/Div") and "/K" in e:
+        kids = list(e.K) if isinstance(e.K, pikepdf.Array) else [e.K]
+        return len(kids) == 1 and _wraps_only_image(kids[0])
+    return False
+
+
 def reading_order_jumps(pdf_path: str) -> list:
-    """Places where the tag order (what a screen reader follows) jumps back up the page: the next tagged
-    piece of text sits wholly above the one before it, as in a two-column layout read down one column and
-    then the next, or a table cell that wraps onto a second line with each line tagged on its own (the next
-    cell then starts higher up). YuJa Panorama flags these as "Check reading order".
-    Going on to the next cell of the same table row is not a jump: a row is read across, and a cell with
-    several paragraphs or list items is followed by the next cell, which starts back at the top of the row.
-    Returns [{"page", "text", "after"}]."""
+    """Places where the reading order jumps back up the page, the way YuJa Panorama looks for them
+    ("Check reading order", counted once per page): going through each page's marked content in tag order,
+    a piece of text that sits wholly above the piece read just before it. Header cells (TH) are not counted,
+    as Panorama doesn't count them. A jump between two cells of one table row ("in_table") is the right
+    order (a row is read across), but Panorama still flags it when a cell holds several paragraphs and the
+    next cell starts back at the top of the row.
+    Returns [{"page", "text", "after", "in_table"}]."""
     import pdfplumber
     import pikepdf
     pdf = pikepdf.open(pdf_path)
@@ -96,15 +121,25 @@ def reading_order_jumps(pdf_path: str) -> list:
     if root is None:
         return []
     page_no = {p.objgen: i for i, p in enumerate(pdf.pages)}
-    order = []          # tagged pieces of text in reading order: ([(page index, mcid), ...], row, cell) per tag
+    order = []          # (page index, mcid, header cell?, table row)
     seen = set()
 
-    def walk(e, pg, row=None, cell=None):
+    def walk(e, pg, th, row):
         if isinstance(e, pikepdf.Array):
             for x in e:
-                walk(x, pg)
+                walk(x, pg, th, row)
             return
-        if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
+        if isinstance(e, int):
+            if pg is not None:
+                order.append((page_no.get(pg.objgen), int(e), th, row))
+            return
+        if not isinstance(e, pikepdf.Dictionary):
+            return
+        if "/S" not in e:
+            if str(e.get("/Type", "")) == "/MCR":
+                mpg = e.get("/Pg", pg)
+                if mpg is not None:
+                    order.append((page_no.get(mpg.objgen), int(e.MCID), th, row))
             return
         try:
             if e.objgen in seen:
@@ -112,29 +147,13 @@ def reading_order_jumps(pdf_path: str) -> list:
             seen.add(e.objgen)
         except Exception:
             pass
-        pg = e.get("/Pg", pg)
-        if str(e.S) == "/TR":
+        s = str(e.S)
+        if s == "/TR":
             row = e.objgen
-        elif str(e.S) in ("/TD", "/TH"):
-            cell = e.objgen
-        kids = list(e.K) if isinstance(e.get("/K"), pikepdf.Array) else ([e.K] if "/K" in e else [])
-        own = []
-        for x in kids:
-            if isinstance(x, int) and pg is not None:
-                own.append((page_no.get(pg.objgen), int(x)))
-            elif isinstance(x, pikepdf.Dictionary) and "/S" not in x and str(x.get("/Type", "")) == "/MCR":
-                mpg = x.get("/Pg", pg)
-                if mpg is not None:
-                    own.append((page_no.get(mpg.objgen), int(x.MCID)))
-            else:
-                if own:
-                    order.append((own, row, cell))
-                    own = []
-                walk(x, pg, row, cell)
-        if own:
-            order.append((own, row, cell))
+        if "/K" in e:
+            walk(e.K, e.get("/Pg", pg), th or s == "/TH", row)
 
-    walk(root.K, None)
+    walk(root.K, None, False, None)
     boxes, text = {}, {}
     with pdfplumber.open(pdf_path) as pl:
         for i, p in enumerate(pl.pages):
@@ -146,17 +165,14 @@ def reading_order_jumps(pdf_path: str) -> list:
                 boxes[(i, m)] = [c["top"], c["bottom"]] if b is None else [min(b[0], c["top"]), max(b[1], c["bottom"])]
                 text[(i, m)] = text.get((i, m), "") + c["text"]
     jumps, prev = [], None
-    for piece, row, cell in order:
-        for pg in dict.fromkeys(p for p, _ in piece):        # a tag split over two pages: one box per page
-            ms = [m for p, m in piece if p == pg and (p, m) in boxes]
-            if not ms:
-                continue
-            b = [min(boxes[(pg, m)][0] for m in ms), max(boxes[(pg, m)][1] for m in ms)]
-            t = "".join(text[(pg, m)] for m in ms)
-            next_cell = row is not None and prev and prev[3] == row and prev[4] != cell
-            if prev and prev[0] == pg and b[1] < prev[1][0] - 2 and not next_cell:
-                jumps.append({"page": pg + 1, "text": t[:60], "after": prev[2][:60]})
-            prev = (pg, b, t, row, cell)
+    for pg, m, th, row in order:
+        b = boxes.get((pg, m))
+        if not b:
+            continue
+        if prev and prev[0] == pg and b[1] < prev[1][0] - 2 and not th:
+            jumps.append({"page": pg + 1, "text": text[(pg, m)][:60], "after": text[prev[2]][:60],
+                          "in_table": row is not None and row == prev[3]})
+        prev = (pg, b, (pg, m), row)
     return jumps
 
 

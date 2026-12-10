@@ -428,7 +428,9 @@ def test_wrapped_cell_lines_become_one_tag(tmp_path):
                 spans(e.K, out)
         return out
     kids = spans(pdf.Root.StructTreeRoot.K, [])
-    assert len(kids) == 1 and len(kids[0].K) >= 2        # one span holding every line of the cell
+    assert len(kids) == 1 and len(kids[0].K) == 1        # one span, one piece of marked content, every line
+    import pymupdf
+    assert pymupdf.open(path)[0].get_text().split() == "Not constrained at all 1".split()
 
 
 def test_lms_checks_do_not_flag_length():
@@ -436,3 +438,29 @@ def test_lms_checks_do_not_flag_length():
     from pdfa11y import verify
     html = "<main><p>" + "word " * 9000 + "</p></main>"
     assert verify.lms_checks(html) == []
+
+
+def test_pictures_are_not_empty_tags_and_numbers_follow_tag_order(tmp_path):
+    """Panorama: a wrapper tag around a picture counts as empty, and a page whose marked-content numbers don't
+    go up in tag order (WeasyPrint draws pictures last) gets "Check reading order"."""
+    import base64
+    import io
+    import weasyprint
+    import pymupdf
+    from PIL import Image
+    from pdfa11y import render, verify
+    b = io.BytesIO(); Image.new("RGB", (60, 40), (200, 0, 0)).save(b, "PNG")
+    src = "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+    html_str = (f'<html lang="en"><title>T</title><h1>T</h1><p>Before the picture.</p><figure><img src="{src}" '
+                f'alt="A red box"><figcaption>Figure 1. Red.</figcaption></figure><p>After.</p>'
+                f'<p><img src="{src}" alt="Another red box"></p>')
+    raw = str(tmp_path / "raw.pdf")
+    weasyprint.HTML(string=html_str).write_pdf(raw, pdf_variant="pdf/ua-1")
+    st = verify.pdf_structure_check(raw)
+    assert st["mcid_order_pages"] == [1] and st["empty_tags"] > 0
+    out = str(tmp_path / "o.pdf")
+    render.render_pdf(html_str, out, "T")
+    st = verify.pdf_structure_check(out)
+    assert st["mcid_order_pages"] == [] and st["empty_tags"] == 0 and st["figures_with_alt"] == 2
+    # the page looks exactly the same
+    assert pymupdf.open(out)[0].get_pixmap(dpi=40).samples == pymupdf.open(raw)[0].get_pixmap(dpi=40).samples
