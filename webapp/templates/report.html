@@ -22,8 +22,8 @@
 <h3>Final check: every change is on the list of allowed accessibility changes</h3>
 <p>The tool may only make the changes below, each required by WCAG 2.1 AA, PDF/UA or the LMS accessibility checkers (except the optional fair use cover page). Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
 <table class="data">
-  <caption>Allowed changes and how many this document has</caption>
-  <thead><tr><th scope="col">Allowed change</th><th scope="col">Source</th><th scope="col">Requirement</th><th scope="col">In this document</th></tr></thead>
+  <caption>What the tool is allowed to change, and how often it did in this document</caption>
+  <thead><tr><th scope="col">Change the tool may make</th><th scope="col">Required by</th><th scope="col">Rule</th><th scope="col">Times in this document</th></tr></thead>
   <tbody>
   {% for id, desc, src, req in allowed_list %}<tr><th scope="row">{{ desc }}</th><td>{{ src }}</td><td>{{ req }}</td><td>{{ '{:,}'.format(ac.counts.get(id, 0)) }}</td></tr>{% endfor %}
   </tbody>
@@ -87,8 +87,8 @@
 {% macro lms_row(rule, label, source) %}{% set f = lms | selectattr("rule", "equalto", rule) | first %}
     <tr><th scope="row">{{ label }}</th><td>{{ source }}</td><td>{% if f %}{{ f.severity | capitalize }}: {{ f.count }} found{% else %}No problems{% endif %}</td></tr>{% endmacro %}
 <table class="data">
-  <caption>Automated checks on the outputs</caption>
-  <thead><tr><th scope="col">Check</th><th scope="col">Source</th><th scope="col">Result</th></tr></thead>
+  <caption>Checks run on the finished HTML page and PDF</caption>
+  <thead><tr><th scope="col">What is checked</th><th scope="col">Required by</th><th scope="col">Result</th></tr></thead>
   <tbody>
     <tr><th scope="row">Accessibility rules on the HTML page (axe-core)</th><td>WCAG 2.1 A and AA</td>
       <td>{% if axe.error is defined %}Could not run: {{ axe.error[:200] }}{% else %}{{ axe.violations|length }} violation{{ '' if axe.violations|length == 1 else 's' }}{% endif %}</td></tr>
