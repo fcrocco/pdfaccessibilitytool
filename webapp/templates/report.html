@@ -53,7 +53,7 @@
 
 {% set ac = result.allowed_changes_check %}
 {% if ac %}
-<h2 id="accessibility-checklist">Accessibility Checklist</h2>
+<h2 id="accessibility-checklist">Accessibility Check</h2>
 <p>The tool may only make the changes below. Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
 <table class="data" aria-labelledby="accessibility-checklist">
   <thead><tr><th scope="col">Change the tool may make</th><th scope="col">Required by</th><th scope="col">Rule</th><th scope="col">Times in this document</th></tr></thead>
@@ -86,7 +86,7 @@
   {% endif %}
 </div>
 {% endif %}
-<h2 id="remediated-checklist">Remediated Document Checklist</h2>
+<h2 id="remediated-checklist">Remediated Document Check</h2>
 <p id="remediated-checklist-desc">Checks run on the finished HTML page and PDF.</p>
 {% set axe = result.axe %}
 {% set ps = result.pdf_structure %}
