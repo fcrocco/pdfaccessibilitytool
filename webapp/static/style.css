@@ -29,6 +29,9 @@ label, legend { display:block; font-weight:600; margin-bottom:.25rem; }
 legend { padding:0; }
 .optional { font-weight:400; color:var(--muted); }
 .hint { color:var(--muted); margin:.1rem 0 .4rem; font-size:.95rem; }
+div.hint p { margin:0 0 .2rem; }
+div.hint ul { margin:.1rem 0 0; padding-left:1.3rem; }
+div.hint li { margin:.1rem 0; overflow-wrap:anywhere; }
 input[type=text], input[type=email], input[type=file], textarea { width:100%; max-width:40rem; font:inherit; padding:.45rem .55rem; border:2px solid var(--line); border-radius:4px; background:#fff; color:var(--ink); }
 textarea.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size:.9rem; }
 .checkbox { display:flex; align-items:flex-start; gap:.55rem; margin:.5rem 0; }

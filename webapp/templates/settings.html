@@ -29,31 +29,41 @@
     <legend>AI service</legend>
     <div class="radio"><input type="radio" id="p-none" name="provider" value="none" {% if form.provider in ('none', '', None) %}checked{% endif %}>
       <label for="p-none">No AI <span class="optional">(nothing is ever sent to an AI service)</span></label></div>
-    <div class="radio"><input type="radio" id="p-anthropic" name="provider" value="anthropic" aria-describedby="p-anthropic-hint" {% if form.provider == 'anthropic' %}checked{% endif %}>
-      <label for="p-anthropic">Claude, through the Anthropic API</label></div>
-    <p class="hint radio-hint" id="p-anthropic-hint">Needs an API key from console.anthropic.com. Use a university account or agreement rather than a personal one.</p>
+    <div class="radio"><input type="radio" id="p-online" name="provider" value="online" aria-describedby="p-online-hint" {% if form.provider == 'online' %}checked{% endif %}>
+      <label for="p-online">An online AI service, through its API</label></div>
+    <p class="hint radio-hint" id="p-online-hint">Any AI company whose API accepts OpenAI-style requests, which most do: for example OpenRouter, DeepInfra, OpenAI, Google Gemini or Anthropic. You need an account and an API key from that company. Use a university account or agreement rather than a personal one.</p>
     <div class="radio"><input type="radio" id="p-oai" name="provider" value="openai-compatible" aria-describedby="p-oai-hint" {% if form.provider == 'openai-compatible' %}checked{% endif %}>
-      <label for="p-oai">A self-hosted or institutional model</label></div>
-    <p class="hint radio-hint" id="p-oai-hint">A vision model on your own server (for example Ollama or vLLM) or a campus AI gateway that accepts OpenAI-style requests. Nothing goes to an outside company unless that server sends it.</p>
+      <label for="p-oai">A model on this computer or your own server</label></div>
+    <p class="hint radio-hint" id="p-oai-hint">A vision model running under Ollama or vLLM, or a campus AI gateway. Nothing goes to an outside company unless that server sends it.</p>
   </fieldset>
 
   <div class="field">
-    <label for="api_key">API key <span class="optional">(Claude: required; self-hosted: only if your server asks for one)</span></label>
-    <p class="hint" id="api_key-hint">{% if key_hint %}A key is saved ({{ key_hint }}). Leave this empty to keep it.{% else %}Stored on this server only, and never shown again.{% endif %}</p>
-    {{ ferr('api_key') }}
-    <input type="password" id="api_key" name="api_key" autocomplete="new-password" spellcheck="false" aria-describedby="api_key-hint{% if (errors | selectattr(0, 'equalto', 'api_key') | list) %} api_key-error{% endif %}" {{ invalid('api_key') }}>
-  </div>
-  <div class="field">
-    <label for="base_url">Model server address <span class="optional">(self-hosted only)</span></label>
-    <p class="hint" id="base_url-hint">For example http://localhost:11434/v1 for Ollama on this computer.</p>
+    <label for="base_url">API address</label>
+    <div class="hint" id="base_url-hint">
+      <p>Where the service receives requests. Each service lists it in its documentation. Some examples:</p>
+      <ul>
+        <li>Ollama on this computer: http://localhost:11434/v1</li>
+        <li>OpenRouter: https://openrouter.ai/api/v1</li>
+        <li>DeepInfra: https://api.deepinfra.com/v1/openai</li>
+        <li>OpenAI: https://api.openai.com/v1</li>
+        <li>Google Gemini: https://generativelanguage.googleapis.com/v1beta/openai</li>
+        <li>Anthropic: https://api.anthropic.com/v1</li>
+      </ul>
+    </div>
     {{ ferr('base_url') }}
     <input type="text" id="base_url" name="base_url" value="{{ form.base_url or '' }}" spellcheck="false" inputmode="url" aria-describedby="base_url-hint{% if (errors | selectattr(0, 'equalto', 'base_url') | list) %} base_url-error{% endif %}" {{ invalid('base_url') }}>
   </div>
   <div class="field">
-    <label for="model">Model name <span class="optional">(Claude: optional, default claude-sonnet-5-5; self-hosted: required)</span></label>
-    <p class="hint" id="model-hint">For a self-hosted model, the name your model server uses, for example llama3.2-vision.</p>
+    <label for="model">Model name</label>
+    <p class="hint" id="model-hint">Exactly as the service lists it, for example gemma4:26b in Ollama. It must be a model that can read images.</p>
     {{ ferr('model') }}
     <input type="text" id="model" name="model" value="{{ form.model or '' }}" spellcheck="false" aria-describedby="model-hint{% if (errors | selectattr(0, 'equalto', 'model') | list) %} model-error{% endif %}" {{ invalid('model') }}>
+  </div>
+  <div class="field">
+    <label for="api_key">API key <span class="optional">(online service: required; your own server: only if it asks for one)</span></label>
+    <p class="hint" id="api_key-hint">{% if key_hint %}A key is saved ({{ key_hint }}). Leave this empty to keep it.{% else %}Stored on this server only, and never shown again.{% endif %}</p>
+    {{ ferr('api_key') }}
+    <input type="password" id="api_key" name="api_key" autocomplete="new-password" spellcheck="false" aria-describedby="api_key-hint{% if (errors | selectattr(0, 'equalto', 'api_key') | list) %} api_key-error{% endif %}" {{ invalid('api_key') }}>
   </div>
   <div class="actions-inline">
     <button type="submit" class="button" name="action" value="save">Save</button>

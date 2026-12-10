@@ -163,8 +163,22 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     # validation errors
     r = client.post("/settings", data={"csrf": tok, "provider": "openai-compatible", "base_url": "nope"})
     assert r.status_code == 400 and 'href="#base_url"' in r.text and 'href="#model"' in r.text
-    r = client.post("/settings", data={"csrf": tok, "provider": "anthropic"})
+    r = client.post("/settings", data={"csrf": tok, "provider": "online"})
+    assert r.status_code == 400 and all(f'href="#{f}"' in r.text for f in ("base_url", "model", "api_key"))
+    r = client.post("/settings", data={"csrf": tok, "provider": "anthropic"})     # old form value: now "online"
     assert r.status_code == 400 and 'href="#api_key"' in r.text
+    # any online API that accepts OpenAI-style requests, not only Claude
+    r = client.post("/settings", follow_redirects=False, data={"csrf": tok, "provider": "online",
+                    "base_url": "https://openrouter.ai/api/v1/", "model": "some/vision-model", "api_key": "or-key-5678"})
+    assert r.status_code == 303
+    assert ais.saved() == {"provider": "openai-compatible", "where": "online", "base_url": "https://openrouter.ai/api/v1",
+                           "model": "some/vision-model", "api_key": "or-key-5678"}
+    assert ais.describe()["label"] == "an online AI service (openrouter.ai)"
+    assert ais.env_for_jobs()["ALT_WHERE"] == "online"
+    page = client.get("/settings").text
+    assert 'id="p-online" name="provider" value="online" aria-describedby="p-online-hint" checked' in page
+    assert "Claude" not in page
+    assert "online AI service (openrouter.ai)" in client.get("/").text
     # save a self-hosted provider
     r = client.post("/settings", follow_redirects=False, data={"csrf": tok, "provider": "openai-compatible",
                     "base_url": "http://127.0.0.1:9/v1", "model": "vision-test", "api_key": "secret-key-1234"})
@@ -176,6 +190,8 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0]
     env = ais.env_for_jobs()
     assert env["ALT_PROVIDER"] == "openai-compatible" and env["ALT_API_KEY"] == "secret-key-1234"
+    assert ais.saved()["where"] == "local" and 'value="openai-compatible" aria-describedby="p-oai-hint" checked' in page
+    assert ais.describe()["label"] == "a self-hosted or institutional model"
     # an empty key keeps the saved one
     client.post("/settings", data={"csrf": tok, "provider": "openai-compatible",
                                    "base_url": "http://127.0.0.1:9/v1", "model": "vision-test"})
