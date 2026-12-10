@@ -94,6 +94,15 @@
     <tr><th scope="row">PDF/UA identifier, title and language</th>
       <td>{{ 'Present' if result.pdf_structure.pdfua_identifier else 'Missing' }}; “{{ result.pdf_structure.title }}”; {{ result.pdf_structure.lang or 'no language' }}</td></tr>
     <tr><th scope="row">Figures in the PDF with alt text</th><td>{{ result.pdf_structure.figures_with_alt }} of {{ result.pdf_structure.figures }}</td></tr>
+    {% if result.pdf_structure.empty_tags is defined %}
+    <tr><th scope="row">Empty tags in the PDF (Panorama: “The tag is empty”)</th><td>{{ 'None' if not result.pdf_structure.empty_tags else result.pdf_structure.empty_tags ~ ' found' }}</td></tr>
+    <tr><th scope="row">Heading levels in the PDF (start at 1, none skipped)</th><td>{{ 'Correct' if not result.pdf_structure.heading_order_problems else result.pdf_structure.heading_order_problems ~ ' problem' ~ ('' if result.pdf_structure.heading_order_problems == 1 else 's') }}</td></tr>
+    {% endif %}
+    {% if result.pdf_structure.reading_order_jumps is defined %}
+    {% set jumps = result.pdf_structure.reading_order_jumps %}
+    <tr><th scope="row">Reading order in the PDF (Panorama: “Check reading order”)</th>
+      <td>{% if not jumps %}No jumps back up a page{% else %}{{ jumps|length }} jump{{ '' if jumps|length == 1 else 's' }} back up a page, on page{{ '' if jumps|map(attribute='page')|unique|list|length == 1 else 's' }} {{ jumps|map(attribute='page')|unique|join(', ') }}{% endif %}</td></tr>
+    {% endif %}
   </tbody>
 </table>
 {% if axe.violations %}
