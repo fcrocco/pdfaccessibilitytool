@@ -374,10 +374,58 @@ def test_output_pdf_has_no_empty_tags_and_starts_at_h1(tmp_path):
     words = " ".join(f"<em>word{i}</em>" for i in range(200))       # inline elements broken across lines
     doc.blocks = [Block("heading", text="The title", level=1), Block("para", text="x", html=words)]
     doc.blocks += [Block("heading", text=f"{i}. Section", level=2) for i in range(1, 8)]
+    # a table whose first cell wraps onto three lines: the next cell starts higher up the page
+    doc.blocks.append(Block("table", rows=[["Kind", "Value"], ["A rather long row label " * 12, "1"],
+                                           ["Short", "2"]], header_rows=1))
     doc.notice = fair_use_notice("The title", "", False)
     html_str = render.render_html(doc, {}, {})
     assert '<h1 id="notice-h">' in html_str
+    # what WeasyPrint makes on its own fails the checks (so the checks can see the problems) ...
+    import weasyprint
+    raw = str(tmp_path / "raw.pdf")
+    weasyprint.HTML(string=html_str).write_pdf(raw, pdf_variant="pdf/ua-1")
+    st = verify.pdf_structure_check(raw)
+    assert st["empty_tags"] > 0
+    # ... and the tool's output passes them, with the same text
     path = str(tmp_path / "o.pdf")
     render.render_pdf(html_str, path, "T")
     st = verify.pdf_structure_check(path)
-    assert st["empty_tags"] == 0 and st["heading_order_problems"] == 0
+    assert st["empty_tags"] == 0 and st["heading_order_problems"] == 0 and st["reading_order_jumps"] == []
+    import pymupdf
+    assert [p.get_text() for p in pymupdf.open(path)] == [p.get_text() for p in pymupdf.open(raw)]
+
+
+def test_reading_order_check_finds_a_two_column_list(tmp_path):
+    import weasyprint
+    from pdfa11y import verify
+    items = "".join(f"<li>Item number {i}</li>" for i in range(1, 21))
+    path = str(tmp_path / "cols.pdf")
+    weasyprint.HTML(string=f'<html lang="en"><title>T</title><ol style="columns: 2">{items}</ol>').write_pdf(
+        path, pdf_variant="pdf/ua-1")
+    jumps = verify.reading_order_jumps(path)
+    assert len(jumps) == 1 and "11" in jumps[0]["text"]
+
+
+def test_wrapped_cell_lines_become_one_tag(tmp_path):
+    """Each line of a wrapped cell was its own tag, so the next cell started 'above' it (Panorama)."""
+    import pikepdf
+    from pdfa11y import render
+    html_str = ('<html lang="en"><title>T</title><table><tr><th scope="row" style="width:3em">Not constrained at all</th>'
+                '<td>1</td></tr></table>')
+    path = str(tmp_path / "t.pdf")
+    render.render_pdf(html_str, path, "T")
+    pdf = pikepdf.open(path)
+
+    def spans(e, out):
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                spans(x, out)
+        elif isinstance(e, pikepdf.Dictionary) and "/S" in e:
+            if str(e.S) == "/TH":
+                k = e.K
+                out.extend(x for x in (k if isinstance(k, pikepdf.Array) else [k]))
+            elif "/K" in e:
+                spans(e.K, out)
+        return out
+    kids = spans(pdf.Root.StructTreeRoot.K, [])
+    assert len(kids) == 1 and len(kids[0].K) >= 2        # one span holding every line of the cell

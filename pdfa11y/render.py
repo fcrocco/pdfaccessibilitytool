@@ -450,21 +450,76 @@ def render_pdf(html_str: str, out_path: str, title: str):
 _KEEP_EMPTY = {"/TD", "/TH", "/TR"}
 
 
+# content-stream operators that put something on the page
+_PAINT = {"Tj", "TJ", "'", '"', "Do", "sh", "f", "F", "f*", "B", "B*", "b", "b*", "S", "s", "BI", "INLINE IMAGE"}
+
+
+def _drop_empty_marked_content(pdf, apply=True):
+    """WeasyPrint opens a tagged span for runs of spaces (between italic words, at line ends) and draws
+    nothing in it (BT ET). Checkers such as YuJa Panorama count each tag that points only at such a span as
+    "The tag is empty". The span markers are taken out of the page and the tags stop pointing at them.
+    Returns {(page objgen, mcid)} of what was dropped (apply=False: only finds them, for the final check)."""
+    import pikepdf
+    dropped = set()
+    for page in pdf.pages:
+        ops = list(pikepdf.parse_content_stream(page))
+        stack = []          # [index of BDC/BMC, mcid or None, painted?]
+        drop = set()
+        for n, (operands, op) in enumerate(ops):
+            o = str(op)
+            if o in ("BDC", "BMC"):
+                mcid = None
+                if o == "BDC" and len(operands) > 1 and isinstance(operands[1], pikepdf.Dictionary) \
+                        and "/MCID" in operands[1]:
+                    mcid = int(operands[1].MCID)
+                stack.append([n, mcid, False])
+            elif o == "EMC" and stack:
+                start, mcid, painted = stack.pop()
+                if mcid is not None and not painted:
+                    drop.update((start, n))
+                    dropped.add((page.objgen, mcid))
+                if painted and stack:
+                    stack[-1][2] = True
+            elif o in _PAINT:
+                if stack:
+                    stack[-1][2] = True
+        if drop and apply:
+            page.Contents = pdf.make_stream(pikepdf.unparse_content_stream(
+                [x for n, x in enumerate(ops) if n not in drop]))
+    if dropped and apply:
+        pt = pdf.Root.StructTreeRoot.get("/ParentTree")
+        by_page = {}
+        for page in pdf.pages:
+            if "/StructParents" in page:
+                by_page[page.objgen] = int(page.StructParents)
+        if pt is not None:
+            tree = pikepdf.NumberTree(pt)
+            for og, mcid in dropped:
+                sp = by_page.get(og)
+                if sp is not None and sp in tree:
+                    arr = tree[sp]
+                    if isinstance(arr, pikepdf.Array) and mcid < len(arr):
+                        arr[mcid] = None
+    return dropped
+
+
 def _fix_tags(path):
     """Tidy WeasyPrint's tag tree:
     - PDF/UA: equations belong in <Formula> elements (with Alt), not <Figure>.
-    - Empty tags go: WeasyPrint leaves a tag with no content where an inline element (an <em> word, a <sup>)
-      breaks across lines. Checkers such as YuJa Panorama report each one ("The tag is empty and contains
-      no content"), and a screen reader may announce an empty group. Nothing on the page refers to them."""
+    - Empty tags go: WeasyPrint leaves tags with no content where an inline element (an <em> word, a <sup>)
+      breaks across lines, and tags that point only at spaces it never draws. Checkers such as YuJa Panorama
+      report each one ("The tag is empty and contains no content"), and a screen reader may announce an
+      empty group. Nothing on the page refers to them."""
     import pikepdf
     pdf = pikepdf.open(path, allow_overwriting_input=True)
     root = pdf.Root.get("/StructTreeRoot")
     if root is None:
         return
-    changed = 0
+    empty_mc = _drop_empty_marked_content(pdf)
+    changed = len(empty_mc)
     seen = set()
 
-    def has_content(e):
+    def has_content(e, pg=None):
         """Visit e (a struct element); drop its empty children; True if anything is left in it."""
         nonlocal changed
         try:
@@ -473,6 +528,7 @@ def _fix_tags(path):
             seen.add(e.objgen)
         except Exception:
             pass
+        pg = e.get("/Pg", pg)
         if str(e.get("/S", "")) == "/Figure" and str(e.get("/Alt", "")).startswith("Equation "):
             e.S = pikepdf.Name("/Formula")
             changed += 1
@@ -483,12 +539,19 @@ def _fix_tags(path):
         keep = []
         for x in kids:
             if isinstance(x, pikepdf.Dictionary) and "/S" in x and str(x.get("/Type", "/StructElem")) == "/StructElem":
-                if has_content(x) or str(x.S) in _KEEP_EMPTY or "/Alt" in x or "/ActualText" in x:
+                if has_content(x, pg) or str(x.S) in _KEEP_EMPTY or "/Alt" in x or "/ActualText" in x:
                     keep.append(x)
                 else:
                     changed += 1
+            elif isinstance(x, int):
+                if pg is None or (pg.objgen, int(x)) not in empty_mc:
+                    keep.append(x)
+            elif isinstance(x, pikepdf.Dictionary) and str(x.get("/Type", "")) == "/MCR":
+                mpg = x.get("/Pg", pg)
+                if mpg is None or (mpg.objgen, int(x.MCID)) not in empty_mc:
+                    keep.append(x)
             else:
-                keep.append(x)          # marked content (MCID), MCR or OBJR: real content
+                keep.append(x)          # OBJR (a link annotation): real content
         if len(keep) != len(kids):
             if not keep:
                 del e["/K"]
@@ -499,6 +562,74 @@ def _fix_tags(path):
         return bool(keep)
 
     has_content(root)
+    changed += _merge_line_spans(pdf)
     if changed:
         pdf.save(path)
     pdf.close()
+
+
+_PLAIN_SPAN_KEYS = {"/K", "/S", "/Type", "/P", "/Pg"}
+
+
+def _merge_line_spans(pdf) -> int:
+    """WeasyPrint tags each line of text as its own <Span>. When text in a table cell wraps, the next cell's
+    first line sits higher on the page than this cell's last line, and checkers that compare tags by position
+    (YuJa Panorama: "Check reading order") take that for text read out of order. Plain line spans next to each
+    other in one element (no language, alt or other attribute of their own, same page) become one span, so a
+    paragraph or cell is one piece of text covering all its lines. Reading order and words are unchanged.
+    Returns how many spans were merged."""
+    import pikepdf
+    root = pdf.Root.StructTreeRoot
+    sp_of = {p.objgen: int(p.StructParents) for p in pdf.pages if "/StructParents" in p}
+    tree = pikepdf.NumberTree(root.ParentTree) if "/ParentTree" in root else None
+    merged = 0
+    seen = set()
+
+    def plain(x):
+        return (isinstance(x, pikepdf.Dictionary) and str(x.get("/S", "")) == "/Span"
+                and set(x.keys()) <= _PLAIN_SPAN_KEYS and "/K" in x
+                and all(isinstance(m, int) for m in (x.K if isinstance(x.K, pikepdf.Array) else [x.K])))
+
+    def mcids(x):
+        return list(x.K) if isinstance(x.K, pikepdf.Array) else [x.K]
+
+    def visit(e, pg=None):
+        nonlocal merged
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                visit(x, pg)
+            return
+        if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
+            return
+        try:
+            if e.objgen in seen:
+                return
+            seen.add(e.objgen)
+        except Exception:
+            pass
+        pg = e.get("/Pg", pg)
+        if isinstance(e.get("/K"), pikepdf.Array):
+            out, first = [], None
+            for x in e.K:
+                xpg = x.get("/Pg", pg) if isinstance(x, pikepdf.Dictionary) else None
+                if plain(x) and first is not None and xpg is not None \
+                        and first.get("/Pg", pg) is not None and first.get("/Pg", pg).objgen == xpg.objgen:
+                    ms = mcids(x)
+                    first.K = pikepdf.Array(mcids(first) + ms)
+                    sp = sp_of.get(xpg.objgen)
+                    if tree is not None and sp is not None and sp in tree:
+                        arr = tree[sp]
+                        for m in ms:
+                            if m < len(arr):
+                                arr[m] = first
+                    merged += 1
+                    continue
+                first = x if plain(x) else None
+                out.append(x)
+            if len(out) != len(e.K):
+                e.K = pikepdf.Array(out) if len(out) > 1 else out[0]
+        if "/K" in e:
+            visit(e.K, pg)
+
+    visit(root.K)
+    return merged

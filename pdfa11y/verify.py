@@ -25,19 +25,84 @@ def axe_html(html_path: str, out_json: str, shot: str | None = None) -> dict:
 
 
 def pdf_structure_check(pdf_path: str) -> dict:
-    """Tag-level checks on the output PDF beyond the generic audit."""
+    """Tag-level checks on the output PDF beyond the generic audit, including what YuJa Panorama reports:
+    empty tags, a first heading that isn't H1 or a skipped level, and reading order that jumps back up a page."""
     import pikepdf
+    from .render import _drop_empty_marked_content
     pdf = pikepdf.open(pdf_path)
+    unpainted = _drop_empty_marked_content(pdf, apply=False)
     counts = Counter()
     fig_alt, fig_total, th, empty = 0, 0, 0, 0
     headings = []
     seen = set()
 
-    def rec(e):
+    def rec(e, pg=None):
+        """Returns True if e points at something drawn on a page."""
         nonlocal fig_alt, fig_total, th, empty
         if isinstance(e, pikepdf.Array):
+            return any([rec(x, pg) for x in e])
+        if isinstance(e, int):
+            return pg is None or (pg.objgen, int(e)) not in unpainted
+        if not isinstance(e, pikepdf.Dictionary):
+            return False
+        if "/S" not in e:
+            if str(e.get("/Type", "")) == "/MCR":
+                mpg = e.get("/Pg", pg)
+                return mpg is None or (mpg.objgen, int(e.MCID)) not in unpainted
+            return True                 # OBJR: a link annotation
+        try:
+            if e.objgen in seen:
+                return True
+            seen.add(e.objgen)
+        except Exception:
+            pass
+        s = str(e.S)
+        pg = e.get("/Pg", pg)
+        counts[s] += 1
+        if re.fullmatch(r"/H[1-6]", s):
+            headings.append(int(s[2]))
+        if s == "/Figure":
+            fig_total += 1
+            if "/Alt" in e and str(e.Alt).strip():
+                fig_alt += 1
+        content = rec(e.K, pg) if "/K" in e else False
+        if not content and s not in ("/TD", "/TH", "/TR") and "/Alt" not in e and "/ActualText" not in e:
+            empty += 1                  # what YuJa Panorama reports as "The tag is empty"
+        return content
+
+    rec(pdf.Root.StructTreeRoot.K)
+    skips = sum(1 for a, b in zip(headings, headings[1:]) if b > a + 1) + (1 if headings and headings[0] != 1 else 0)
+    meta = pdf.open_metadata()
+    return {"tags": dict(counts.most_common(14)), "figures": fig_total, "figures_with_alt": fig_alt,
+            "empty_tags": empty, "heading_order_problems": skips,
+            "reading_order_jumps": reading_order_jumps(pdf_path),
+            "pdfua_identifier": "pdfuaid:part" in str(meta) or "pdfuaid" in pdf.Root.Metadata.read_bytes().decode("latin1"),
+            "lang": str(pdf.Root.get("/Lang", "")), "display_doc_title": bool(pdf.Root.get("/ViewerPreferences", {}).get("/DisplayDocTitle", False)),
+            "title": str(pdf.docinfo.get("/Title", "")), "bookmarks": len(pymupdf.open(pdf_path).get_toc())}
+
+
+def reading_order_jumps(pdf_path: str) -> list:
+    """Places where the tag order (what a screen reader follows) jumps back up the page: the next tagged
+    piece of text sits wholly above the one before it, as in a two-column layout read down one column and
+    then the next, or a table cell that wraps onto a second line with each line tagged on its own (the next
+    cell then starts higher up). YuJa Panorama flags these as "Check reading order".
+    Going on to the next cell of the same table row is not a jump: a row is read across, and a cell with
+    several paragraphs or list items is followed by the next cell, which starts back at the top of the row.
+    Returns [{"page", "text", "after"}]."""
+    import pdfplumber
+    import pikepdf
+    pdf = pikepdf.open(pdf_path)
+    root = pdf.Root.get("/StructTreeRoot")
+    if root is None:
+        return []
+    page_no = {p.objgen: i for i, p in enumerate(pdf.pages)}
+    order = []          # tagged pieces of text in reading order: ([(page index, mcid), ...], row, cell) per tag
+    seen = set()
+
+    def walk(e, pg, row=None, cell=None):
+        if isinstance(e, pikepdf.Array):
             for x in e:
-                rec(x)
+                walk(x, pg)
             return
         if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
             return
@@ -47,27 +112,52 @@ def pdf_structure_check(pdf_path: str) -> dict:
             seen.add(e.objgen)
         except Exception:
             pass
-        s = str(e.S)
-        counts[s] += 1
-        if "/K" not in e and s not in ("/TD", "/TH", "/TR"):
-            empty += 1                  # what YuJa Panorama reports as "The tag is empty"
-        if re.fullmatch(r"/H[1-6]", s):
-            headings.append(int(s[2]))
-        if s == "/Figure":
-            fig_total += 1
-            if "/Alt" in e and str(e.Alt).strip():
-                fig_alt += 1
-        if "/K" in e:
-            rec(e.K)
+        pg = e.get("/Pg", pg)
+        if str(e.S) == "/TR":
+            row = e.objgen
+        elif str(e.S) in ("/TD", "/TH"):
+            cell = e.objgen
+        kids = list(e.K) if isinstance(e.get("/K"), pikepdf.Array) else ([e.K] if "/K" in e else [])
+        own = []
+        for x in kids:
+            if isinstance(x, int) and pg is not None:
+                own.append((page_no.get(pg.objgen), int(x)))
+            elif isinstance(x, pikepdf.Dictionary) and "/S" not in x and str(x.get("/Type", "")) == "/MCR":
+                mpg = x.get("/Pg", pg)
+                if mpg is not None:
+                    own.append((page_no.get(mpg.objgen), int(x.MCID)))
+            else:
+                if own:
+                    order.append((own, row, cell))
+                    own = []
+                walk(x, pg, row, cell)
+        if own:
+            order.append((own, row, cell))
 
-    rec(pdf.Root.StructTreeRoot.K)
-    meta = pdf.open_metadata()
-    skips = sum(1 for a, b in zip(headings, headings[1:]) if b > a + 1) + (1 if headings and headings[0] != 1 else 0)
-    return {"tags": dict(counts.most_common(14)), "figures": fig_total, "figures_with_alt": fig_alt,
-            "empty_tags": empty, "heading_order_problems": skips,
-            "pdfua_identifier": "pdfuaid:part" in str(meta) or "pdfuaid" in pdf.Root.Metadata.read_bytes().decode("latin1"),
-            "lang": str(pdf.Root.get("/Lang", "")), "display_doc_title": bool(pdf.Root.get("/ViewerPreferences", {}).get("/DisplayDocTitle", False)),
-            "title": str(pdf.docinfo.get("/Title", "")), "bookmarks": len(pymupdf.open(pdf_path).get_toc())}
+    walk(root.K, None)
+    boxes, text = {}, {}
+    with pdfplumber.open(pdf_path) as pl:
+        for i, p in enumerate(pl.pages):
+            for c in p.chars:
+                m = c.get("mcid")
+                if m is None or not c["text"].strip():
+                    continue
+                b = boxes.get((i, m))
+                boxes[(i, m)] = [c["top"], c["bottom"]] if b is None else [min(b[0], c["top"]), max(b[1], c["bottom"])]
+                text[(i, m)] = text.get((i, m), "") + c["text"]
+    jumps, prev = [], None
+    for piece, row, cell in order:
+        for pg in dict.fromkeys(p for p, _ in piece):        # a tag split over two pages: one box per page
+            ms = [m for p, m in piece if p == pg and (p, m) in boxes]
+            if not ms:
+                continue
+            b = [min(boxes[(pg, m)][0] for m in ms), max(boxes[(pg, m)][1] for m in ms)]
+            t = "".join(text[(pg, m)] for m in ms)
+            next_cell = row is not None and prev and prev[3] == row and prev[4] != cell
+            if prev and prev[0] == pg and b[1] < prev[1][0] - 2 and not next_cell:
+                jumps.append({"page": pg + 1, "text": t[:60], "after": prev[2][:60]})
+            prev = (pg, b, t, row, cell)
+    return jumps
 
 
 def _words(t):
