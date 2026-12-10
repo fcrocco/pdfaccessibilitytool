@@ -21,7 +21,9 @@ Reply with JSON only: {{"alt": "...", "description": "..."}}
   refers to. Charts: the main finding, naming what is compared. Logos and badges: the name or words they show.
   Copy names, numbers and words exactly as they appear in the image or context; never invent or guess them.
   OCR words, when given, help you read small print exactly, but trust the image where they disagree.
-  Say why the image is here, using the nearby text.
+  Use the nearby text only to identify what the image shows (which screen, which character, which data);
+  describe the image itself, not the rules or explanations around it.
+  Never write "decorative" in the alt: if the image is decorative, reply DECORATIVE as below.
   Never start with "Image of", "Picture of", "Photo of" or "Screenshot of".
 - "description": only for complex images (charts, diagrams, data-dense screens) - the full detail a reader needs,
   1-4 sentences; otherwise "".
@@ -147,14 +149,21 @@ def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
     return {"alt": t, "decorative": False}
 
 
+_ABBREV = re.compile(r"(?:\b(?:vs|Inv|Fig|Figs|No|Nos|Vol|Eq|Eqs|approx|etc|cf|pp|Dr|Mr|Mrs|Ms|St|Co|Inc|Ltd|Dept|e\.g|i\.e)|\b[A-Za-z])$", re.I)
+
+
 def short_alt(text: str, limit: int = ALT_MAX) -> str:
     """Shorten alt text at a natural boundary (label before ':' / first sentence / last clause that fits)."""
     t = " ".join(text.split())
     if len(t) <= limit:
         return t
-    m = re.match(r"^(.{25,%d}?)[.:;](\s|$)" % (limit - 1), t)
-    if m:
-        return m.group(1).strip() + "."
+    for m in re.finditer(r"[.:;](?=\s|$)", t[:limit]):
+        head = t[:m.start()]
+        if len(head) < 25:
+            continue
+        if m.group(0) == "." and _ABBREV.search(head):     # "vs." / "Inv." / "Fig." is not a sentence end
+            continue
+        return head.strip() + "."
     cut = t[:limit - 1]
     for sep in ("; ", ", ", " "):
         k = cut.rfind(sep)

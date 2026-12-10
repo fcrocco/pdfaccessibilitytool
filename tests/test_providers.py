@@ -270,3 +270,10 @@ def test_decorative_inline_icon_is_not_an_img():
     assert 'class="icon decorative-icon" aria-hidden="true"' in out and '<img class="icon"' not in out
     out = render.render_html(doc, {"k1": {"alt": "Badge assignment", "decorative": False}}, {"k1": buf.getvalue()})
     assert '<img class="icon"' in out and 'alt="Badge assignment"' in out
+
+
+def test_short_alt_does_not_cut_at_abbreviations():
+    t = ("Four panels showing global clustering coefficient vs. cluster size for DMDOHEMA and DMDBTDMA "
+         "at three concentrations of the malonamide.")
+    assert not alt_text.short_alt(t).endswith("vs.")
+    assert len(alt_text.short_alt(t)) <= alt_text.ALT_MAX
