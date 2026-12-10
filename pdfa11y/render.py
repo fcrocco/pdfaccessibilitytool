@@ -28,6 +28,7 @@ figure { margin: 1.1rem 0 1.4rem; }
 figure img { max-width: 100%; height: auto; border: 1px solid var(--rule); }
 figure img.decorative { border: 0; }
 img.icon { height: 1.3em; width: auto; vertical-align: -0.3em; margin: 0 0.15em; }
+span.decorative-icon { display: inline-block; height: 1.3em; vertical-align: -0.3em; margin: 0 0.15em; }
 .table-wrap { overflow-x: auto; margin: 1rem 0 1.5rem; position: relative; }
 .table-wrap:focus { outline: 3px solid #ffbf47; outline-offset: 2px; }
 table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
@@ -173,7 +174,13 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
         if png is None:
             return ""
         if meta.get("decorative"):
-            return f'<img class="icon" src="{_b64(png)}" alt="">'
+            # CSS background, not <img alt="">: WeasyPrint would still tag an <img> as a Figure with no alt
+            # in the PDF; a background is an Artifact, and hidden from screen readers in the HTML.
+            from PIL import Image
+            import io
+            w, h = Image.open(io.BytesIO(png)).size
+            return (f'<span class="icon decorative-icon" aria-hidden="true" style="width:{1.3 * w / max(h, 1):.2f}em;'
+                    f'background:url({_b64(png)}) center / contain no-repeat"></span>')
         alt = meta.get("alt") or "icon (description needed)"
         return f'<img class="icon" src="{_b64(png)}" alt="{html.escape(alt)}">'
 

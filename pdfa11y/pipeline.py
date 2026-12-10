@@ -119,13 +119,73 @@ def suspect_words(doc, limit: int = 200):
     return [{"word": w, "context": c} for w, c in list(seen.items())[:limit]]
 
 
-def gather_images(doc, icons: dict):
-    """Every image that needs alt text: key -> png, plus the context and kind (figure/equation/icon) sent to AI."""
+def _block_text(b) -> str:
+    if b.kind in ("para", "heading"):
+        return b.text or ""
+    if b.kind == "list":
+        return " ".join(re.sub("<[^>]+>", " ", str(x)) for x in (b.items or []))
+    return ""
+
+
+def _nearby(blocks, i, step, limit=300) -> str:
+    """Text of the nearest paragraph/heading/list before (step -1) or after (step 1) block i."""
+    j = i + step
+    while 0 <= j < len(blocks) and abs(j - i) <= 3:
+        t = " ".join(_block_text(blocks[j]).split())
+        if t:
+            return t[-limit:] if step < 0 else t[:limit]
+        if blocks[j].kind in ("figure", "table", "equation"):
+            break
+        j += step
+    return ""
+
+
+def image_words(png: bytes, limit: int = 300) -> str:
+    """Words printed inside an image (OCR), so the AI can copy names and numbers exactly. Only words Tesseract
+    is confident about (80+) are kept, read at normal and double size, whichever finds more. '' if none."""
+    try:
+        import io
+        import pytesseract
+        from PIL import Image
+        img = Image.open(io.BytesIO(png)).convert("L")
+        if img.width < 30 or img.height < 15:
+            return ""
+        best = []
+        for f in (1, 2):
+            im = img.resize((img.width * f, img.height * f)) if f > 1 else img
+            d = pytesseract.image_to_data(im, config="--psm 11 --oem 1", output_type=pytesseract.Output.DICT)
+            words = [w.strip() for w, c in zip(d["text"], d["conf"])
+                     if w.strip() and float(c) >= 80 and re.search(r"[A-Za-z0-9]", w)]
+            if len(words) > len(best):
+                best = words
+    except Exception:
+        return ""
+    return " ".join(best)[:limit] if len(best) >= 2 else ""
+
+
+def gather_images(doc, icons: dict, ocr: bool = False):
+    """Every image that needs alt text: key -> png, plus the context and kind (figure/equation/icon) sent to AI.
+
+    A figure's context gives its caption, the text just before and after it, and (ocr=True, only worth it when
+    AI will draft the alt text) the words printed inside it."""
     images, contexts, kinds = {}, {}, {}
-    for b in doc.blocks:
+    for i, b in enumerate(doc.blocks):
         if b.kind == "figure":
+            if b.img_id in images:                # the same image again (logo on every page): described once
+                continue
             images[b.img_id] = b.img_bytes
-            contexts[b.img_id] = (b.caption + " | " if b.caption else "") + (b.review_note or "")
+            before = _nearby(doc.blocks, i, -1) or (b.review_note or "")
+            after = _nearby(doc.blocks, i, 1)
+            parts = [f"Caption: {b.caption}" if b.caption else "",
+                     f"Text before the image: {before}" if before else "",
+                     f"Text after the image: {after}" if after else ""]
+            prior = " ".join(" ".join(_block_text(x).split()) for x in doc.blocks[max(0, i - 3):i])
+            if b.review_note and " ".join(b.review_note.split())[:60] not in prior:
+                parts.append(f"Note: {b.review_note}")
+            words = image_words(b.img_bytes) if ocr else ""
+            if words:
+                parts.append(f"Words read from the image by OCR (may contain errors): {words}")
+            contexts[b.img_id] = "\n".join(p for p in parts if p)
             kinds[b.img_id] = "figure"
         elif b.kind == "equation":
             images[b.img_id] = b.img_bytes
@@ -183,9 +243,9 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                                                  scanned) if notice else None
 
     # ---- alt text
-    images, contexts, kinds = gather_images(doc, icons)
     from .providers import NoAI, from_env
     provider = from_env() if ai else NoAI()
+    images, contexts, kinds = gather_images(doc, icons, ocr=provider.name != "none")
     ai_log: list = []
     alts = alt_text.resolve(images, alt_json, contexts, kinds, provider=provider, ai_log=ai_log)
     with open(os.path.join(outdir, f"{name}_ai_log.json"), "w") as f:

@@ -13,12 +13,17 @@ import os
 import re
 
 PROMPT_FIGURE = """You are writing alt text for an image in a course document that must meet WCAG 2.1 AA.
-Context (text just before the image, or its caption): {ctx}
+Context from the document:
+{ctx}
 Reply with JSON only: {{"alt": "...", "description": "..."}}
 - "alt": the image's PURPOSE in this context, one sentence of at most 120 characters (LMS checkers flag longer).
   Screenshots: start with the screen's name, then the key values or the highlighted/selected element the text
   refers to. Charts: the main finding, naming what is compared. Logos and badges: the name or words they show.
   Copy names, numbers and words exactly as they appear in the image or context; never invent or guess them.
+  OCR words, when given, help you read small print exactly, but trust the image where they disagree.
+  Use the nearby text only to identify what the image shows (which screen, which character, which data);
+  describe the image itself, not the rules or explanations around it.
+  Never write "decorative" in the alt: if the image is decorative, reply DECORATIVE as below.
   Never start with "Image of", "Picture of", "Photo of" or "Screenshot of".
 - "description": only for complex images (charts, diagrams, data-dense screens) - the full detail a reader needs,
   1-4 sentences; otherwise "".
@@ -26,6 +31,7 @@ If the image is purely decorative (ornament, divider, background), reply with th
 instead of JSON."""
 
 ALT_MAX = 120
+CTX_MAX = 1200     # caption, nearby text and words read from the image
 # Reply length limits. Figures reply with JSON that can carry a 1-4 sentence description, and some
 # self-hosted models are wordy, so they get room; icons answer in a few words. ALT_MAX_TOKENS overrides.
 MAX_TOKENS = {"icon": 100, "figure": 800, "equation": 800}
@@ -143,14 +149,21 @@ def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
     return {"alt": t, "decorative": False}
 
 
+_ABBREV = re.compile(r"(?:\b(?:vs|Inv|Fig|Figs|No|Nos|Vol|Eq|Eqs|approx|etc|cf|pp|Dr|Mr|Mrs|Ms|St|Co|Inc|Ltd|Dept|e\.g|i\.e)|\b[A-Za-z])$", re.I)
+
+
 def short_alt(text: str, limit: int = ALT_MAX) -> str:
     """Shorten alt text at a natural boundary (label before ':' / first sentence / last clause that fits)."""
     t = " ".join(text.split())
     if len(t) <= limit:
         return t
-    m = re.match(r"^(.{25,%d}?)[.:;](\s|$)" % (limit - 1), t)
-    if m:
-        return m.group(1).strip() + "."
+    for m in re.finditer(r"[.:;](?=\s|$)", t[:limit]):
+        head = t[:m.start()]
+        if len(head) < 25:
+            continue
+        if m.group(0) == "." and _ABBREV.search(head):     # "vs." / "Inv." / "Fig." is not a sentence end
+            continue
+        return head.strip() + "."
     cut = t[:limit - 1]
     for sep in ("; ", ", ", " "):
         k = cut.rfind(sep)
@@ -164,7 +177,8 @@ Reply with ONLY the name a screen reader should say in place of the icon, so the
 (1-4 words, no period, no quotes). If the button shows a word, use that word exactly. Otherwise name what it
 does, not what it looks like ("Search", not "Magnifying glass").
 Examples: Go button / Value help / Save / Search / Expand menu
-If it is purely decorative (adds nothing to the sentence), reply exactly: DECORATIVE"""
+An icon that marks certain items (for example a symbol shown next to some assignments) is not decorative: name
+what it marks. Only if it adds nothing to the sentence, reply exactly: DECORATIVE"""
 
 
 PROMPT_EQUATION = """This image is a numbered display equation from a scientific article. Context: "{ctx}"
@@ -210,13 +224,13 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
         if provider is not None and getattr(provider, "name", "none") != "none":
             kind = kinds.get(key)
             prompt = (PROMPT_ICON if kind == "icon" else PROMPT_EQUATION if kind == "equation" else PROMPT_FIGURE
-                      ).format(ctx=contexts.get(key, "")[:600])
+                      ).format(ctx=contexts.get(key, "")[:CTX_MAX])
             if ai_log is not None:
                 import datetime
                 ai_log.append({"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                                "provider": provider.name, "model": getattr(provider, "model", ""),
                                "image_key": key, "kind": kind or "figure", "image_bytes": len(png or b""),
-                               "context_sent": contexts.get(key, "")[:600]})
+                               "context_sent": contexts.get(key, "")[:CTX_MAX]})
             try:
                 from .providers import Truncated
                 try:

@@ -30,12 +30,42 @@ from pdfa11y.audit import audit_pdf  # noqa: E402
 from pdfa11y.providers import Truncated, from_env  # noqa: E402
 
 
-def baseline_prompts(ref: str) -> dict:
-    src = subprocess.run(["git", "-C", ROOT, "show", f"{ref}:pdfa11y/alt_text.py"], check=True,
-                         capture_output=True, text=True).stdout
-    mod = types.ModuleType("alt_text_baseline")
-    exec(compile(src, f"{ref}:pdfa11y/alt_text.py", "exec"), mod.__dict__)
-    return {"figure": mod.PROMPT_FIGURE, "icon": mod.PROMPT_ICON, "equation": mod.PROMPT_EQUATION}
+_BASELINE_SCRIPT = r"""
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pdfa11y import alt_text, pipeline
+from pdfa11y.audit import audit_pdf
+pdf = sys.argv[2]
+out = {"prompts": {"figure": alt_text.PROMPT_FIGURE, "icon": alt_text.PROMPT_ICON,
+                   "equation": alt_text.PROMPT_EQUATION}, "contexts": {}, "kinds": {}}
+if pdf:
+    info = audit_pdf(pdf)["info"]
+    if info.get("scanned_pages", 0) >= 0.5 * info["pages"]:
+        from pdfa11y import extract_scan
+        doc, icons = extract_scan.build_document(pdf, "x.pdf"), {}
+    else:
+        from pdfa11y import extract_digital
+        extract_digital.ICON_STORE.clear()
+        doc = extract_digital.build_document(pdf, "x.pdf")
+        icons = dict(extract_digital.ICON_STORE)
+    _, out["contexts"], out["kinds"] = pipeline.gather_images(doc, icons)
+print(json.dumps(out))
+"""
+
+
+class Baseline:
+    """The engine at an earlier git ref, run in a separate process: its prompts, and the context it would send."""
+
+    def __init__(self, ref: str):
+        import tempfile
+        self.dir = tempfile.mkdtemp(prefix="alt_baseline_")
+        archive = subprocess.run(["git", "-C", ROOT, "archive", ref, "pdfa11y"], check=True, capture_output=True).stdout
+        subprocess.run(["tar", "-x", "-C", self.dir], input=archive, check=True)
+
+    def run(self, pdf: str = "") -> dict:
+        res = subprocess.run([sys.executable, "-c", _BASELINE_SCRIPT, self.dir, pdf], check=True,
+                             capture_output=True, text=True)
+        return json.loads(res.stdout.strip().splitlines()[-1])
 
 
 def current_prompts() -> dict:
@@ -52,7 +82,7 @@ def reviewed_alts() -> dict:
     return out
 
 
-def images_of(pdf: str):
+def images_of(pdf: str, ocr: bool = True):
     before = audit_pdf(pdf)
     scanned = before["info"].get("scanned_pages", 0) >= 0.5 * before["info"]["pages"]
     if scanned:
@@ -63,7 +93,7 @@ def images_of(pdf: str):
         extract_digital.ICON_STORE.clear()
         doc = extract_digital.build_document(pdf, os.path.basename(pdf))
         icons = dict(extract_digital.ICON_STORE)
-    return pipeline.gather_images(doc, icons)
+    return pipeline.gather_images(doc, icons, ocr=ocr)
 
 
 def ask(provider, png, prompt, kind) -> dict:
@@ -108,7 +138,7 @@ def write_html(rows, path, model):
             "<table><tr><th scope='col'>Image</th><th scope='col'>Old instructions</th>"
             "<th scope='col'>New instructions</th><th scope='col'>Reviewed (approved earlier)</th></tr><tr>"
             f"<td><img src='data:image/png;base64,{r['png_b64']}' alt=''><p class='note'>{html.escape(r['kind'])}; "
-            f"context: {html.escape(r['context'][:200])}</p></td>"
+            f"context sent with the new version: {html.escape(r['context'][:500])}</p></td>"
             f"<td>{cell(r['old'])}</td><td>{cell(r['new'])}</td>"
             f"<td>{html.escape(ref.get('alt', '')) if ref else '<span class=note>none</span>'}</td></tr></table>")
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Alt text: old vs new instructions</title>
@@ -131,12 +161,17 @@ def main():
     provider = from_env()
     if provider.name == "none":
         sys.exit("No AI provider configured (set ALT_PROVIDER etc.).")
-    old, new = baseline_prompts(a.baseline_ref), current_prompts()
+    base = Baseline(a.baseline_ref)
+    old, new = base.run()["prompts"], current_prompts()
     reviewed = reviewed_alts()
     os.makedirs(a.out, exist_ok=True)
     rows = []
     for pdf in a.pdfs:
+        t0 = time.time()
         images, contexts, kinds = images_of(pdf)
+        print(f"{os.path.basename(pdf)}: {len(images)} images, gathered in {time.time() - t0:.1f} s "
+              "(includes reading words in images)", flush=True)
+        old_ctx = base.run(pdf)["contexts"]
         n_icons = 0
         for key, png in images.items():
             kind = kinds.get(key) or "figure"
@@ -144,10 +179,11 @@ def main():
                 n_icons += 1
                 if n_icons > a.max_icons:
                     continue
-            ctx = contexts.get(key, "")[:600]
-            row = {"doc": os.path.basename(pdf), "key": key, "kind": kind, "context": ctx,
+            ctx = contexts.get(key, "")[:alt_text.CTX_MAX]
+            octx = old_ctx.get(key, ctx)[:600]
+            row = {"doc": os.path.basename(pdf), "key": key, "kind": kind, "context": ctx, "old_context": octx,
                    "png_b64": base64.b64encode(png).decode(), "reviewed": reviewed.get(key),
-                   "old": ask(provider, png, old[kind].format(ctx=ctx), kind),
+                   "old": ask(provider, png, old[kind].format(ctx=octx), kind),
                    "new": ask(provider, png, new[kind].format(ctx=ctx), kind)}
             rows.append(row)
             print(f"{row['doc'][:30]} {key} {kind}: old {row['old'].get('alt', row['old'].get('error'))!r} | "
