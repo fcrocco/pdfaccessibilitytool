@@ -50,7 +50,15 @@ still needs a person. Use **Preview** to skim the HTML and check that headings a
 
 - **Accessible HTML page**: one file. Upload to Moodle as a File, or paste into a Page.
 - **Tagged PDF**: same content as the HTML, as a single-column PDF/UA file.
-- **Content check report**: keep it as evidence.
+
+For your records (not for students), each as one HTML file that opens in any browser:
+
+- **Content check report**: a snapshot of the latest version, comparing its text word for word with the
+  original PDF. Keep it as evidence that the text is unchanged.
+- **Change log**: the dated history of everything that happened to the document (upload, each run of the
+  tool, AI drafts, every edit and approval in the review, and who made it). The server deletes its copy with
+  the document's files, so download it if you want to keep it.
+- **AI use log**: every request the document sent to an AI model, with the exact text sent with each image.
 
 Until every image is approved (and, for scans, the OCR is confirmed), downloads are marked as drafts.
 
