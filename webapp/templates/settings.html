@@ -31,7 +31,7 @@
       <label for="p-none">No AI <span class="optional">(nothing is ever sent to an AI service)</span></label></div>
     <div class="radio"><input type="radio" id="p-online" name="provider" value="online" aria-describedby="p-online-hint" {% if form.provider == 'online' %}checked{% endif %}>
       <label for="p-online">An online AI service, through its API</label></div>
-    <p class="hint radio-hint" id="p-online-hint">Any AI company whose API accepts OpenAI-style requests, which most do: for example OpenRouter, DeepInfra, OpenAI, Google Gemini or Anthropic. You need an account and an API key from that company. Use a university account or agreement rather than a personal one.</p>
+    <p class="hint radio-hint" id="p-online-hint">Any AI company whose API accepts OpenAI-style requests, which most do: for example OpenRouter, DeepInfra, OpenAI, Google Gemini, or Anthropic. You need an account and an API key from that company. Use a university account or agreement rather than a personal one.</p>
     <div class="radio"><input type="radio" id="p-oai" name="provider" value="openai-compatible" aria-describedby="p-oai-hint" {% if form.provider == 'openai-compatible' %}checked{% endif %}>
       <label for="p-oai">A model on this computer or your own server</label></div>
     <p class="hint radio-hint" id="p-oai-hint">A vision model running under Ollama or vLLM, or a campus AI gateway. Nothing goes to an outside company unless that server sends it.</p>

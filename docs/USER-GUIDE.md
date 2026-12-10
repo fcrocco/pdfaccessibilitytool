@@ -4,7 +4,7 @@
 
 On a shared server you sign in first, with your university account or with the name and temporary password
 the tool's administrator gave you (you then choose your own password). Your documents are private: only you
-can open them, their review, change log and downloads. On a shared server the documents page is called
+can open them, their review, change log, and downloads. On a shared server the documents page is called
 **My documents**. **Your account** has your upload preferences (start each upload with the AI switch on, or the
 fair use cover page ticked) and **Sign out**. Uploads from everyone wait in one line and take turns, so the
 document's page may say it is waiting behind others; it updates by itself.
@@ -16,7 +16,7 @@ On your own computer there is no sign-in.
 Go to **Upload**, drag the PDF into the large dashed box (or click **Choose a file**), and optionally pick one of your **folders** from the menu, or choose **New folder…** and type a name (a course, department, project, or anything else), so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; you can change a document's folder on its page.
 
 **AI-drafted alt text**: turn on the switch to have AI write a first draft of each image's alt text. The switch
-is greyed out until an AI service is set up on the **AI settings** page (choose an online AI service and enter its API address, model and key, or
+is greyed out until an AI service is set up on the **AI settings** page (choose an online AI service and enter its API address, model, and key, or
 enter the address of a model on your own server, then press **Save and test the connection**). Leave it off for library-licensed readings (journal articles, e-book chapters) unless the
 license allows AI tools. With it off, nothing leaves the server and you write the alt text yourself.
 
@@ -43,7 +43,7 @@ save partway through and come back.
 ## 3. Check report
 
 Shows whether the remediated text is identical to the original (it must be, apart from allowed accessibility
-changes such as alt text, table captions and descriptive link names), the automated WCAG results, and what
+changes such as alt text, table captions, and descriptive link names), the automated WCAG results, and what
 still needs a person. Use **Preview** to skim the HTML and check that headings and reading order make sense.
 
 ## 4. Download
