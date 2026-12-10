@@ -189,7 +189,8 @@ def review_status(job, result, review) -> dict:
     scanned = bool(result and result.get("kind") == "scanned")
     ocr_pending = scanned and not review.get("ocr_reviewed")
     content_ok = bool(result and result.get("content_check", {}).get("identical")
-                      and result.get("pdf_text_check", {}).get("identical"))
+                      and result.get("pdf_text_check", {}).get("identical")
+                      and (result.get("image_check") or {"ok": True}).get("ok"))     # older results have no image check
     # every change is on the itemized list of allowed accessibility changes (pdfa11y/allowed_changes.py);
     # a change outside the list can't be confirmed away: the files stay drafts
     allowed_ok = bool(result) and (result.get("allowed_changes_check") or {"ok": True}).get("ok") \

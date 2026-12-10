@@ -24,7 +24,7 @@
 <p>These three files are not for students. The check report shows the final text matches the original, the change log is the history of every change along the way, and the AI use log lists what was sent to an AI model.</p>
 <ul class="downloads">
   {% if outputs.report %}<li><a href="/jobs/{{ job.id }}/files/report" download>Content check report</a>
-    <span class="hint">A snapshot of the latest version: the tool's comparison of its text with the original PDF, word for word, and the list of accessibility changes it was allowed to make. <a href="/jobs/{{ job.id }}/report">Read it in the browser</a>.</span></li>{% endif %}
+    <span class="hint">A snapshot of the latest version: the tool's comparison of its text and images with the original PDF, and the list of accessibility changes it was allowed to make. <a href="/jobs/{{ job.id }}/report">Read it in the browser</a>.</span></li>{% endif %}
   <li><a href="/jobs/{{ job.id }}/files/changelog" download>Change log</a>
     <span class="hint">A dated history of everything that happened to this document: the upload, each run of the tool, AI drafts, and every edit and approval in the review, with who made it. <a href="/jobs/{{ job.id }}/changes">Read it in the browser</a>.</span></li>
   <li><a href="/jobs/{{ job.id }}/files/ai-log" download>AI use log</a>

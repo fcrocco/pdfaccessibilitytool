@@ -698,3 +698,153 @@ def pdf_matches_html(pdf_path: str, html_str: str) -> dict:
             [{"type": "only in PDF", "token": w, "count": c} for w, c in ic.most_common(40)]
     return {"identical": not diffs, "html_tokens": len(h), "pdf_tokens": len(p), "differences": diffs,
             "allowed": {"list markers printed by the PDF": sum(allowed.values()), "moved": sum(moved.values())}}
+
+
+# ------------------------------------------------------------------ images
+# The image check is independent of the extraction code: it looks at every picture placed on the original's pages
+# and confirms that the same picture, pixel for pixel at the copy's resolution, is in the HTML page and in the PDF.
+# Allowed differences mirror the page-layout rules the text check uses (see IMAGE_ALLOWED).
+IMAGE_ALLOWED = {
+    "decoration": "Logo or decoration repeated on many pages, left out as page layout",
+    "margin": "Picture in the page header or footer area, left out as page layout",
+    "scan": "Scanned page image, replaced by its text",
+    "tiny": "Picture too small to see (under 3 points)",
+}
+_MEAN = 4.0          # exact size: average gray-level difference (0-255) allowed between the original and the copy
+_SPOTS = 0.001       # exact size: share of pixels allowed to differ strongly (anti-aliasing at edges)
+_LOOSE = 48          # other sizes: longest side, in pixels, at which the two pictures are compared
+_LOOSE_MEAN = 12.0   # other sizes: average difference allowed after scaling both to _LOOSE pixels
+_DPIS = (110, 150, 200)   # resolutions the tool draws figures and inline pictures at
+
+
+def _diff_stats(a, b, strong=64):
+    from PIL import ImageChops
+    hist = ImageChops.difference(a.convert("L"), b.convert("L")).histogram()
+    total = max(1, sum(hist))
+    return sum(i * c for i, c in enumerate(hist)) / total, sum(hist[strong + 1:]) / total
+
+
+def _loose(a, b) -> float:
+    """Average difference of two pictures scaled to the same small size, allowing a one-pixel shift either way
+    (the copy may be cut a point wider or narrower than the original's picture)."""
+    from PIL import Image
+    s = _LOOSE / max(a.size)
+    size = (max(4, round(a.size[0] * s)), max(4, round(a.size[1] * s)))
+    ga = a.convert("L").resize(size, Image.BILINEAR)
+    gb = b.convert("L").resize((size[0] + 2, size[1] + 2), Image.BILINEAR)
+    best = 255.0
+    for dx in range(3):
+        for dy in range(3):
+            best = min(best, _diff_stats(ga, gb.crop((dx, dy, dx + size[0], dy + size[1])))[0])
+    return min(best, _diff_stats(ga, b.convert("L").resize(size, Image.BILINEAR))[0])
+
+
+def _match(renders, ar, pool) -> tuple:
+    """(found, closest score). renders: the original's area drawn at the tool's resolutions, by pixel size."""
+    best = 255.0
+    for cand in pool:
+        car = cand.size[0] / max(cand.size[1], 1)
+        if abs(car - ar) > 0.1 * ar:
+            continue
+        exact = renders.get(cand.size)
+        if exact is not None:
+            mean, spots = _diff_stats(exact, cand)
+            if mean <= _MEAN and spots <= _SPOTS:
+                return True, mean
+        ref = exact or max(renders.values(), key=lambda im: im.size[0])
+        score = _loose(ref, cand)
+        best = min(best, score)
+        if score <= _LOOSE_MEAN:
+            return True, score
+    return False, best
+
+
+def _html_images(html_str: str) -> list:
+    import base64, io
+    from PIL import Image
+    out = []
+    for m in re.finditer(r"data:image/[a-z+]+;base64,([A-Za-z0-9+/=]+)", html_str):
+        try:
+            out.append(Image.open(io.BytesIO(base64.b64decode(m.group(1)))).convert("RGB"))
+        except Exception:
+            pass
+    return out
+
+
+def _pdf_images(pdf_path: str) -> list:
+    import io
+    from PIL import Image
+    doc = pymupdf.open(pdf_path)
+    out, seen = [], set()
+    for page in doc:
+        for im in page.get_images(full=True):
+            x = im[0]
+            if x in seen:
+                continue
+            seen.add(x)
+            try:
+                pix = pymupdf.Pixmap(doc, x)
+                if pix.n - pix.alpha >= 4:
+                    pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+                if pix.alpha:
+                    pix = pymupdf.Pixmap(pix, 0)
+                out.append(Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB"))
+            except Exception:
+                pass
+    return out
+
+
+def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = False) -> dict:
+    """Every picture on the original's pages must be in the HTML page and in the PDF, unchanged, unless it is one
+    of the allowed page-layout differences. Returns counts plus the pictures that fail."""
+    import io
+    from PIL import Image
+    src = pymupdf.open(src_pdf)
+    n = len(src)
+    placements, xref_pages = [], {}
+    for page in src:
+        for info in page.get_image_info(xrefs=True):
+            r = pymupdf.Rect(info["bbox"]) & page.rect
+            placements.append((page, r, info.get("xref", 0)))
+            xref_pages.setdefault(info.get("xref", 0), set()).add(page.number)
+    html_pool, pdf_pool = _html_images(html_str), _pdf_images(pdf_path)
+    allowed, missing, kept, seen = Counter(), [], 0, {}
+    for page, r, x in placements:
+        H, W = page.rect.height, page.rect.width
+        if r.is_empty or r.width < 3 or r.height < 3:
+            allowed[IMAGE_ALLOWED["tiny"]] += 1
+            continue
+        if scanned and abs(r) > 0.4 * abs(page.rect):
+            allowed[IMAGE_ALLOWED["scan"]] += 1
+            continue
+        if scanned:
+            # a figure inside a scan is cut from the page picture, not placed as its own image: nothing to compare
+            continue
+        key = (x, round(r.width), round(r.height))
+        if key in seen:                       # the same picture placed again: one comparison is enough
+            res = seen[key]
+        else:
+            renders = {}
+            for dpi in _DPIS:
+                im = Image.open(io.BytesIO(page.get_pixmap(clip=r, dpi=dpi, alpha=False).tobytes("png"))).convert("RGB")
+                renders[im.size] = im
+            ar = r.width / r.height
+            res = (_match(renders, ar, html_pool), _match(renders, ar, pdf_pool))
+            seen[key] = res
+        (in_html, score_h), (in_pdf, score_p) = res
+        if in_html and in_pdf:
+            kept += 1
+            continue
+        if in_html or in_pdf:
+            pass                              # in one copy only: always a failure
+        elif x and len(xref_pages.get(x, ())) >= max(3, 0.3 * n):
+            allowed[IMAGE_ALLOWED["decoration"]] += 1
+            continue
+        elif r.y1 < 0.08 * H or r.y0 > 0.93 * H:
+            allowed[IMAGE_ALLOWED["margin"]] += 1
+            continue
+        missing.append({"page": page.number + 1, "where": "the PDF" if in_html else ("the HTML page" if in_pdf else "both copies"),
+                        "size": f"{round(r.width)} × {round(r.height)} points",
+                        "closest": round(min(score_h, score_p), 1)})
+    return {"ok": not missing, "original": len(placements), "kept": kept, "allowed": dict(allowed),
+            "missing": missing}

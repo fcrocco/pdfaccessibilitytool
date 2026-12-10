@@ -81,6 +81,8 @@ def test_sample(name, tmp_path):
     assert r["allowed_changes_check"]["ok"], r["allowed_changes_check"]["violations"][:10]
     # 2c. title, author, and copyright notices kept (text and metadata)
     assert r["attribution_check"]["ok"], r["attribution_check"]["violations"]
+    # 2d. every picture from the original reaches both copies unchanged (or is an allowed page-layout difference)
+    assert r["image_check"]["ok"], r["image_check"]["missing"]
     # 3. WCAG 2.1 AA automated checks on the HTML, and reflow at 320 px
     assert "violations" in r["axe"], r["axe"]
     assert r["axe"]["violations"] == [], r["axe"]["violations"]

@@ -269,6 +269,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     render.render_pdf(pdf_html, pdf_path, doc.title)
     pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
     attribution = allowed_changes.attribution_check(src, doc, html_str, pdf_path, notices)
+    # every picture on the original's pages is in both copies, unchanged (or an allowed page-layout difference)
+    images_kept = verify.image_check(src, html_str, pdf_path, scanned)
 
     # ---- verify (independent of the remediation code paths)
     axe = verify.axe_html(html_path, os.path.join(outdir, f"{name}_axe.json"), os.path.join(outdir, f"{name}_html_view.png"))
@@ -286,7 +288,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "alt_kinds": kinds, "contexts": contexts,
         "low_conf_words": getattr(doc, "low_conf_words", [])[:80],
         "ocr_suspects": suspects, "fixes_applied": applied_fixes,
-        "content_check": content, "pdf_text_check": pdf_text,
+        "content_check": content, "pdf_text_check": pdf_text, "image_check": images_kept,
         "allowed_changes_check": allowed,
         "attribution_check": attribution,
         "corrections": doc.corrections, "dispositions": doc.dispositions, "html": html_path,

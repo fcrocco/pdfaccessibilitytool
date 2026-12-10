@@ -5,25 +5,32 @@
 <h1>Check Report: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/report">Download this report as a file</a></p>
 
-<h2 id="content-check">Content Check</h2>
-<p>The remediated copy must carry the original's text unchanged. Text may be added or replaced only where an accessibility requirement needs it (alt text, image descriptions, table captions, descriptive link names, navigation). The check compares every word and punctuation mark, capitalization included{% if result.kind == 'scanned' %}, against the text read from the page images{% endif %}.</p>
+<h2 id="content-check">Document Integrity Check</h2>
+<p>Compares the remediated HTML page and PDF with the original to confirm that no text or images were changed, added, or removed beyond what accessibility requires. Allowed differences, such as page numbers marked as decoration, text reordered for screen readers, and decorative images hidden from screen readers, are counted below. Any other difference fails this check.</p>
+{% set ic = result.image_check %}
 <table class="data">
-  <caption>Content check results</caption>
+  <caption>Content Check Results</caption>
   <thead><tr><th scope="col">Comparison</th><th scope="col">Result</th><th scope="col">Unexplained differences</th></tr></thead>
   <tbody>
-    <tr><th scope="row">Original vs. HTML page</th><td>{{ 'Identical' if cc.identical else 'Changed' }}</td><td>{{ cc.unexplained_count }}</td></tr>
-    <tr><th scope="row">HTML page vs. PDF</th><td>{{ 'Matches' if pt.identical else 'Differs' }}</td><td>{{ pt.differences|length }}</td></tr>
+    <tr><th scope="row">{{ 'Text read from the scan' if result.kind == 'scanned' else 'Text in the original' }} vs. HTML page</th><td>{{ 'Identical' if cc.identical else 'Changed' }}</td><td>{{ cc.unexplained_count }}</td></tr>
+    <tr><th scope="row">Text in the HTML page vs. PDF</th><td>{{ 'Matches' if pt.identical else 'Differs' }}</td><td>{{ pt.differences|length }}</td></tr>
+    {% if ic %}<tr><th scope="row">Images in the original vs. HTML page and PDF</th><td>{% if ic.ok %}{{ 'Identical' if ic.kept else 'No images to compare' }}{% else %}Changed{% endif %}</td><td>{{ ic.missing|length }}</td></tr>{% endif %}
   </tbody>
 </table>
-<p>{{ '{:,}'.format(cc.original_tokens) }} words and marks compared.</p>
-{% if cc.allowed_differences %}
+<p>{{ '{:,}'.format(cc.original_tokens) }} words and marks compared{% if ic %}, and {{ ic.kept }} image{{ '' if ic.kept == 1 else 's' }} found unchanged in both copies{% endif %}.</p>
+{% set allowed_rows = (cc.allowed_differences or {}).items() | list + ((ic.allowed or {}).items() | list if ic else []) %}
+{% if allowed_rows %}
 <table class="data">
-  <caption>Differences that are allowed (page layout or accessibility changes, not the author's words)</caption>
+  <caption>Allowed Differences</caption>
   <thead><tr><th scope="col">Difference</th><th scope="col">Times in this document</th></tr></thead>
   <tbody>
-  {% for k, v in cc.allowed_differences.items() %}<tr><th scope="row">{{ k }}</th><td>{{ '{:,}'.format(v) }}</td></tr>{% endfor %}
+  {% for k, v in allowed_rows %}<tr><th scope="row">{{ k }}</th><td>{{ '{:,}'.format(v) }}</td></tr>{% endfor %}
   </tbody>
 </table>
+{% endif %}
+{% if ic and ic.missing %}
+<h3>Images Missing or Changed (These Fail the Check)</h3>
+<ul>{% for m in ic.missing %}<li>Page {{ m.page }}: an image of {{ m.size }} is missing or changed in {{ m.where }}.</li>{% endfor %}</ul>
 {% endif %}
 
 {% if cc.unexplained %}
@@ -89,8 +96,9 @@
 <table class="data" aria-labelledby="remediated-checklist" aria-describedby="remediated-checklist-desc">
   <thead><tr><th scope="col">What is checked</th><th scope="col">Required by</th><th scope="col">Result</th></tr></thead>
   <tbody>
-    <tr><th scope="row">Text matches the original word for word</th><td>Copyright law (fair use)</td>
-      <td>{% if cc.identical %}Passed{% else %}Failed: {{ cc.unexplained_count }} unexplained difference{{ '' if cc.unexplained_count == 1 else 's' }}{% endif %}. <a href="#content-check">See the content check</a>.</td></tr>
+    {% set img_bad = (ic.missing|length) if ic else 0 %}
+    <tr><th scope="row">Text and images match the original</th><td>Copyright law (fair use)</td>
+      <td>{% if cc.identical and not img_bad %}Passed{% else %}Failed: {{ cc.unexplained_count + img_bad }} unexplained difference{{ '' if cc.unexplained_count + img_bad == 1 else 's' }}{% endif %}. <a href="#content-check">See the Document Integrity Check</a>.</td></tr>
     <tr><th scope="row">Accessibility rules on the HTML page (axe-core)</th><td>WCAG 2.1 A and AA</td>
       <td>{% if axe.error is defined %}Could not run: {{ axe.error[:200] }}{% else %}{{ axe.violations|length }} violation{{ '' if axe.violations|length == 1 else 's' }}{% endif %}</td></tr>
     {% if axe.reflow is defined %}<tr><th scope="row">Reflow at phone width (320 pixels)</th><td>WCAG 1.4.10</td>
@@ -136,7 +144,7 @@
 <h2>Manual Review Required</h2>
 <ul>
   {% if status.alts_total %}<li>Whether each image's alt text is accurate: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>{% endif %}
-  {% if not status.content_ok %}<li>Whether the differences the content check found change the author's words: {{ 'confirmed unchanged' if status.diffs_confirmed else 'not yet checked' }}.</li>{% endif %}
+  {% if not status.content_ok %}<li>Whether the differences the Document Integrity Check found change the author's text or images: {{ 'confirmed unchanged' if status.diffs_confirmed else 'not yet checked' }}.</li>{% endif %}
   {% if status.scanned %}<li>Whether the scanned text matches the printed page (text recognition can misread words): {{ 'proofread' if not status.ocr_pending else 'not yet proofread' }}.</li>{% endif %}
   <li>Whether the reading order and headings make sense. Open the <a href="/jobs/{{ job.id }}/preview">HTML preview</a> and skim it.</li>
   <li>A second opinion on the PDF from PAC or veraPDF, and Panorama after you upload to Moodle.</li>
