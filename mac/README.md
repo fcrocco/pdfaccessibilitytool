@@ -13,5 +13,7 @@ http://127.0.0.1:8000/healthz, opens http://localhost:8000, and then stays in th
 | Faded figure, empty circle | Stopped |
 
 The menu opens the tool, starts it, or stops it (after a confirmation). Stopping ends only the uvicorn server and
-its `caffeinate` wrapper; Ollama and Tailscale are left alone. Quitting the icon leaves the tool running.
+its `caffeinate` wrapper; Ollama and Tailscale are left alone. While the tool is starting or running, the app also shows in the Dock with the usual
+running dot; when the tool stops, it leaves the Dock. Quitting the app (Dock, Command-Q, or the menu) stops the
+tool after a confirmation.
 `run-server.sh` lives only on the Mac (it holds the live settings), so it is not in the repository.
