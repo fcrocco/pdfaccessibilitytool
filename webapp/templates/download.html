@@ -16,7 +16,7 @@
 <h2>Accessible Files</h2>
 <ul class="downloads">
   {% if outputs.html %}<li><a href="/jobs/{{ job.id }}/files/html" download>Accessible HTML page</a>
-    <span class="hint">One self-contained file. Upload it to Moodle as a File, or paste it into a Page. <a href="/jobs/{{ job.id }}/preview">Preview it in the browser</a>.</span></li>{% endif %}
+    <span class="hint">One self-contained file. Upload it to Moodle as a File, or paste it into a Page. <a href="/jobs/{{ job.id }}/preview">Preview it in the browser</a>. Only you can open the preview link. To share it, download the HTML file and send that.</span></li>{% endif %}
   {% if outputs.pdf %}<li><a href="/jobs/{{ job.id }}/files/pdf" download>Tagged PDF (PDF/UA)</a>
     <span class="hint">Same content as the HTML, as a single-column tagged PDF.</span></li>{% endif %}
 </ul>

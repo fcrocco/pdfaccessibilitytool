@@ -147,10 +147,15 @@ def test_documents_are_private(local_env):
     assert alice.get(f"/jobs/{jid}").status_code == 200
     for path in ("", "/review", "/report", "/download", "/files/html", "/preview", "/changes", "/ai-log",
                  "/files/changelog", "/files/ai-log", "/status.json", "/review/approve-all"):
-        assert bob.get(f"/jobs/{jid}{path}").status_code == 404, path
+        r = bob.get(f"/jobs/{jid}{path}")
+        assert r.status_code == 403, path
+        assert "SECRET 101" not in r.text and "alice.pdf" not in r.text, path
+    r = bob.get(f"/jobs/{jid}/preview")
+    assert "belongs to another account" in r.text and "download the HTML file" in r.text
     t = tok(bob)
     for path in ("/delete", "/retry", "/folder", "/notice", "/review", "/report/confirm"):
-        assert bob.post(f"/jobs/{jid}{path}", data={"csrf": t}).status_code == 404, path
+        assert bob.post(f"/jobs/{jid}{path}", data={"csrf": t}).status_code == 403, path
+    assert webapp.db.get(jid)  # still there
     assert jid not in bob.get("/jobs").text and "SECRET 101" not in bob.get("/jobs").text
     assert "SECRET 101" not in bob.get("/").text
     assert jid in alice.get("/jobs").text
@@ -254,7 +259,7 @@ def test_admin_page(local_env):
     jid = job_id_of(upload(frank, make_pdf(str(pdfdir / "frank.pdf"))))
     fid = webapp.users.by_name("frank@example.edu")["id"]
     # admins don't see other people's documents
-    assert boss.get(f"/jobs/{jid}").status_code == 404
+    assert boss.get(f"/jobs/{jid}").status_code == 403
     # new temporary password
     r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "reset"})
     assert "New temporary password" in r.text and frank.get("/", follow_redirects=False).status_code == 303

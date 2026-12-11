@@ -219,16 +219,24 @@ def page(request, name, status_code=200, **ctx):
 
 
 def get_job(request, job_id):
-    """The document, if it belongs to the person asking. Someone else's document looks exactly like a missing
-    one, so its ID can't be confirmed by guessing."""
+    """The document, if it belongs to the person asking. Documents are private to the person who uploaded them
+    (fair use: copies go to enrolled students through the LMS, not through links to this server). Someone who
+    opens a colleague's link is told so plainly; only signed-in users get this far, and document IDs are random,
+    so this doesn't help anyone find documents by guessing."""
     try:
         jobs.job_dir(job_id)
     except ValueError:
         raise HTTPException(404, "No such document.")
     job = db.get(job_id)
-    if not job or job.get("owner_id") != current_user(request)["id"]:
+    if not job:
         raise HTTPException(404, "No such document. It may have been deleted.")
+    if job.get("owner_id") != current_user(request)["id"]:
+        raise HTTPException(403, NOT_YOURS)
     return job
+
+
+NOT_YOURS = ("This document belongs to another account. Only the person who uploaded it can open it, including "
+             "its preview and downloads. To see it, ask them to download the HTML file and send it to you.")
 
 
 def ai_available() -> bool:
