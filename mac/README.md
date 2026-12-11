@@ -1,7 +1,8 @@
 # Mac launcher and menu bar icon
 
 `install-launcher.sh` builds the **PDF Accessibility** app in /Applications from `PDFAccessibility.swift`
-(needs Xcode or the Command Line Tools) and keeps the previous app in `mac/build/`.
+(needs Xcode or the Command Line Tools) and keeps the previous app in `mac/build/`. The icon comes from
+`AppIcon.png` (drawn from `AppIcon.svg`: a white PDF page and a magnifying glass with a check, on red).
 
 Clicking the app starts the tool with `~/pdfaccessibilitytool/run-server.sh` if it isn't already answering at
 http://127.0.0.1:8000/healthz, opens http://localhost:8000, and then stays in the menu bar:

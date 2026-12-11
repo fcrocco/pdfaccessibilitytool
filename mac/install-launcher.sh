@@ -13,13 +13,26 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -o "$APP/Contents/MacOS/PDFAccessibility" PDFAccessibility.swift
 
-# Keep the icon the current app uses (the AppleScript applet's applet.icns), if there is one.
+# The app icon: built from AppIcon.png (a red background, a white PDF page, and a magnifying glass with a
+# check; AppIcon.svg is its source). Falls back to the old app's icon if the build tools are missing.
 ICON_SRC=""
-for f in "$DEST/Contents/Resources/applet.icns" "$DEST/Contents/Resources/AppIcon.icns" \
-         "$BUILD/$APP_NAME (old).app/Contents/Resources/applet.icns"; do
-  [[ -f "$f" ]] && { ICON_SRC="$f"; break; }
-done
-[[ -n "$ICON_SRC" ]] && cp "$ICON_SRC" "$APP/Contents/Resources/AppIcon.icns"
+if [[ -f AppIcon.png ]] && command -v iconutil >/dev/null; then
+  ICONSET="$BUILD/AppIcon.iconset"
+  rm -rf "$ICONSET"; mkdir -p "$ICONSET"
+  for s in 16 32 128 256 512; do
+    sips -z $s $s AppIcon.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+    sips -z $((s*2)) $((s*2)) AppIcon.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$ICONSET" -o "$BUILD/AppIcon.icns"
+  ICON_SRC="$BUILD/AppIcon.icns"
+fi
+if [[ -z "$ICON_SRC" ]]; then
+  for f in "$DEST/Contents/Resources/AppIcon.icns" "$DEST/Contents/Resources/applet.icns" \
+           "$BUILD/$APP_NAME (old).app/Contents/Resources/applet.icns"; do
+    if [[ -f "$f" ]]; then ICON_SRC="$f"; break; fi
+  done
+fi
+if [[ -n "$ICON_SRC" ]]; then cp "$ICON_SRC" "$APP/Contents/Resources/AppIcon.icns"; fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -51,4 +64,6 @@ fi
 rm -rf "$DEST"
 cp -R "$APP" "$DEST"
 touch "$DEST"
+# Ask the Dock and Finder to show the new icon.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST" 2>/dev/null || true
 echo "Installed $DEST. Open it to see the menu bar icon."
