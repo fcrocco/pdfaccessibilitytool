@@ -13,8 +13,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -o "$APP/Contents/MacOS/PDFAccessibility" PDFAccessibility.swift
 
-# The app icon: built from AppIcon.png (a red background, a white PDF page, and a magnifying glass with a
-# check; AppIcon.svg is its source). Falls back to the old app's icon if the build tools are missing.
+# The app icon: built from AppIcon.png (a red PDF page with white letters and a green check on black;
+# AppIcon.svg is its source). Falls back to the old app's icon if the build tools are missing.
 ICON_SRC=""
 if [[ -f AppIcon.png ]] && command -v iconutil >/dev/null; then
   ICONSET="$BUILD/AppIcon.iconset"
