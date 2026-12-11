@@ -1271,6 +1271,37 @@ def _cells_bold(lines, rects):
 DISPOSITIONS = []
 
 
+_LIST_END = re.compile(r"(</li>\s*</[uo]l>)\s*$")
+_FIRST_P = re.compile(r"^\s*<p>(.*?)</p>", re.S)
+
+
+def _continues_row(last, first, strip):
+    """Is the first row on a new page the rest of the previous page's last row?
+    Either its first cell is empty, or it only has text where the previous row's cells have text
+    (e.g. the points column is blank) and the previous text stops mid-sentence."""
+    a, b = strip(last), strip(first)
+    if not b[0]:
+        return True
+    if any(y and not x for x, y in zip(a, b)):        # text in a column the previous row left empty
+        return False
+    if not any(x and not y for x, y in zip(a, b)):     # nothing blank where the previous row has text
+        return False
+    ends = [x for x, y in zip(a, b) if x and y]
+    return bool(ends) and not re.search(r"[.!?:;)\]\u201d\"]$", ends[-1])
+
+
+def _join_cell_html(a, c):
+    """Join the two halves of a cell broken by a page break. When the first half ends inside a list item
+    and the second starts with a paragraph, that paragraph's words go back into the list item."""
+    a, c = (a or "").strip(), (c or "").strip()
+    if not a or not c:
+        return a or c
+    m, p = _LIST_END.search(a), _FIRST_P.match(c)
+    if m and p:
+        return a[:m.start()] + " " + p.group(1).strip() + m.group(1) + c[p.end():]
+    return a + " " + c
+
+
 def _merge_split_tables(blocks):
     out = []
     for b in blocks:
@@ -1284,9 +1315,9 @@ def _merge_split_tables(blocks):
                                      "text": " ".join(re.sub("<[^>]+>", " ", html.unescape(c or "")) for c in rows[0]),
                                      "page": b.page})
                 rows = rows[1:]                         # repeated header row
-            if rows and not strip(rows[0])[0] and prev.rows:
+            if rows and prev.rows and _continues_row(prev.rows[-1], rows[0], strip):
                 last = prev.rows[-1]                    # a cell that broke across the page
-                prev.rows[-1] = [((a or "") + " " + (c or "")).strip() for a, c in zip(last, rows[0])]
+                prev.rows[-1] = [_join_cell_html(a, c) for a, c in zip(last, rows[0])]
                 rows = rows[1:]
             prev.rows.extend(rows)
             prev.last_page = b.page

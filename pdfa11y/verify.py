@@ -33,8 +33,9 @@ def pdf_structure_check(pdf_path: str) -> dict:
     unpainted = _drop_empty_marked_content(pdf, apply=False)
     counts = Counter()
     fig_alt, fig_total, th, empty = 0, 0, 0, 0
-    headings = []
+    headings, nested_links = [], []
     seen = set()
+    pdf_page_no = {p.objgen: i + 1 for i, p in enumerate(pdf.pages)}
 
     def rec(e, pg=None):
         """Returns True if e points at something drawn on a page."""
@@ -61,6 +62,9 @@ def pdf_structure_check(pdf_path: str) -> dict:
         counts[s] += 1
         if re.fullmatch(r"/H[1-6]", s):
             headings.append(int(s[2]))
+        if s == "/Link" and "/K" in e and any(isinstance(x, pikepdf.Dictionary) and "/S" in x
+                                               for x in (e.K if isinstance(e.K, pikepdf.Array) else [e.K])):
+            nested_links.append(pdf_page_no.get(pg.objgen) if pg is not None else None)
         if s == "/Figure":
             fig_total += 1
             if "/Alt" in e and str(e.Alt).strip():
@@ -69,7 +73,12 @@ def pdf_structure_check(pdf_path: str) -> dict:
         kids = (list(e.K) if isinstance(e.K, pikepdf.Array) else [e.K]) if "/K" in e else []
         # a grouping tag around one other tag and nothing else (WeasyPrint's wrapper around a picture)
         wrapper = s in ("/NonStruct", "/Span", "/Div") and len(kids) == 1 and _wraps_only_image(kids[0])
-        if (not content or wrapper) and s not in ("/TD", "/TH", "/TR") and "/Alt" not in e and "/ActualText" not in e:
+        # a heading whose only content is another tag holding one piece of text: YuJa Panorama reports it as
+        # empty (this matched every Panorama report we have); the heading should hold its text itself
+        lone = s in ("/H1", "/H2", "/H3", "/H4", "/H5", "/H6") and not any(isinstance(x, int) for x in kids) \
+            and _mcid_count(e) == 1
+        if (not content or wrapper or lone) and s not in ("/TD", "/TH", "/TR") and "/Alt" not in e \
+                and "/ActualText" not in e:
             empty += 1                  # what YuJa Panorama reports as "The tag is empty"
         return content
 
@@ -80,6 +89,9 @@ def pdf_structure_check(pdf_path: str) -> dict:
             "empty_tags": empty, "heading_order_problems": skips,
             "reading_order_jumps": reading_order_jumps(pdf_path),
             "mcid_order_pages": mcid_order_pages(pdf),
+            # a link whose text sits in another tag inside it (WeasyPrint does this for raised or lowered
+            # text, e.g. "UO₂²⁺" in a reference): YuJa Panorama reports "Check reading order" for it
+            "nested_link_pages": sorted({p for p in nested_links if p}),
             "pdfua_identifier": "pdfuaid:part" in str(meta) or "pdfuaid" in pdf.Root.Metadata.read_bytes().decode("latin1"),
             "lang": str(pdf.Root.get("/Lang", "")), "display_doc_title": bool(pdf.Root.get("/ViewerPreferences", {}).get("/DisplayDocTitle", False)),
             "title": str(pdf.docinfo.get("/Title", "")), "bookmarks": len(pymupdf.open(pdf_path).get_toc())}
@@ -91,6 +103,19 @@ def mcid_order_pages(pdf) -> list:
     from .render import tag_order_mcids
     order = tag_order_mcids(pdf)
     return [i + 1 for i, p in enumerate(pdf.pages) if order.get(p.objgen, []) != sorted(order.get(p.objgen, []))]
+
+
+def _mcid_count(e) -> int:
+    import pikepdf
+    if isinstance(e, int):
+        return 1
+    if isinstance(e, pikepdf.Array):
+        return sum(_mcid_count(x) for x in e)
+    if isinstance(e, pikepdf.Dictionary):
+        if "/S" in e:
+            return _mcid_count(e.K) if "/K" in e else 0
+        return 1 if str(e.get("/Type", "")) == "/MCR" else 0
+    return 0
 
 
 def _wraps_only_image(e) -> bool:
@@ -107,12 +132,11 @@ def _wraps_only_image(e) -> bool:
 
 
 def reading_order_jumps(pdf_path: str) -> list:
-    """Places where the reading order jumps back up the page, the way YuJa Panorama looks for them
-    ("Check reading order", counted once per page): going through each page's marked content in tag order,
-    a piece of text that sits wholly above the piece read just before it. Header cells (TH) are not counted,
-    as Panorama doesn't count them. A jump between two cells of one table row ("in_table") is the right
-    order (a row is read across), but Panorama still flags it when a cell holds several paragraphs and the
-    next cell starts back at the top of the row.
+    """Places where the reading order jumps back up the page (WCAG 1.3.2): going through each page's marked
+    content in tag order, a piece of text that sits wholly above the piece read just before it. Header cells (TH)
+    are not counted. A jump between two cells of one table row ("in_table") is the right order (a row is read
+    across). Test copies showed YuJa Panorama does not use this rule; its "Check reading order" comes from
+    content numbering (mcid_order_pages) and from links with tags nested inside them (nested_link_pages).
     Returns [{"page", "text", "after", "in_table"}]."""
     import pdfplumber
     import pikepdf
@@ -294,6 +318,15 @@ def lms_checks(html_str: str) -> list:
     if long_alt:
         issues.append({"rule": "alt-too-long", "severity": "minor", "count": len(long_alt),
                        "message": "Alternative description longer than 120 characters"})
+    ths = re.findall(r"<th\b([^>]*)>(.*?)</th>", body, flags=re.S)
+    noscope = [t for a, t in ths if "scope=" not in a and H.unescape(re.sub("<[^>]+>", "", t)).strip()]
+    if noscope:
+        issues.append({"rule": "th-no-scope", "severity": "minor", "count": len(noscope),
+                       "message": "Table header does not have a scope"})
+    long_th = [t for a, t in ths if len(H.unescape(re.sub("<[^>]+>", "", t)).strip()) > 120]
+    if long_th:
+        issues.append({"rule": "th-too-long", "severity": "minor", "count": len(long_th),
+                       "message": "Table header is longer than 120 characters"})
     return issues
 
 
