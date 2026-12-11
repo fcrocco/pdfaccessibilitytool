@@ -41,7 +41,7 @@
   <label for="{{ name }}">{{ label }}{% if optional %} <span class="optional">(optional)</span>{% endif %}</label>
   {% if hint %}<p class="hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
   {% if e %}<p class="field-error" id="{{ name }}-error"><span class="visually-hidden">Error:</span> {{ e[0][1] }}</p>{% endif %}
-  <input type="{{ type }}" id="{{ name }}" name="{{ name }}" value="{{ value or '' }}" autocomplete="{{ autocomplete }}" spellcheck="false" {{ extra }}
+  <input type="{{ type }}" id="{{ name }}" name="{{ name }}" value="{{ value or '' }}" autocomplete="{{ autocomplete }}" spellcheck="false" {{ extra | safe }}
     {% if hint or e %}aria-describedby="{% if hint %}{{ name }}-hint{% endif %}{% if e %} {{ name }}-error{% endif %}"{% endif %} {% if e %}aria-invalid="true"{% endif %}>
 </div>
 {%- endmacro %}
