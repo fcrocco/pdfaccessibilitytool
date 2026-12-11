@@ -43,7 +43,10 @@ def local_env(tmp_path_factory):
 
 
 def tok(client, path="/"):
-    return re.search(r'name="csrf" value="([^"]+)"', client.get(path).text).group(1)
+    t = client.get(path).text
+    m = re.search(r'name="csrf" value="([^"]+)"', t)
+    assert m, t[-1500:]
+    return m.group(1)
 
 
 def login(client, name, pw, follow=False):
@@ -96,16 +99,16 @@ def test_sign_in_required_and_first_password(local_env):
     assert client.get("/jobs", follow_redirects=False).headers["location"] == "/account/password"
     t = tok(client, "/account/password")
     r = client.post("/account/password", data={"csrf": t, "current": "temp-pass-1", "new": "short", "confirm": "short"})
-    assert r.status_code == 400 and "at least 10" in r.text
-    r = client.post("/account/password", data={"csrf": t, "current": "temp-pass-1", "new": "ana's own password",
-                                               "confirm": "ana's own password"}, follow_redirects=False)
+    assert r.status_code == 400 and "at least 15" in r.text
+    r = client.post("/account/password", data={"csrf": t, "current": "temp-pass-1", "new": "blue kites over the river",
+                                               "confirm": "blue kites over the river"}, follow_redirects=False)
     assert r.status_code == 303
     home = client.get("/").text
     assert "My documents" in home and 'href="/admin"' in home and "Sign out" in home
     # signing out ends the session
     client.post("/logout", data={"csrf": tok(client)})
     assert client.get("/", follow_redirects=False).status_code == 303
-    assert login(client, "ana", "ana's own password").status_code == 303
+    assert login(client, "ana", "blue kites over the river").status_code == 303
 
 
 def test_next_cannot_leave_the_app(local_env):
@@ -247,7 +250,7 @@ def test_admin_page(local_env):
     frank = new_client(webapp)
     assert login(frank, "Frank@Example.edu", pw).headers["location"] == "/account/password"
     frank.post("/account/password", data={"csrf": tok(frank, "/account/password"), "current": pw,
-                                          "new": "franks-password", "confirm": "franks-password"})
+                                          "new": "tall ships at dawn", "confirm": "tall ships at dawn"})
     jid = job_id_of(upload(frank, make_pdf(str(pdfdir / "frank.pdf"))))
     fid = webapp.users.by_name("frank@example.edu")["id"]
     # admins don't see other people's documents
@@ -301,6 +304,40 @@ def test_preferences_preset_the_upload_form(local_env):
     gil = signed_in(webapp, "gil")
     gil.post("/account/preferences", data={"csrf": tok(gil, "/account"), "notice_default": "1"})
     assert 'id="notice" name="notice" value="1" aria-describedby="notice-hint" checked' in gil.get("/").text
+
+
+def test_password_rules_follow_nist(local_env):
+    """NIST SP 800-63B-4: 15+ characters, no mix-of-characters rules, blocklist of common and
+    context-specific passwords, Unicode allowed and normalized, long passwords allowed."""
+    users = local_env[1].users
+    p = users.password_problem
+    assert "at least 15" in p("short pass 123")                                   # 14 characters
+    assert p("my cat likes jazz", "my cat likes jazz") is None                     # spaces, all lower case: fine
+    assert p("the quick brown fox " * 3 + "jumps") is None and p("y" * 300) and "no more than" in p("y" * 300)
+    assert "don't match" in p("my cat likes jazz", "my cat likes jaz")
+    assert "common or leaked" in p("123456789012345")                              # run of digits
+    assert "common or leaked" in p("aaaaaaaaaaaaaaaa")                             # one character repeated
+    assert "common or leaked" in p("passwordpassword")                             # on the leaked list
+    assert "mostly your email" in p("jsmith2024password!", username="jsmith@university.edu")
+    assert "mostly your email" in p("PDF Accessibility Tool 1")
+    assert p("jsmith grows tomatoes", username="jsmith@university.edu") is None
+    assert p("café au lait every day") is None
+    # the same Unicode password typed in a different form still matches
+    stored = users.hash_password("café au lait every day")
+    assert users.check_password("café au lait every day", stored)
+    t = users.temporary_password()
+    assert len(t) >= 15 and p(t) is None
+
+
+def test_password_page_hint_and_show_box(local_env):
+    _, webapp, _ = local_env
+    c = signed_in(webapp, "nist")
+    page = c.get("/account/password").text
+    assert "At least 15 characters" in page and 'data-show-passwords' in page
+    r = c.post("/account/password", data={"csrf": tok(c, "/account/password"), "current": "first-pass-123",
+                                          "new": "passwordpassword", "confirm": "passwordpassword"})
+    assert r.status_code == 400 and "common or leaked" in r.text
+
 
 
 def test_existing_documents_move_to_the_built_in_account(tmp_path_factory):
@@ -357,3 +394,4 @@ def test_single_sign_on_header(sso_env, monkeypatch):
     monkeypatch.setattr(webapp.config.settings, "sso_proxy_secret", "")
     assert client.get("/", headers={**ok, "X-Remote-User": "boss"}).status_code == 500
     assert client.get("/healthz").status_code == 200
+

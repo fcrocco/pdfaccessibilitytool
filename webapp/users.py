@@ -18,19 +18,23 @@ Command line (on the server, as the app's user):
   python -m webapp.users list
 """
 from __future__ import annotations
+import gzip
 import hashlib
+import os
 import hmac
 import json
 import re
 import secrets
 import threading
 import time
+import unicodedata
 
 from . import db
 from .config import settings
 
 LOCAL_USER = "local"         # the built-in account used when AUTH_MODE=none
-MIN_PASSWORD = 10
+MIN_PASSWORD = 15            # NIST SP 800-63B-4: at least 15 when the password is the only factor
+MAX_PASSWORD = 256           # NIST: allow at least 64; the cap only stops absurdly long input
 _fail_lock = threading.Lock()
 _failures: dict[str, list[float]] = {}
 FAIL_LIMIT, FAIL_WINDOW = 8, 15 * 60
@@ -75,13 +79,24 @@ def init(con):
 
 
 # ---------------------------------------------------------------- passwords
+def _nfc(pw: str) -> str:
+    """NIST asks for Unicode NFC normalization, so the same password typed on any device matches."""
+    return unicodedata.normalize("NFC", pw or "")
+
+
 def hash_password(pw: str) -> str:
+    pw = _nfc(pw)
     salt = secrets.token_bytes(16)
     h = hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
     return f"scrypt$16384$8$1${salt.hex()}${h.hex()}"
 
 
 def check_password(pw: str, stored: str) -> bool:
+    # NFC first; the raw form keeps any non-ASCII password saved before normalization working
+    return _check(_nfc(pw), stored) or (_nfc(pw) != (pw or "") and _check(pw, stored))
+
+
+def _check(pw: str, stored: str) -> bool:
     try:
         algo, n, r, p, salt, h = (stored or "").split("$")
         if algo != "scrypt":
@@ -103,16 +118,76 @@ def _dummy_hash():
 
 
 def temporary_password() -> str:
-    # easy to read aloud or type: no look-alike characters
+    # easy to read aloud or type: no look-alike characters; 19 characters, so it meets the 15 minimum
     alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
-    return "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(3))
+    return "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(4))
 
 
-def password_problem(pw: str, confirm: str | None = None) -> str | None:
-    if len(pw) < MIN_PASSWORD:
-        return f"Use at least {MIN_PASSWORD} characters for the new password."
-    if confirm is not None and pw != confirm:
+# ---------------------------------------------------------------- blocklist (NIST SP 800-63B-4 3.1.1.2)
+# Common and breached passwords of 15+ characters, from the public SecLists password lists (MIT licence),
+# lower case with spaces and punctuation removed. Checked on this server only; nothing is sent anywhere.
+_BLOCKLIST_FILE = os.path.join(os.path.dirname(__file__), "blocklists", "common_passwords.txt.gz")
+_blocklist = None
+# Words tied to this tool. With the person's email, a password made mostly of these is too easy to guess.
+CONTEXT_WORDS = ("pdf", "accessibility", "accessible", "access", "tool", "password", "passwd", "remediation",
+                 "university", "faculty", "moodle", "login", "signin", "welcome", "letmein", "admin")
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[\W_]+", "", _nfc(text).casefold())
+
+
+def _common_passwords() -> set:
+    global _blocklist
+    if _blocklist is None:
+        try:
+            with gzip.open(_BLOCKLIST_FILE, "rt", encoding="utf-8") as f:
+                _blocklist = {line.strip() for line in f if line.strip()}
+        except OSError:
+            _blocklist = set()
+    return _blocklist
+
+
+def _too_simple(sq: str) -> bool:
+    """One character or a short pattern repeated (aaaa..., abcabc...), or a run like 123456... or abcdef..."""
+    if any(sq == sq[:n] * (len(sq) // n) + sq[:len(sq) % n] for n in range(1, 5)):
+        return True
+    steps = {ord(b) - ord(a) for a, b in zip(sq, sq[1:])}
+    return len(steps) == 1 and steps <= {1, -1}
+
+
+def _mostly_context(sq: str, username: str) -> bool:
+    words = set(CONTEXT_WORDS)
+    name = _squash(username)
+    if username and "@" in username:
+        local, _, domain = username.partition("@")
+        words |= {_squash(local), _squash(domain.split(".")[0]), name}
+        words |= {_squash(p) for p in re.split(r"[._+-]", local)}
+    elif name:
+        words.add(name)
+    rest = sq
+    for w in sorted((w for w in words if len(w) >= 3), key=len, reverse=True):
+        rest = rest.replace(w, "")
+    rest = re.sub(r"\d", "", rest)
+    return len(rest) < 6
+
+
+def password_problem(pw: str, confirm: str | None = None, username: str = "") -> str | None:
+    """Why a new password can't be used (None when it can). No mix-of-characters rules, per NIST."""
+    length = len(_nfc(pw))
+    if length < MIN_PASSWORD:
+        return f"Use at least {MIN_PASSWORD} characters for the new password. You typed {length}."
+    if length > MAX_PASSWORD:
+        return f"Use no more than {MAX_PASSWORD} characters for the new password."
+    if confirm is not None and _nfc(pw) != _nfc(confirm):
         return "The two new passwords don't match. Type the same password in both boxes."
+    sq = _squash(pw)
+    if sq in _common_passwords() or _too_simple(sq):
+        return ("That password is on a list of common or leaked passwords, so it's easy to guess. "
+                "Choose a different one, such as a short sentence that means something to you.")
+    if _mostly_context(sq, username):
+        return ("That password is mostly your email or words about this tool, so it's easy to guess. "
+                "Choose a different one.")
     return None
 
 
@@ -281,6 +356,10 @@ def throttled(key: str) -> bool:
         recent = [t for t in _failures.get(key, []) if now - t < FAIL_WINDOW]
         _failures[key] = recent
         return len(recent) >= FAIL_LIMIT
+
+
+def record_failure(key: str):
+    _failed(key)
 
 
 def _failed(key: str):
