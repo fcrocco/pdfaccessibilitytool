@@ -5,7 +5,7 @@
 <dl class="facts">
   <dt>Name</dt><dd>{{ account.display_name or '—' }}</dd>
   <dt>Sign-in name</dt><dd>{{ account.username }}</dd>
-  {% if account.email %}<dt>Email</dt><dd>{{ account.email }}</dd>{% endif %}
+  {% if account.email and account.email != account.username %}<dt>Email</dt><dd>{{ account.email }}</dd>{% endif %}
   <dt>Role</dt><dd>{{ 'Administrator' if account.is_admin else 'Member' }}</dd>
   <dt>Your documents</dt><dd>{{ docs }} ({{ waiting }} waiting or being remediated)</dd>
 </dl>

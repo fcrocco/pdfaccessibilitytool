@@ -805,7 +805,7 @@ def login(request: Request, username: str = Form(""), password: str = Form(""), 
     check_csrf(request, csrf)
     errors = []
     if not username.strip():
-        errors.append(("username", "Enter your sign-in name."))
+        errors.append(("username", "Enter your email."))
     if not password:
         errors.append(("password", "Enter your password."))
     if not errors:
@@ -815,7 +815,7 @@ def login(request: Request, username: str = Form(""), password: str = Form(""), 
                 "throttled": "Too many attempts. Wait 15 minutes, then try again, or ask the administrator to "
                              "reset your password.",
                 "blocked": "Your account has been turned off. Contact the tool's administrator."}.get(
-                why, "That sign-in name and password don't match. Check them and try again.")))
+                why, "That email and password don't match. Check them and try again.")))
     if errors:
         return page(request, "login.html", status_code=400, title="Sign In (Error)", errors=errors,
                     form={"username": username, "next": _safe_next(next)})
@@ -905,7 +905,13 @@ def admin_add_user(request: Request, username: str = Form(""), display_name: str
     require_admin(request)
     errors, created, pw = [], None, None
     name = users.normalize(username)
-    if not name:
+    if settings.auth_mode == "local":
+        # with passwords, the sign-in name is the person's email (university preferred, personal allowed)
+        problem = users.email_problem(name)
+        if problem:
+            errors.append(("username", problem))
+        email = name
+    elif not name:
         errors.append(("username", "Enter a sign-in name, such as the person's university user name."))
     elif not users.valid_username(name):
         errors.append(("username", "A sign-in name can use letters, numbers, and . _ @ + - only, with no spaces."))
@@ -940,7 +946,7 @@ def admin_user_page(request: Request, user_id: int):
 
 @app.post("/admin/users/{user_id}")
 def admin_user_action(request: Request, user_id: int, action: str = Form(""), confirm: str = Form(""),
-                      csrf: str = Form("")):
+                      new_username: str = Form(""), csrf: str = Form("")):
     check_csrf(request, csrf)
     me, u = _target(request, user_id)
     last_admin = u["is_admin"] and not u["blocked"] and users.admin_count() <= 1
@@ -960,6 +966,13 @@ def admin_user_action(request: Request, user_id: int, action: str = Form(""), co
         users.update(u["id"], blocked=int(action == "block"))
         if action == "block":
             users.end_sessions(u["id"])
+    elif action == "rename" and settings.auth_mode == "local" and u["username"] != users.LOCAL_USER:
+        new_name = users.normalize(new_username)
+        problem = users.email_problem(new_name, user_id=u["id"])
+        if problem:
+            errors.append(("new_username", problem))
+        else:
+            users.change_username(u["id"], new_name)
     elif action == "reset" and settings.auth_mode == "local":
         new_password = users.temporary_password()
         users.set_password(u["id"], new_password, must_change=True)
@@ -969,7 +982,8 @@ def admin_user_action(request: Request, user_id: int, action: str = Form(""), co
         acct = next((a for a in users.all_users() if a["id"] == u["id"]), u)
         return page(request, "admin_user.html", status_code=400 if errors else 200,
                     title=f"Manage Account{' (Error)' if errors else ''}: {u['name']}", account=acct, me=me,
-                    errors=errors, new_password=new_password, last_admin=last_admin)
+                    errors=errors, new_password=new_password, last_admin=last_admin,
+                    form={"new_username": new_username})
     return RedirectResponse(f"/admin/users/{u['id']}?msg=account_saved", status_code=303)
 
 

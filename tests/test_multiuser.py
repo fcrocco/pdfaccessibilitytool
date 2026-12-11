@@ -230,17 +230,22 @@ def test_admin_page(local_env):
     page = boss.get("/admin").text
     assert "Accounts (" in page and "Waiting in line" in page
     t = tok(boss, "/admin")
+    assert "University emails are preferred, though personal emails can be used." in page
     r = boss.post("/admin/users", data={"csrf": t, "username": "bad name"})
     assert r.status_code == 400 and 'href="#username"' in r.text
-    r = boss.post("/admin/users", data={"csrf": t, "username": "frank", "display_name": "Frank F"})
+    r = boss.post("/admin/users", data={"csrf": t, "username": "frank"})         # sign-in names are emails now
+    assert r.status_code == 400 and "full email address" in r.text
+    r = boss.post("/admin/users", data={"csrf": t, "username": " Frank@Example.EDU ", "display_name": "Frank F"})
     pw = re.search(r'<p class="secret">([^<]+)</p>', r.text).group(1)
-    assert boss.post("/admin/users", data={"csrf": t, "username": "frank"}).status_code == 400   # duplicate
+    assert webapp.users.by_name("frank@example.edu")["email"] == "frank@example.edu"
+    r = boss.post("/admin/users", data={"csrf": t, "username": "FRANK@example.edu"})
+    assert r.status_code == 400 and "already an account" in r.text                  # duplicate, any case
     frank = new_client(webapp)
-    assert login(frank, "frank", pw).headers["location"] == "/account/password"
+    assert login(frank, "Frank@Example.edu", pw).headers["location"] == "/account/password"
     frank.post("/account/password", data={"csrf": tok(frank, "/account/password"), "current": pw,
                                           "new": "franks-password", "confirm": "franks-password"})
     jid = job_id_of(upload(frank, make_pdf(str(pdfdir / "frank.pdf"))))
-    fid = webapp.users.by_name("frank")["id"]
+    fid = webapp.users.by_name("frank@example.edu")["id"]
     # admins don't see other people's documents
     assert boss.get(f"/jobs/{jid}").status_code == 404
     # new temporary password
@@ -248,8 +253,18 @@ def test_admin_page(local_env):
     assert "New temporary password" in r.text and frank.get("/", follow_redirects=False).status_code == 303
     # turning off sign-in
     boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "block"})
-    assert login(frank, "frank", re.search(r'<p class="secret">([^<]+)</p>', r.text).group(1)).status_code == 400
+    assert login(frank, "frank@example.edu", re.search(r'<p class="secret">([^<]+)</p>', r.text).group(1)).status_code == 400
     boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "unblock"})
+    # changing the sign-in email keeps the account, its password, and its documents
+    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "rename", "new_username": "frank@gmail"})
+    assert r.status_code == 400 and 'href="#new_username"' in r.text
+    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "rename", "new_username": "boss"})
+    assert r.status_code == 400 and "full email address" in r.text
+    webapp.users.create("ana@example.edu")
+    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "rename", "new_username": "Ana@example.edu"})
+    assert r.status_code == 400 and "already an account" in r.text
+    boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "rename", "new_username": "Frank.F@Gmail.com"})
+    assert webapp.users.get(fid)["username"] == "frank.f@gmail.com" and webapp.db.get(jid)
     # removing needs the confirmation box, then deletes the documents too
     r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "remove"})
     assert r.status_code == 400 and 'href="#confirm"' in r.text and webapp.users.get(fid)

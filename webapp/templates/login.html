@@ -2,12 +2,12 @@
 {% from "_macros.html" import csrf_field, text_field %}
 {% block content %}
 <h1>Sign In</h1>
-<p>Sign in with the name and password the tool's administrator gave you. The first time, you'll be asked to choose your own password.</p>
+<p>Sign in with your email and the password the tool's administrator gave you. The first time, you'll be asked to choose your own password.</p>
 {% set form = form or {} %}
 <form method="post" action="/login" class="stack" novalidate>
   {{ csrf_field(csrf) }}
   <input type="hidden" name="next" value="{{ form.next or '/' }}">
-  {{ text_field("username", "Sign-in name", errors, form.username, autocomplete="username", extra='autocapitalize="none"') }}
+  {{ text_field("username", "Email", errors, form.username, autocomplete="username", extra='autocapitalize="none" inputmode="email"') }}
   {{ text_field("password", "Password", errors, "", type="password", autocomplete="current-password") }}
   <button type="submit" class="button">Sign in</button>
 </form>

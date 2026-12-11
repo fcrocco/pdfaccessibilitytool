@@ -125,6 +125,32 @@ def valid_username(username: str) -> bool:
     return bool(re.fullmatch(r"[a-z0-9][a-z0-9._@+-]{0,99}", username))
 
 
+def valid_email(address: str) -> bool:
+    """A plausible email address that is also a valid sign-in name, such as jsmith@university.edu."""
+    return valid_username(address) and bool(re.fullmatch(r"[^@]+@[^@.]+(\.[^@.]+)+", address))
+
+
+def email_problem(address: str, user_id=None):
+    """Why this can't be someone's sign-in email (None when it can). Expects a normalized address."""
+    if not address:
+        return "Enter their email address."
+    if not valid_email(address):
+        return "Enter a full email address, such as jsmith@university.edu, with no spaces."
+    other = by_name(address)
+    if other and other["id"] != user_id:
+        return f"There is already an account called {address}."
+    return None
+
+
+def change_username(user_id, new_name):
+    """Give an account a new sign-in name (its documents and password stay). Email follows when it is one."""
+    new_name = normalize(new_name)
+    fields = {"username": new_name}
+    if valid_email(new_name):
+        fields["email"] = new_name
+    update(user_id, **fields)
+
+
 def _row(r):
     if not r:
         return None
