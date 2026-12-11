@@ -52,7 +52,7 @@
       <span class="switch-state" aria-hidden="true"><span class="on">On</span><span class="off">Off</span></span>
     </div>
     {% if ai_available %}
-    <p class="hint" id="ai-hint">Off by default. When on, each image and the text around it is sent to {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}; everything else stays on this server, and a person still approves every description. Leave it off for library-licensed readings (journal articles, e-book chapters) unless the license allows AI tools.</p>
+    <p class="hint" id="ai-hint">Off by default. When on, each image and the text around it is sent to {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}; everything else stays on this server, and a person still approves every description.</p>
     {% else %}
     <p class="hint" id="ai-hint"><strong>Not available yet:</strong> no AI service is set up, so nothing can be sent to one. {% if settings.allow_ai %}<a href="/settings">Set one up in AI settings</a>, then come back to this page.{% else %}Your IT administrator has turned AI off on this server.{% endif %} Without AI, you write each image's alt text on the review screen.</p>
     {% endif %}
