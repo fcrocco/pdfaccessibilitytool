@@ -85,6 +85,7 @@ def test_sign_in_required_and_first_password(local_env):
     page = client.get("/login").text
     assert 'autocomplete="username"' in page and "My documents" not in page     # no menu before signing in
     assert "Type the email address your account was set up with" in page
+    assert 'autocapitalize="none" inputmode="email"' in page        # not escaped
 
     webapp.users.create("ana", "Ana Admin", is_admin=True, password="temp-pass-1")
     r = login(client, "ana", "wrong-password")
