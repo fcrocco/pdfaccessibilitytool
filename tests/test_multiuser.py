@@ -333,7 +333,7 @@ def test_password_page_hint_and_show_box(local_env):
     _, webapp, _ = local_env
     c = signed_in(webapp, "nist")
     page = c.get("/account/password").text
-    assert "At least 15 characters" in page and 'data-show-passwords' in page
+    assert "Minimum 15 characters. Spaces are allowed." in page and 'data-show-passwords' in page
     r = c.post("/account/password", data={"csrf": tok(c, "/account/password"), "current": "first-pass-123",
                                           "new": "passwordpassword", "confirm": "passwordpassword"})
     assert r.status_code == 400 and "common or leaked" in r.text
