@@ -149,7 +149,7 @@ cd /opt/pdfa11y && sudo -u pdfa11y env $(grep -v '^#' /etc/pdfa11y.env | xargs) 
 It prints a temporary password; the person chooses their own at first sign-in. After that, admins add accounts
 on the Admin page. With passwords, each person's sign-in name is their email (university emails preferred,
 personal emails allowed), typed in any mix of upper and lower case. Older accounts with a plain name keep
-working; an admin can switch one to an email on its Manage Account page. Passwords are stored as scrypt hashes; repeated wrong passwords lock that name for 15
+working; an admin can switch one to an email on its Manage Account page. Password rules follow NIST SP 800-63B-4 (passwords as the only sign-in factor): at least 15 characters, up to 256, any characters including spaces and Unicode (normalized to NFC), no mix-of-characters rules, no scheduled changes, a "Show password" box, and paste allowed. New passwords are checked against a local blocklist of common and leaked passwords (`webapp/blocklists/common_passwords.txt.gz`, built from the MIT-licensed SecLists password lists; nothing is sent to an outside service), simple runs and repeats, and passwords made mostly of the person's email or words about the tool. Existing passwords keep working. Passwords are stored as scrypt hashes; repeated wrong passwords lock that name for 15
 minutes; sign-ins last `SESSION_HOURS` (12). Use HTTPS. `python -m webapp.users reset NAME` prints a new
 temporary password if an admin is locked out.
 

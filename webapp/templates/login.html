@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf_field, text_field %}
+{% from "_macros.html" import csrf_field, text_field, show_passwords %}
 {% block content %}
 <h1>Sign In</h1>
 <p>Sign in with your email and the password the tool's administrator gave you. The first time, you'll be asked to choose your own password.</p>
@@ -9,6 +9,7 @@
   <input type="hidden" name="next" value="{{ form.next or '/' }}">
   {{ text_field("username", "Email", errors, form.username, hint="Type the email address your account was set up with, such as jsmith@university.edu.", autocomplete="username", extra='autocapitalize="none" inputmode="email"') }}
   {{ text_field("password", "Password", errors, "", type="password", autocomplete="current-password") }}
+  {{ show_passwords() }}
   <button type="submit" class="button">Sign in</button>
 </form>
 <p class="hint">Forgot your password? Ask the tool's administrator for a new temporary one.</p>

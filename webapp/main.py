@@ -870,10 +870,14 @@ def password_change(request: Request, current: str = Form(""), new: str = Form("
         return RedirectResponse("/account", status_code=303)
     u = current_user(request)
     errors = []
-    if not users.check_password(current, u["password_hash"]):
+    key = f"u:{u['username']}"
+    if users.throttled(key):
+        errors.append(("current", "Too many wrong passwords. Wait 15 minutes, then try again."))
+    elif not users.check_password(current, u["password_hash"]):
+        users.record_failure(key)
         errors.append(("current", "Your current password isn't right. " + (
             "Use the temporary password you were given." if u["must_change"] else "Type it again.")))
-    problem = users.password_problem(new, confirm)
+    problem = users.password_problem(new, confirm, username=u["username"])
     if problem:
         errors.append(("new", problem))
     elif new == current:

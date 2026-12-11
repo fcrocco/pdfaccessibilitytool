@@ -25,6 +25,17 @@
     }
   }
 
+  // "Show password" boxes: switch the form's password fields between hidden and shown.
+  document.querySelectorAll('[data-show-passwords]').forEach(function (box) {
+    box.checked = false;
+    box.addEventListener('change', function () {
+      box.form.querySelectorAll('input[type=password], input[data-was-password]').forEach(function (f) {
+        f.setAttribute('data-was-password', '1');
+        f.type = box.checked ? 'text' : 'password';
+      });
+    });
+  });
+
   // Character counters for alt text fields.
   document.querySelectorAll('textarea[data-maxlen]').forEach(function (t) {
     var max = parseInt(t.getAttribute('data-maxlen'), 10);

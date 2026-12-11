@@ -45,3 +45,11 @@
     {% if hint or e %}aria-describedby="{% if hint %}{{ name }}-hint{% endif %}{% if e %} {{ name }}-error{% endif %}"{% endif %} {% if e %}aria-invalid="true"{% endif %}>
 </div>
 {%- endmacro %}
+
+{# A "Show password" box (needs JavaScript, so hidden without it). NIST suggests offering one. #}
+{% macro show_passwords(plural=False) -%}
+  <div class="field js-only"><div class="checkbox">
+    <input type="checkbox" id="show-passwords" data-show-passwords>
+    <label for="show-passwords">Show password{{ 's' if plural }}</label>
+  </div></div>
+{%- endmacro %}
