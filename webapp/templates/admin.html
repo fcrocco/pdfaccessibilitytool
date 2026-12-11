@@ -22,7 +22,7 @@
 
 <table class="data">
   <caption>Accounts ({{ accounts|length }})</caption>
-  <thead><tr><th scope="col">Name</th><th scope="col">Sign-in name</th><th scope="col">Role</th><th scope="col">Documents now</th><th scope="col">Uploaded in total</th><th scope="col">AI requests in total</th><th scope="col">Last active</th></tr></thead>
+  <thead><tr><th scope="col">Name</th><th scope="col">{{ 'Sign-in email' if settings.auth_mode == 'local' else 'Sign-in name' }}</th><th scope="col">Role</th><th scope="col">Documents now</th><th scope="col">Uploaded in total</th><th scope="col">AI requests in total</th><th scope="col">Last active</th></tr></thead>
   <tbody>
   {% for a in accounts %}
   <tr>
@@ -47,9 +47,14 @@
 {% set form = form or {} %}
 <form method="post" action="/admin/users" class="stack" novalidate>
   {{ csrf_field(csrf) }}
+  {% if settings.auth_mode == 'local' %}
+  {{ text_field("username", "Email", errors, form.username, type="email", hint="They sign in with this email. University emails are preferred, though personal emails can be used.", extra='autocapitalize="none"') }}
+  {{ text_field("display_name", "Full name", errors, form.display_name, optional=True, autocomplete="off") }}
+  {% else %}
   {{ text_field("username", "Sign-in name", errors, form.username, hint="Their university user name works well, such as jsmith. Letters, numbers, and . _ @ + - only.", extra='autocapitalize="none"') }}
   {{ text_field("display_name", "Full name", errors, form.display_name, optional=True, autocomplete="off") }}
   {{ text_field("email", "Email", errors, form.email, type="email", optional=True) }}
+  {% endif %}
   <div class="field"><div class="checkbox">
     <input type="checkbox" id="is_admin" name="is_admin" value="1" {% if form.is_admin %}checked{% endif %}>
     <label for="is_admin">Make this account an administrator</label>

@@ -143,11 +143,13 @@ header in nginx (`proxy_set_header X-Proxy-Secret "...";`). See `deploy/nginx-ex
 Set `AUTH_MODE=local` and create the first admin on the server:
 
 ```bash
-cd /opt/pdfa11y && sudo -u pdfa11y env $(grep -v '^#' /etc/pdfa11y.env | xargs) .venv/bin/python -m webapp.users add yourname --admin
+cd /opt/pdfa11y && sudo -u pdfa11y env $(grep -v '^#' /etc/pdfa11y.env | xargs) .venv/bin/python -m webapp.users add you@university.edu --admin
 ```
 
 It prints a temporary password; the person chooses their own at first sign-in. After that, admins add accounts
-on the Admin page. Passwords are stored as scrypt hashes; repeated wrong passwords lock that name for 15
+on the Admin page. With passwords, each person's sign-in name is their email (university emails preferred,
+personal emails allowed), typed in any mix of upper and lower case. Older accounts with a plain name keep
+working; an admin can switch one to an email on its Manage Account page. Passwords are stored as scrypt hashes; repeated wrong passwords lock that name for 15
 minutes; sign-ins last `SESSION_HOURS` (12). Use HTTPS. `python -m webapp.users reset NAME` prints a new
 temporary password if an admin is locked out.
 
