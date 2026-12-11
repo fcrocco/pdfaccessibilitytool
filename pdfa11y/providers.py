@@ -112,7 +112,7 @@ def strip_thinking(text: str) -> str:
 
 
 PROVIDER_LABELS = {"none": "No AI", "anthropic": "Claude (Anthropic API)",
-                   "openai-compatible": "a self-hosted or institutional model"}
+                   "openai-compatible": "a self-hosted model"}
 
 
 def guess_where(base_url: str) -> str:

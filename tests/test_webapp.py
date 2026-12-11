@@ -191,7 +191,7 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     env = ais.env_for_jobs()
     assert env["ALT_PROVIDER"] == "openai-compatible" and env["ALT_API_KEY"] == "secret-key-1234"
     assert ais.saved()["where"] == "local" and 'value="openai-compatible" aria-describedby="p-oai-hint" checked' in page
-    assert ais.describe()["label"] == "a self-hosted or institutional model"
+    assert ais.describe()["label"] == "a self-hosted model"
     # an empty key keeps the saved one
     client.post("/settings", data={"csrf": tok, "provider": "openai-compatible",
                                    "base_url": "http://127.0.0.1:9/v1", "model": "vision-test"})

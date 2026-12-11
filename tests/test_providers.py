@@ -83,7 +83,7 @@ def test_where_is_guessed_from_the_address_unless_given():
     assert g("https://openrouter.ai/api/v1") == g("https://api.deepinfra.com/v1/openai") == "online"
     p = providers.from_config({"provider": "openai-compatible", "base_url": "https://ai.campus.edu/v1", "model": "m",
                                "where": "local"})
-    assert p.where == "local" and providers.describe(p)["label"] == "a self-hosted or institutional model"
+    assert p.where == "local" and providers.describe(p)["label"] == "a self-hosted model"
 
 
 class _Resp:
