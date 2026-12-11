@@ -239,8 +239,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         doc.title = doc.meta["title"]          # the work's own title, as its PDF names it (attribution)
     notices = keep_attribution(doc, orig_lines)
     # optional cover page "About this accessible copy" (fair use notice), only when asked for
-    doc.notice = allowed_changes.fair_use_notice(doc.title, doc.meta.get("author", ""),
-                                                 scanned) if notice else None
+    doc.notice = allowed_changes.fair_use_notice(scanned) if notice else None
 
     # ---- alt text
     from .providers import NoAI, from_env

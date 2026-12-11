@@ -80,12 +80,12 @@ _LAYOUT_CATS = {"page header/footer/number (artifact)", "dot leaders (layout)", 
 NOTICE_HEADING = "About this accessible copy"
 
 
-def fair_use_notice(title: str, author: str = "", scanned: bool = False) -> list:
-    """The optional cover page's paragraphs, exactly as approved. The check accepts no other wording."""
-    by = f" by {_norm(author)}" if _norm(author) else ""
+def fair_use_notice(scanned: bool = False) -> list:
+    """The optional cover page's paragraphs, exactly as approved. The check accepts no other wording.
+    Generic on purpose (owner, 12-11): it names no title or author; the work's own attribution stays in the copy."""
     return [
-        f"This is an accessible version of {_norm(title)}{by}, prepared for students enrolled in this course so that "
-        "it can be read with assistive technology such as screen readers.",
+        "This document has been made accessible for educational purposes so that it can be read with screen readers "
+        "and other assistive technology.",
         "The author's text has not been changed. Only accessibility features were added: headings and other "
         "structure, descriptions of images, clearer names for some links, and navigation."
         + (" The text was read from images of the printed pages and checked by a person." if scanned else ""),
