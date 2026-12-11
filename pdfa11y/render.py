@@ -577,6 +577,7 @@ def _fix_tags(path):
     changed += _merge_line_spans(pdf)
     changed += _unwrap_single_child_groups(pdf)
     changed += _heading_text_in_heading_tag(pdf)
+    changed += _link_text_in_link_tag(pdf)
     changed += _renumber_mcids_in_tag_order(pdf)
     if changed:
         pdf.save(path)
@@ -765,6 +766,89 @@ def _heading_text_in_heading_tag(pdf) -> int:
             visit(x, pg)
 
     visit(root.K, None)
+    return n
+
+
+def _link_text_in_link_tag(pdf) -> int:
+    """A raised or lowered piece of text inside a link (<sub>/<sup>, e.g. "UO₂²⁺" in a reference) gets its own
+    Span (or NonStruct) tag nested inside the Link tag. YuJa Panorama reports such a link as "Check reading order"
+    (confirmed with test copies of the journal article: the link passed once its text sat directly in the Link
+    tag). The nested plain tags are taken out: their marked content and link annotations become the Link's own.
+    Nothing on the page changes. Returns how many links changed."""
+    import pikepdf
+    root = pdf.Root.StructTreeRoot
+    if "/ParentTree" not in root:
+        return 0
+    sp_of = {p.objgen: int(p.StructParents) for p in pdf.pages if "/StructParents" in p}
+    tree = pikepdf.NumberTree(root.ParentTree)
+    links, seen = [], set()
+
+    def walk(e):
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                walk(x)
+            return
+        if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
+            return
+        try:
+            if e.objgen in seen:
+                return
+            seen.add(e.objgen)
+        except Exception:
+            pass
+        if str(e.S) == "/Link":
+            links.append(e)
+        if "/K" in e:
+            walk(e.K)
+
+    walk(root.K)
+
+    def plain(x):
+        return (isinstance(x, pikepdf.Dictionary) and str(x.get("/S", "")) in ("/Span", "/NonStruct")
+                and set(x.keys()) <= _PLAIN_SPAN_KEYS)
+
+    def kids_of(x):
+        if "/K" not in x:
+            return []
+        return list(x.K) if isinstance(x.K, pikepdf.Array) else [x.K]
+
+    n = 0
+    for L in links:
+        kids = kids_of(L)
+        if not any(plain(k) for k in kids):
+            continue
+        pg = L.get("/Pg")
+        flat, ok = [], True
+
+        def add(x, xpg):
+            nonlocal pg, ok
+            if isinstance(x, int):
+                if pg is None:
+                    pg = xpg
+                if xpg is None or pg is None or xpg.objgen != pg.objgen:
+                    ok = False                      # content from another page: leave this link alone
+                flat.append(x)
+            elif plain(x):
+                for k in kids_of(x):
+                    add(k, x.get("/Pg", xpg))
+            elif isinstance(x, pikepdf.Dictionary) and "/S" in x:
+                ok = False                          # a real tag inside the link (e.g. a Figure): leave it
+            else:
+                flat.append(x)                      # link annotation reference (OBJR) or MCR
+
+        for k in kids:
+            add(k, L.get("/Pg"))
+        if not ok or pg is None or pg.objgen not in sp_of:
+            continue
+        arr = tree[sp_of[pg.objgen]]
+        for x in flat:
+            if isinstance(x, int):
+                arr[int(x)] = L
+            elif isinstance(x, pikepdf.Dictionary) and str(x.get("/Type", "")) == "/OBJR" and "/StructParent" in x.Obj:
+                tree[int(x.Obj.StructParent)] = L
+        L.Pg = pg
+        L.K = pikepdf.Array(flat)
+        n += 1
     return n
 
 

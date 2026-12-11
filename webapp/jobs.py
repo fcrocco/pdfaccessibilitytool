@@ -206,7 +206,7 @@ def review_status(job, result, review) -> dict:
     # tag checks on the PDF that LMS checkers such as YuJa Panorama run (older results lack these keys)
     ps = (result or {}).get("pdf_structure") or {}
     pdf_ok = not ps.get("empty_tags") and not ps.get("heading_order_problems") and not [j for j in ps.get("reading_order_jumps") or [] if not j.get("in_table")] \
-        and not ps.get("mcid_order_pages")
+        and not ps.get("mcid_order_pages") and not ps.get("nested_link_pages")
     axe_ok = axe_ok and pdf_ok
     return {"pdf_ok": pdf_ok, "alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
             "scanned": scanned, "ocr_pending": ocr_pending, "content_ok": content_ok, "axe_ok": axe_ok,

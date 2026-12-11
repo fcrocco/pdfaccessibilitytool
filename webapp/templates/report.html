@@ -115,12 +115,14 @@
     <tr><th scope="row">Page content numbered in tag order (“Check reading order”)</th><td>LMS checker (Panorama)</td>
       <td>{% if not ps.mcid_order_pages %}Yes, on every page{% else %}No, on page{{ '' if ps.mcid_order_pages|length == 1 else 's' }} {{ ps.mcid_order_pages|join(', ') }}{% endif %}</td></tr>
     {% endif %}
+    {% if ps.nested_link_pages is defined %}
+    <tr><th scope="row">Link text sits directly in its link tag (“Check reading order”)</th><td>LMS checker (Panorama)</td>
+      <td>{% if not ps.nested_link_pages %}Yes, for every link{% else %}No, on page{{ '' if ps.nested_link_pages|length == 1 else 's' }} {{ ps.nested_link_pages|join(', ') }}{% endif %}</td></tr>
+    {% endif %}
     {% if ps.reading_order_jumps is defined %}
-    {% set jumps = ps.reading_order_jumps %}
-    {% set other = jumps|rejectattr('in_table')|map(attribute='page')|unique|list %}
-    {% set tbl = jumps|selectattr('in_table')|map(attribute='page')|unique|list %}
-    <tr><th scope="row">Reading order follows the page layout (“Check reading order”)</th><td>LMS checker (Panorama); WCAG 1.3.2</td>
-      <td>{% if not jumps %}Yes, on every page{% else %}{% if other %}Jumps back up the page on page{{ '' if other|length == 1 else 's' }} {{ other|join(', ') }}. {% endif %}{% if tbl %}Panorama will likely show “Check reading order” for page{{ '' if tbl|length == 1 else 's' }} {{ tbl|join(', ') }}: a table cell there holds several paragraphs, and the next cell starts back at the top of the row. The order is correct, because a row is read across, so you can mark that note as checked in Panorama.{% endif %}{% endif %}</td></tr>
+    {% set other = ps.reading_order_jumps|rejectattr('in_table')|map(attribute='page')|unique|list %}
+    <tr><th scope="row">Reading order follows the page layout</th><td>WCAG 1.3.2</td>
+      <td>{% if not other %}Yes, on every page{% else %}Jumps back up the page on page{{ '' if other|length == 1 else 's' }} {{ other|join(', ') }}{% endif %}</td></tr>
     {% endif %}
     {% set at = result.attribution_check %}
     {% if at %}

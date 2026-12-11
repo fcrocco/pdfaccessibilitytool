@@ -33,8 +33,9 @@ def pdf_structure_check(pdf_path: str) -> dict:
     unpainted = _drop_empty_marked_content(pdf, apply=False)
     counts = Counter()
     fig_alt, fig_total, th, empty = 0, 0, 0, 0
-    headings = []
+    headings, nested_links = [], []
     seen = set()
+    pdf_page_no = {p.objgen: i + 1 for i, p in enumerate(pdf.pages)}
 
     def rec(e, pg=None):
         """Returns True if e points at something drawn on a page."""
@@ -61,6 +62,9 @@ def pdf_structure_check(pdf_path: str) -> dict:
         counts[s] += 1
         if re.fullmatch(r"/H[1-6]", s):
             headings.append(int(s[2]))
+        if s == "/Link" and "/K" in e and any(isinstance(x, pikepdf.Dictionary) and "/S" in x
+                                               for x in (e.K if isinstance(e.K, pikepdf.Array) else [e.K])):
+            nested_links.append(pdf_page_no.get(pg.objgen) if pg is not None else None)
         if s == "/Figure":
             fig_total += 1
             if "/Alt" in e and str(e.Alt).strip():
@@ -85,6 +89,9 @@ def pdf_structure_check(pdf_path: str) -> dict:
             "empty_tags": empty, "heading_order_problems": skips,
             "reading_order_jumps": reading_order_jumps(pdf_path),
             "mcid_order_pages": mcid_order_pages(pdf),
+            # a link whose text sits in another tag inside it (WeasyPrint does this for raised or lowered
+            # text, e.g. "UO₂²⁺" in a reference): YuJa Panorama reports "Check reading order" for it
+            "nested_link_pages": sorted({p for p in nested_links if p}),
             "pdfua_identifier": "pdfuaid:part" in str(meta) or "pdfuaid" in pdf.Root.Metadata.read_bytes().decode("latin1"),
             "lang": str(pdf.Root.get("/Lang", "")), "display_doc_title": bool(pdf.Root.get("/ViewerPreferences", {}).get("/DisplayDocTitle", False)),
             "title": str(pdf.docinfo.get("/Title", "")), "bookmarks": len(pymupdf.open(pdf_path).get_toc())}
@@ -125,12 +132,11 @@ def _wraps_only_image(e) -> bool:
 
 
 def reading_order_jumps(pdf_path: str) -> list:
-    """Places where the reading order jumps back up the page, the way YuJa Panorama looks for them
-    ("Check reading order", counted once per page): going through each page's marked content in tag order,
-    a piece of text that sits wholly above the piece read just before it. Header cells (TH) are not counted,
-    as Panorama doesn't count them. A jump between two cells of one table row ("in_table") is the right
-    order (a row is read across), but Panorama still flags it when a cell holds several paragraphs and the
-    next cell starts back at the top of the row.
+    """Places where the reading order jumps back up the page (WCAG 1.3.2): going through each page's marked
+    content in tag order, a piece of text that sits wholly above the piece read just before it. Header cells (TH)
+    are not counted. A jump between two cells of one table row ("in_table") is the right order (a row is read
+    across). Test copies showed YuJa Panorama does not use this rule; its "Check reading order" comes from
+    content numbering (mcid_order_pages) and from links with tags nested inside them (nested_link_pages).
     Returns [{"page", "text", "after", "in_table"}]."""
     import pdfplumber
     import pikepdf

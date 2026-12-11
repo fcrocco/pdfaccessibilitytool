@@ -530,3 +530,22 @@ def test_html_table_headers_have_scope_and_stay_short():
     assert "th-no-scope" not in rules and "th-too-long" not in rules
     assert "<th></th>" not in html_str and '<th scope="row" id=' in html_str
     assert {i["rule"] for i in verify.lms_checks('<table><tr><th>X</th></tr></table>')} >= {"th-no-scope"}
+
+
+def test_link_text_sits_directly_in_the_link_tag(tmp_path):
+    """Raised or lowered text inside a link got its own tag nested in the Link; Panorama reports
+    "Check reading order" for that (confirmed with test copies of a journal article)."""
+    import weasyprint
+    import pymupdf
+    from pdfa11y import render, verify
+    html_str = ('<html lang="en"><title>T</title><h1>T</h1><p><a href="https://example.org/x">M. Duvail, '
+                'UO<sub>2</sub><sup>2+</sup> structure in solvent</a>.</p>')
+    raw = str(tmp_path / "raw.pdf")
+    weasyprint.HTML(string=html_str).write_pdf(raw, pdf_variant="pdf/ua-1")
+    assert verify.pdf_structure_check(raw)["nested_link_pages"] == [1]
+    path = str(tmp_path / "o.pdf")
+    render.render_pdf(html_str, path, "T")
+    st = verify.pdf_structure_check(path)
+    assert st["nested_link_pages"] == [] and st["empty_tags"] == 0 and st["mcid_order_pages"] == []
+    assert [p.get_text() for p in pymupdf.open(path)] == [p.get_text() for p in pymupdf.open(raw)]
+    assert len(pymupdf.open(path)[0].get_links()) == len(pymupdf.open(raw)[0].get_links())

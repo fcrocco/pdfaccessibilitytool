@@ -97,6 +97,7 @@ def test_sample(name, tmp_path):
     assert s["empty_tags"] == 0 and s["heading_order_problems"] == 0, s
     assert [j for j in s["reading_order_jumps"] if not j["in_table"]] == [], s["reading_order_jumps"][:5]
     assert s["mcid_order_pages"] == [], s["mcid_order_pages"]
+    assert s["nested_link_pages"] == [], s["nested_link_pages"]
     # 5. LMS-checker rules: only source-carried review items
     assert {f["rule"] for f in r["lms"]} <= {"invalid-mailto"}, r["lms"]
     # 6. nothing was sent to an AI model
