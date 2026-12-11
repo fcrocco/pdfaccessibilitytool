@@ -7,7 +7,7 @@
 <form method="post" action="/login" class="stack" novalidate>
   {{ csrf_field(csrf) }}
   <input type="hidden" name="next" value="{{ form.next or '/' }}">
-  {{ text_field("username", "Email", errors, form.username, autocomplete="username", extra='autocapitalize="none" inputmode="email"') }}
+  {{ text_field("username", "Email", errors, form.username, hint="Type the email address your account was set up with, such as jsmith@university.edu.", autocomplete="username", extra='autocapitalize="none" inputmode="email"') }}
   {{ text_field("password", "Password", errors, "", type="password", autocomplete="current-password") }}
   <button type="submit" class="button">Sign in</button>
 </form>

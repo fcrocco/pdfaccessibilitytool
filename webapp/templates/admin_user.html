@@ -10,7 +10,7 @@
 </div>
 {% endif %}
 <dl class="facts">
-  <dt>Sign-in name</dt><dd>{{ account.username }}</dd>
+  <dt>{{ 'Email' if settings.auth_mode == 'local' else 'Sign-in name' }}</dt><dd>{{ account.username }}</dd>
   {% if account.email and account.email != account.username %}<dt>Email</dt><dd>{{ account.email }}</dd>{% endif %}
   <dt>Role</dt><dd>{{ 'Administrator' if account.is_admin else 'Member' }}</dd>
   <dt>Status</dt><dd>{{ 'Turned off: can\'t sign in' if account.blocked else 'Active' }}</dd>
@@ -37,14 +37,17 @@
 </div>
 {% if not account.blocked and not mine %}<p class="hint">Turning off sign-in keeps the account and its documents (they are still deleted after {{ settings.retention_days }} days) but stops the person from using the tool.</p>{% endif %}
 
-{% if settings.auth_mode == 'local' and account.username != 'local' %}
-<h2 id="rename" tabindex="-1">Change Sign-In Email</h2>
-<p>The person signs in with the new email from now on, using the same password. Their documents stay with the account.</p>
-{% set form = form or {} %}
+{% if account.username != 'local' %}
+<h2 id="details" tabindex="-1">Change Name{{ ' or Email' if settings.auth_mode == 'local' }}</h2>
+<p>{% if settings.auth_mode == 'local' %}If you change the email, the person signs in with the new one from now on, using the same password. {% endif %}Their documents stay with the account.</p>
+{% set form = form or {"new_username": account.username, "display_name": account.display_name} %}
 <form method="post" action="/admin/users/{{ account.id }}" class="stack" novalidate>
   {{ csrf_field(csrf) }}
-  {{ text_field("new_username", "New email", errors, form.new_username, type="email", hint="University emails are preferred, though personal emails can be used.", extra='autocapitalize="none"') }}
-  <button type="submit" class="button button-plain" name="action" value="rename">Change email</button>
+  {% if settings.auth_mode == 'local' %}
+  {{ text_field("new_username", "Email", errors, form.new_username, type="email", hint="They sign in with this email. University emails are preferred, though personal emails can be used.", extra='autocapitalize="none"') }}
+  {% endif %}
+  {{ text_field("display_name", "Full name", errors, form.display_name, autocomplete="off") }}
+  <button type="submit" class="button button-plain" name="action" value="details">Save changes</button>
 </form>
 {% endif %}
 
