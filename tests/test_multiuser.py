@@ -84,6 +84,7 @@ def test_sign_in_required_and_first_password(local_env):
     assert client.get("/healthz").status_code == 200
     page = client.get("/login").text
     assert 'autocomplete="username"' in page and "My documents" not in page     # no menu before signing in
+    assert "Type the email address your account was set up with" in page
 
     webapp.users.create("ana", "Ana Admin", is_admin=True, password="temp-pass-1")
     r = login(client, "ana", "wrong-password")
@@ -235,6 +236,8 @@ def test_admin_page(local_env):
     assert r.status_code == 400 and 'href="#username"' in r.text
     r = boss.post("/admin/users", data={"csrf": t, "username": "frank"})         # sign-in names are emails now
     assert r.status_code == 400 and "full email address" in r.text
+    r = boss.post("/admin/users", data={"csrf": t, "username": "frank@example.edu"})
+    assert r.status_code == 400 and 'href="#display_name"' in r.text                 # full name required
     r = boss.post("/admin/users", data={"csrf": t, "username": " Frank@Example.EDU ", "display_name": "Frank F"})
     pw = re.search(r'<p class="secret">([^<]+)</p>', r.text).group(1)
     assert webapp.users.by_name("frank@example.edu")["email"] == "frank@example.edu"
@@ -256,15 +259,20 @@ def test_admin_page(local_env):
     assert login(frank, "frank@example.edu", re.search(r'<p class="secret">([^<]+)</p>', r.text).group(1)).status_code == 400
     boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "unblock"})
     # changing the sign-in email keeps the account, its password, and its documents
-    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "rename", "new_username": "frank@gmail"})
+    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "details", "display_name": "Frank F", "new_username": "frank@gmail"})
     assert r.status_code == 400 and 'href="#new_username"' in r.text
-    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "rename", "new_username": "boss"})
+    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "details", "display_name": "Frank F", "new_username": "boss"})
     assert r.status_code == 400 and "full email address" in r.text
     webapp.users.create("ana@example.edu")
-    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "rename", "new_username": "Ana@example.edu"})
+    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "details", "display_name": "Frank F", "new_username": "Ana@example.edu"})
     assert r.status_code == 400 and "already an account" in r.text
-    boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "rename", "new_username": "Frank.F@Gmail.com"})
-    assert webapp.users.get(fid)["username"] == "frank.f@gmail.com" and webapp.db.get(jid)
+    r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "details", "new_username": "frank@example.edu",
+                                               "display_name": " "})
+    assert r.status_code == 400 and 'href="#display_name"' in r.text
+    boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "details", "new_username": "Frank.F@Gmail.com",
+                                           "display_name": "Frank Fisher"})
+    f = webapp.users.get(fid)
+    assert f["username"] == "frank.f@gmail.com" and f["display_name"] == "Frank Fisher" and webapp.db.get(jid)
     # removing needs the confirmation box, then deletes the documents too
     r = boss.post(f"/admin/users/{fid}", data={"csrf": t, "action": "remove"})
     assert r.status_code == 400 and 'href="#confirm"' in r.text and webapp.users.get(fid)

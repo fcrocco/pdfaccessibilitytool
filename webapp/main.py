@@ -917,6 +917,8 @@ def admin_add_user(request: Request, username: str = Form(""), display_name: str
         errors.append(("username", "A sign-in name can use letters, numbers, and . _ @ + - only, with no spaces."))
     elif users.by_name(name):
         errors.append(("username", f"There is already an account called {name}."))
+    if not display_name.strip():
+        errors.append(("display_name", "Enter their full name."))
     if not errors:
         pw = users.temporary_password() if settings.auth_mode == "local" else None
         created = users.create(name, display_name, email, is_admin=bool(is_admin), password=pw)
@@ -946,7 +948,7 @@ def admin_user_page(request: Request, user_id: int):
 
 @app.post("/admin/users/{user_id}")
 def admin_user_action(request: Request, user_id: int, action: str = Form(""), confirm: str = Form(""),
-                      new_username: str = Form(""), csrf: str = Form("")):
+                      new_username: str = Form(""), display_name: str = Form(""), csrf: str = Form("")):
     check_csrf(request, csrf)
     me, u = _target(request, user_id)
     last_admin = u["is_admin"] and not u["blocked"] and users.admin_count() <= 1
@@ -966,13 +968,19 @@ def admin_user_action(request: Request, user_id: int, action: str = Form(""), co
         users.update(u["id"], blocked=int(action == "block"))
         if action == "block":
             users.end_sessions(u["id"])
-    elif action == "rename" and settings.auth_mode == "local" and u["username"] != users.LOCAL_USER:
-        new_name = users.normalize(new_username)
-        problem = users.email_problem(new_name, user_id=u["id"])
+    elif action == "details" and u["username"] != users.LOCAL_USER:
+        local = settings.auth_mode == "local"
+        new_name = users.normalize(new_username) if local else u["username"]
+        # an older account's plain sign-in name may stay as it is; a new one must be an email
+        problem = users.email_problem(new_name, user_id=u["id"]) if local and new_name != u["username"] else None
         if problem:
             errors.append(("new_username", problem))
-        else:
-            users.change_username(u["id"], new_name)
+        if not display_name.strip():
+            errors.append(("display_name", "Enter their full name."))
+        if not errors:
+            users.update(u["id"], display_name=display_name.strip()[:100])
+            if new_name != u["username"]:
+                users.change_username(u["id"], new_name)
     elif action == "reset" and settings.auth_mode == "local":
         new_password = users.temporary_password()
         users.set_password(u["id"], new_password, must_change=True)
@@ -983,7 +991,7 @@ def admin_user_action(request: Request, user_id: int, action: str = Form(""), co
         return page(request, "admin_user.html", status_code=400 if errors else 200,
                     title=f"Manage Account{' (Error)' if errors else ''}: {u['name']}", account=acct, me=me,
                     errors=errors, new_password=new_password, last_admin=last_admin,
-                    form={"new_username": new_username})
+                    form={"new_username": new_username, "display_name": display_name} if action == "details" else None)
     return RedirectResponse(f"/admin/users/{u['id']}?msg=account_saved", status_code=303)
 
 
