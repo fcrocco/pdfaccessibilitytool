@@ -36,6 +36,8 @@ a:hover { color: var(--link-hover); }
 .site-name a { display:inline-flex; align-items:center; gap:.65rem; }
 .site-logo { width:2.5rem; height:2.5rem; flex:none; }
 .site-header a { color:#fff; text-decoration:none; }
+/* on the dark header fade, the focus outline is white (at least 5.6:1) with the yellow ring outside it */
+.site-header :focus-visible { outline-color:#fff; }
 .site-header a:hover, .site-header a[aria-current="page"] { text-decoration: underline; text-decoration-thickness: 2px; }
 .site-header ul { list-style:none; display:flex; flex-wrap:wrap; gap:.25rem 1.25rem; margin:0; padding:0; }
 main.wrap { background:var(--surface); border-radius:14px; box-shadow:var(--shadow); margin-top:1.75rem; margin-bottom:1.5rem; padding:1.75rem 2.25rem 2.5rem; }
