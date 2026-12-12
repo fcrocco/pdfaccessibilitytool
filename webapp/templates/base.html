@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <title>{{ title }} | {{ settings.site_name }}</title>
 <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
 <script src="/static/app.js?v={{ static_version }}" defer></script>
@@ -11,7 +13,7 @@
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="site-header">
   <div class="wrap">
-    <p class="site-name"><a href="/">{{ settings.site_name }}</a></p>
+    <p class="site-name"><a href="/"><img class="site-logo" src="/static/logo.svg" alt="" width="40" height="40">{{ settings.site_name }}</a></p>
     {% if user %}
     <nav aria-label="Main">
       <ul>

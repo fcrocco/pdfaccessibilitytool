@@ -2,6 +2,7 @@
 // Usage: node tests/a11y/check_app_pages.js http://localhost:8000 <job_id> out.json
 // With AUTH_MODE=local on the server, set LOGIN_USER and LOGIN_PASSWORD (an admin whose password is already
 // chosen) to also check the sign-in, account and admin pages.
+// Set COLOR_SCHEME=dark to check the midnight theme (the pages follow the computer's dark mode setting).
 // Needs: npm install in tools/ (axe-core, playwright-core) and a Chrome/Chromium (CHROME=/path).
 const path = require('path');
 const fs = require('fs');
@@ -12,7 +13,7 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
 (async () => {
   const [base, jobId, out] = process.argv.slice(2);
   const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
-  const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 }, colorScheme: process.env.COLOR_SCHEME || 'light' });
   const page = await ctx.newPage();
   const pages = ['/account', '/', '/jobs', '/jobs?folder=COM%20110', '/jobs?folder=ART%20999', '/about', '/settings', '/nope-404'];
   if (jobId) for (const p of ['', '/review', '/review/approve-all', '/report', '/download', '/ai-log', '/changes']) pages.push(`/jobs/${jobId}${p}`);
