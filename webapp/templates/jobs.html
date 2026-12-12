@@ -25,6 +25,7 @@
 {% endif %}
 <p role="status" class="summary-line">{{ jobs|length }} document{{ '' if jobs|length == 1 else 's' }}{% if selected_label %} in {{ selected_label }}{% endif %}.</p>
 {% if jobs %}
+<p class="hint">Each document is deleted automatically {{ settings.retention_days }} days after upload, with its files and change log.</p>
 {{ job_table(jobs, "Uploaded documents" ~ (" in " ~ selected_label if selected_label else "") ~ ", newest first") }}
 {% elif selected %}
 <p>No documents match. <a href="/jobs">Show all documents</a>.</p>
