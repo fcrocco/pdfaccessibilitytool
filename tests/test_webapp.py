@@ -119,8 +119,10 @@ def test_full_flow_upload_review_rebuild_download(app_env):
     assert "Nothing from this document was sent" in client.get(f"/jobs/{job_id}/ai-log").text
     assert "Identical" in client.get(f"/jobs/{job_id}/report").text
 
-    # delete removes files and record
+    # delete needs the confirmation box (WCAG 3.3.4), then removes files and record
     r = client.post(f"/jobs/{job_id}/delete", data={"csrf": tok}, follow_redirects=False)
+    assert r.status_code == 400 and 'href="#confirm"' in r.text and os.path.exists(webapp.jobs.job_dir(job_id))
+    r = client.post(f"/jobs/{job_id}/delete", data={"csrf": tok, "confirm": "1"}, follow_redirects=False)
     assert r.status_code == 303 and not os.path.exists(webapp.jobs.job_dir(job_id))
     assert client.get(f"/jobs/{job_id}").status_code == 404
 

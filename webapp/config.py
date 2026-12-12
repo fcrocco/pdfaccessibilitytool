@@ -27,7 +27,7 @@ class Settings:
     # Sign-in: none (one person on their own computer) | local (accounts with passwords) | sso (university sign-on)
     auth_mode: str = field(default_factory=lambda: (os.environ.get("AUTH_MODE", "none").strip().lower() or "none"))
     admin_users: str = field(default_factory=lambda: os.environ.get("ADMIN_USERS", ""))
-    session_hours: int = field(default_factory=lambda: int(os.environ.get("SESSION_HOURS", "12")))
+    session_hours: int = field(default_factory=lambda: int(os.environ.get("SESSION_HOURS", "20")))
     cookie_secure: bool = field(default_factory=lambda: _bool(os.environ.get("COOKIE_SECURE"), False))
     sso_user_header: str = field(default_factory=lambda: os.environ.get("SSO_USER_HEADER", "X-Remote-User"))
     sso_name_header: str = field(default_factory=lambda: os.environ.get("SSO_NAME_HEADER", "X-Remote-Name"))

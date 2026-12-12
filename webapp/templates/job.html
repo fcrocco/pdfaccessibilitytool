@@ -97,9 +97,17 @@
 
 {% if job.status != 'running' %}
 <h2>Delete</h2>
-<form method="post" action="/jobs/{{ job.id }}/delete" class="inline-form">
+<form method="post" action="/jobs/{{ job.id }}/delete" class="stack" novalidate>
   {{ csrf_field(csrf) }}
   <p>Deleting removes the uploaded PDF, every output, and the review. It can't be undone.</p>
+  {% set e = (errors | selectattr(0, 'equalto', 'confirm') | list) %}
+  <div class="field {% if e %}has-error{% endif %}">
+    {% if e %}<p class="field-error" id="confirm-error"><span class="visually-hidden">Error:</span> {{ e[0][1] }}</p>{% endif %}
+    <div class="checkbox">
+      <input type="checkbox" id="confirm" name="confirm" value="1" {% if e %}aria-invalid="true" aria-describedby="confirm-error"{% endif %}>
+      <label for="confirm">Yes, delete this document</label>
+    </div>
+  </div>
   <button class="button button-secondary" type="submit">Delete this document</button>
 </form>
 {% endif %}
