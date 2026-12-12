@@ -119,4 +119,43 @@
   // Move focus to the error summary so screen reader users hear it first.
   var summary = document.getElementById('error-summary');
   if (summary) summary.focus();
+
+  // Delete a document: the button looks unavailable (gray) until "Yes, delete this document" is ticked, then turns
+  // blue. It stays focusable (aria-disabled, not disabled) so screen reader users can find it and hear why.
+  // Pressing it early shows the same message the server would and moves focus to the box. Without JavaScript,
+  // the server refuses a delete that isn't ticked.
+  document.querySelectorAll('[data-confirm-delete]').forEach(function (form) {
+    var box = form.querySelector('input[name="confirm"]');
+    var btn = form.querySelector('button[type="submit"]');
+    var note = form.querySelector('#delete-ready');
+    if (!box || !btn) return;
+    function sync() {
+      var ready = box.checked;
+      btn.setAttribute('aria-disabled', ready ? 'false' : 'true');
+      if (note) note.textContent = ready ? '' : 'Tick "Yes, delete this document" first.';
+      var err = form.querySelector('#confirm-error');
+      if (ready && err) {  // ticking the box clears the earlier message
+        err.remove();
+        var field = box.closest('.field'); if (field) field.classList.remove('has-error');
+        box.removeAttribute('aria-invalid'); box.removeAttribute('aria-describedby');
+      }
+    }
+    box.addEventListener('change', sync);
+    form.addEventListener('submit', function (e) {
+      if (box.checked) return;
+      e.preventDefault();
+      var field = box.closest('.field');
+      var err = form.querySelector('#confirm-error');
+      if (!err && field) {
+        err = document.createElement('p');
+        err.className = 'field-error'; err.id = 'confirm-error';
+        err.innerHTML = '<span class="visually-hidden">Error:</span> Tick the box to confirm that you want to delete this document.';
+        field.insertBefore(err, field.firstChild);
+        field.classList.add('has-error');
+        box.setAttribute('aria-invalid', 'true'); box.setAttribute('aria-describedby', 'confirm-error');
+      }
+      box.focus();
+    });
+    sync();
+  });
 })();

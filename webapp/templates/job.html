@@ -97,7 +97,7 @@
 
 {% if job.status != 'running' %}
 <h2>Delete</h2>
-<form method="post" action="/jobs/{{ job.id }}/delete" class="stack" novalidate>
+<form method="post" action="/jobs/{{ job.id }}/delete" class="stack" novalidate data-confirm-delete>
   {{ csrf_field(csrf) }}
   <p>Deleting removes the uploaded PDF, every output, and the review. It can't be undone.</p>
   {% set e = (errors | selectattr(0, 'equalto', 'confirm') | list) %}
@@ -108,7 +108,8 @@
       <label for="confirm">Yes, delete this document</label>
     </div>
   </div>
-  <button class="button button-secondary" type="submit">Delete this document</button>
+  <button class="button button-delete" type="submit" aria-describedby="delete-ready">Delete this document</button>
+  <p class="visually-hidden js-only" id="delete-ready" aria-live="polite"></p>
 </form>
 {% endif %}
 {% endblock %}

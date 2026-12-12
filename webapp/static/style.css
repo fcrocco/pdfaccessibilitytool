@@ -235,3 +235,9 @@ ul.file-cards > li > a { font-size:1.2rem; }
 .file-html { --file-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 48'%3E%3Cpath d='M4 0h22l10 10v34a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4z' fill='%230e6ea3'/%3E%3Cpath d='M26 0v10h10z' fill='%2379b8dd'/%3E%3Ctext x='18' y='35' font-family='Arial' font-weight='700' font-size='10' fill='%23fff' text-anchor='middle'%3EHTML%3C/text%3E%3C/svg%3E"); }
 .file-pdf { --file-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 48'%3E%3Cpath d='M4 0h22l10 10v34a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4z' fill='%23e8212b'/%3E%3Cpath d='M26 0v10h10z' fill='%23f08a8d'/%3E%3Ctext x='18' y='35' font-family='Arial' font-weight='700' font-size='11' fill='%23fff' text-anchor='middle'%3EPDF%3C/text%3E%3C/svg%3E"); }
 .file-report { --file-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 48'%3E%3Cpath d='M4 1h22l10 10v33a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3V4a3 3 0 0 1 3-3z' fill='%23e7f1f9' stroke='%235a7590' stroke-width='2'/%3E%3Cpath d='M9 20h18M9 27h18M9 34h12' stroke='%235a7590' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E"); }
+
+/* Delete a document: blue like the other buttons once the confirmation box is ticked; gray before that.
+   Gray state only with JavaScript (aria-disabled set by app.js); text stays readable (8:1 regular, 6.7:1 midnight). */
+.js .button-delete[aria-disabled="true"] { background:var(--switch-bg); border-color:var(--switch-bg); color:var(--muted); cursor:not-allowed; }
+.js .button-delete[aria-disabled="true"]:hover { background:var(--switch-bg); border-color:var(--switch-bg); color:var(--muted); }
+@media (forced-colors: active) { .js .button-delete[aria-disabled="true"] { color:GrayText; border-color:GrayText; } }
