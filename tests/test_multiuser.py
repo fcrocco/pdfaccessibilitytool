@@ -167,8 +167,12 @@ def test_documents_are_private(local_env):
     assert "Review by Alice" in log and "by Alice" in log
     u = webapp.users.by_name("alice")
     assert u["uploads_total"] == 1 and u["runs_total"] == 1
-    # only admins change the AI settings; everyone can read them
-    assert "only its administrators can change them" in bob.get("/settings").text
+    # only admins see, open, or change the AI settings
+    home = bob.get("/").text
+    assert 'href="/settings"' not in home
+    if "Not available yet" in home:
+        assert "The tool's administrators can set one up." in home
+    assert bob.get("/settings").status_code == 403
     assert bob.post("/settings", data={"csrf": tok(bob), "provider": "none"}).status_code == 403
     assert bob.get("/admin").status_code == 404 and 'href="/admin"' not in bob.get("/").text
 
@@ -239,6 +243,7 @@ def test_admin_page(local_env):
     boss = signed_in(webapp, "boss", admin=True)
     page = boss.get("/admin").text
     assert "Accounts (" in page and "Waiting in line" in page
+    assert 'href="/settings"' in page and boss.get("/settings").status_code == 200   # admins keep AI settings
     t = tok(boss, "/admin")
     assert "University emails are preferred, though personal emails can be used." in page
     r = boss.post("/admin/users", data={"csrf": t, "username": "bad name"})
