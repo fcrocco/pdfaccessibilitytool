@@ -118,6 +118,8 @@ table.data tbody th { font-weight:600; }
 .pair { display:grid; grid-template-columns: 1fr 1fr; gap:1rem; margin:.6rem 0; }
 @media (max-width: 30rem) { .pair { grid-template-columns: 1fr; } }
 .actions { position:sticky; bottom:0; background:var(--surface); border-top:2px solid var(--brand); padding:.8rem 0; }
+/* pages with the sticky Save bar: when Tab moves to a field, scroll far enough that the bar doesn't cover it */
+html:has(.actions) { scroll-padding-bottom:8rem; }
 .downloads { padding-left:1.2rem; }
 .downloads li { margin:.9rem 0; }
 .downloads > li > a { font-weight:700; font-size:1.1rem; }
