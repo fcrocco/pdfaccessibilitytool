@@ -730,23 +730,28 @@ def _settings_page(request, status_code=200, errors=None, form=None, test=None):
                               "base_url": ANTHROPIC_OPENAI_URL if legacy and cur else cur.get("base_url", "")},
                 key_hint=ai_settings.masked_key(cur), using_env=using_env, env_cfg=ai_settings.describe() if using_env else None,
                 locked=ai_settings.locked(), allow_ai=settings.allow_ai, ai=ai_settings.describe(),
-                ai_available=ai_available(), test=test,
-                can_edit=not settings.multi_user or current_user(request)["is_admin"])
+                ai_available=ai_available(), test=test)
+
+
+def require_ai_admin(request):
+    """AI settings apply to everyone, so in multi-user mode only administrators can open or change them."""
+    if settings.multi_user and not current_user(request)["is_admin"]:
+        raise HTTPException(403, "AI settings are managed by the tool's administrators.")
 
 
 @app.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request):
+    require_ai_admin(request)
     return _settings_page(request)
 
 
 @app.post("/settings")
 async def settings_save(request: Request):
+    require_ai_admin(request)
     form = await request.form()
     check_csrf(request, form.get("csrf", ""))
     if ai_settings.locked() or not settings.allow_ai:
         raise HTTPException(403, "AI settings are managed by your IT administrator on this server.")
-    if settings.multi_user and not current_user(request)["is_admin"]:
-        raise HTTPException(403, "AI settings apply to everyone, so only the tool's administrators can change them.")
     choice = str(form.get("provider", "none"))
     model = str(form.get("model", "")).strip()
     base_url = str(form.get("base_url", "")).strip().rstrip("/")
