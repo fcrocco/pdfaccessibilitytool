@@ -40,7 +40,7 @@ a:hover { color: var(--link-hover); }
 .site-header :focus-visible { outline-color:#fff; }
 .site-header a:hover, .site-header a[aria-current="page"] { text-decoration: underline; text-decoration-thickness: 2px; }
 .site-header ul { list-style:none; display:flex; flex-wrap:wrap; gap:.25rem 1.25rem; margin:0; padding:0; }
-main.wrap { background:var(--surface); border-radius:14px; box-shadow:var(--shadow); margin-top:1.75rem; margin-bottom:1.5rem; padding:1.75rem 2.25rem 2.5rem; }
+main.wrap { background:var(--surface); border-radius:14px; box-shadow:var(--shadow); margin-top:1.75rem; margin-bottom:3rem; padding:1.75rem 2.25rem 2.5rem; }
 @media (prefers-color-scheme: dark) { main.wrap { border:1px solid var(--table-line); } }
 @media (max-width: 40rem) { main.wrap { margin-top:0; border-radius:0; padding:1.25rem 1rem 2rem; } }
 main:focus { outline:none; }
@@ -48,7 +48,6 @@ h1, h2, h3 { color:var(--heading); }
 h1 { font-size:1.9rem; line-height:1.25; margin:.2rem 0 1rem; overflow-wrap:anywhere; }
 h2 { font-size:1.4rem; margin-top:2.2rem; }
 h3 { font-size:1.15rem; }
-.site-footer { color:var(--muted); font-size:.95rem; padding:1rem 0 2rem; }
 .stack > * + * { margin-top: 1.25rem; }
 .field { border:0; padding:0; margin-left:0; margin-right:0; }
 label, legend { display:block; font-weight:600; margin-bottom:.25rem; }
