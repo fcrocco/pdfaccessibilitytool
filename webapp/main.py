@@ -324,11 +324,15 @@ def set_folder(request: Request, job_id: str, folder: str = Form(""), csrf: str 
 
 @app.get("/jobs/{job_id}", response_class=HTMLResponse)
 def job_page(request: Request, job_id: str):
-    job = get_job(request, job_id)
+    return _job_page(request, get_job(request, job_id))
+
+
+def _job_page(request, job, errors=None, status_code=200):
+    job_id = job["id"]
     result = jobs.load_result(job)
     review = jobs.load_review(job_id)
     status = jobs.review_status(job, result, review) if result else None
-    return page(request, "job.html", title=job["original_name"], job=job, result=result, status=status,
+    return page(request, "job.html", status_code=status_code, errors=errors or [], title=job["original_name"], job=job, result=result, status=status,
                 folders=db.courses(job["owner_id"])[0], notice=bool(review.get("fair_use_notice")), delete_on=jobs.delete_on(job),
                 position=db.queue_position(job_id) if job["status"] == "queued" else None,
                 outputs=jobs.outputs(job))
@@ -378,11 +382,14 @@ def retry(request: Request, job_id: str, csrf: str = Form("")):
 
 
 @app.post("/jobs/{job_id}/delete")
-def delete(request: Request, job_id: str, csrf: str = Form("")):
+def delete(request: Request, job_id: str, csrf: str = Form(""), confirm: str = Form("")):
     check_csrf(request, csrf)
     job = get_job(request, job_id)
     if job["status"] == "running":
         raise HTTPException(409, "This document is being processed right now. Try again when it finishes.")
+    if not confirm:  # WCAG 3.3.4: deleting data needs a confirmation step
+        return _job_page(request, job, errors=[("confirm", "Tick the box to confirm that you want to delete this document.")],
+                         status_code=400)
     jobs.remove(job_id)
     db.delete(job_id)
     return RedirectResponse("/jobs?msg=deleted", status_code=303)
