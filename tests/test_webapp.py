@@ -367,12 +367,12 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     assert [f["id"] for f in m["formulas"]] == ["1.0"] and any(u.get("kept") and u["id"] == used for u in m["unmatched"])
     changes = [c for e in webapp.jobs.read_changes(job_id) for c in e.get("changes") or []]
     assert any("Formula 1.0: LaTeX changed" in c for c in changes) and f"Formula {used}: left as styled text" in changes
-    # the edited formula is worth a look (raised and lowered characters aren't marked on this page): Looks Right
+    # the edited formula is worth a look (raised and lowered characters aren't marked on this page): Approve
     fp = client.get(f"/jobs/{job_id}/formulas").text
     assert "Worth a Look (1)" in fp and "You have" not in fp
     r = do("right", row_of(fp.split("Other Formulas")[0], "1.0"), fp)
     assert webapp.jobs.load_review(job_id)["math_checked"] == ["1.0"] and webapp.db.get(job_id)["status"] != "queued"
     fp = client.get(r.headers["location"]).text
-    assert "Worth a Look (0)" in fp and "Checked" in fp and "You have" not in fp
+    assert "Worth a Look (0)" in fp and ">Approved<" in fp and "You have" not in fp
     client.post("/settings/math", data={"csrf": tok})
     assert not ms.switched_on()

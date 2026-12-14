@@ -14,7 +14,7 @@
 {%- endmacro %}
 {% macro formula_row(f, i, flagged) -%}
 <fieldset class="review-item formula-item" id="row-{{ i }}">
-  <legend>{% if f.ids | length > 1 %}Formula used {{ f.ids | length }} times, first on page {{ f.page }}{% else %}Formula on page {{ f.page }}{% endif %}{% if f.state == 'checked' %} <span class="badge badge-ready">Checked</span>{% elif f.edited or f.pending_edit %} <span class="badge">Edited</span>{% endif %}</legend>
+  <legend>{% if f.ids | length > 1 %}Formula used {{ f.ids | length }} times, first on page {{ f.page }}{% else %}Formula on page {{ f.page }}{% endif %}{% if f.state == 'checked' %} <span class="badge badge-ready">Approved</span>{% elif f.edited or f.pending_edit %} <span class="badge">Edited</span>{% endif %}</legend>
   <input type="hidden" name="fid_{{ i }}" value="{{ f.ids | join(',') }}">
   <dl class="formula-facts">
     <dt>Printed characters</dt><dd><span class="mono">{{ f.orig_text }}</span> {{ see_page(f.page) }}</dd>
@@ -28,7 +28,7 @@
   {% else %}
   {% if f.pending_edit %}<p class="formula-note">Your edit is saved. It changes the document when you rebuild it.</p>{% endif %}
   <div class="actions-inline">
-    {% if flagged %}<button type="submit" class="button" name="do" value="right:{{ i }}">Looks Right</button>{% endif %}
+    {% if flagged %}<button type="submit" class="button" name="do" value="right:{{ i }}">Approve</button>{% endif %}
     <button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Text</button>
   </div>
   {{ edit_box(i, f.edit_latex) }}
@@ -53,7 +53,7 @@
 {% else %}
 {% if notice %}<p class="panel" role="status">{{ notice }}</p>{% endif %}
 <p class="summary-line">{{ math.counts.used }} formula{{ '' if math.counts.used == 1 else 's' }} read as math; {{ math.counts.not_matched + math.counts.not_converted + (math.counts.kept_as_text or 0) }} left as styled text.</p>
-<p>Checking is optional. Every formula was compared with the page, character by character, and is used only when its characters are exactly the ones printed. A few things can't be compared that way, so those formulas are listed first. For each one, choose <strong>Looks Right</strong> or <strong>Leave as Text</strong>. Leaving one as text gives readers the printed characters, just as before.</p>
+<p>Checking is optional. Every formula was compared with the page, character by character, and is used only when its characters are exactly the ones printed. A few things can't be compared that way, so those formulas are listed first. For each one, choose <strong>Approve</strong> or <strong>Leave as Text</strong>. Leaving one as text gives readers the printed characters, just as before.</p>
 
 <form method="post" action="/jobs/{{ job.id }}/formulas" novalidate>
   {{ csrf_field(csrf) }}

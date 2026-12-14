@@ -48,7 +48,7 @@ sentences become real math, so screen readers
 say "X sub t" instead of "X t". The document page then shows **Check formulas**. Checking is optional: a formula is
 used only when it matches the printed characters exactly, and the rest stay as they were. The page lists first the
 formulas whose letter style (script, double-struck, bold, or fraktur) or accents and fractions can't be compared
-with the page. For each of those, choose **Looks Right** or **Leave as Text** (no typing needed). Leaving one as
+with the page. For each of those, choose **Approve** or **Leave as Text** (no typing needed). Leaving one as
 text gives readers the printed characters, just as before. If you know LaTeX, **Edit** opens the formula's LaTeX
 so you can correct it. Your choices are saved as you go; choose **Rebuild the Document** when you are done to put
 them in the files.
