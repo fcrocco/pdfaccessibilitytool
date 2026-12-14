@@ -30,6 +30,8 @@ ALLOWED = {
                  "WCAG 1.1.1 / 1.3.1"),
     "link_text": ("A raw web address used as link text renamed to a descriptive name; the original is kept",
                   "WCAG 2.4.4 Link Purpose (In Context)"),
+    "email_links": ("Email addresses printed as plain text made into email links; the text is unchanged",
+                    "PDF/UA (link text tagged as a link)"),
     "contents": ("Contents list linking to the document's own headings", "WCAG 2.4.5 Multiple Ways"),
     "contents_links": ("Contents entries: page numbers replaced by links; the original is kept",
                        "WCAG 2.4.5 Multiple Ways (page numbers don't exist in a reflowed page)"),
@@ -198,6 +200,13 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
             else:
                 violation(f"added {el.name} that is not on the list of allowed changes", el)
 
+        # 1b. plain-text email addresses made into links: the link text must be the address itself
+        for el in soup.select('a[data-a11y="email-link"]'):
+            if (el.get("href") or "").lower() == "mailto:" + _norm(el.get_text()).lower():
+                counts["email_links"] += 1
+            else:
+                violation("email link whose text is not its address", el)
+
         # 2. text replaced, with the original kept
         for el in soup.select("[data-a11y-original]"):
             orig = _norm(el["data-a11y-original"])
@@ -237,7 +246,7 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
 
 
 # Where each allowed change's requirement comes from, for the report's Source column
-SOURCE = {"table_caption": "LMS checkers (Panorama, Ally)", "artifacts": "PDF/UA",
+SOURCE = {"table_caption": "LMS checkers (Panorama, Ally)", "artifacts": "PDF/UA", "email_links": "PDF/UA",
           "fair_use_notice": "Copyright law"}
 
 

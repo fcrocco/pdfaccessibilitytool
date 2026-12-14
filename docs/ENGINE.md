@@ -74,6 +74,12 @@ after the PDF is written (no text or page content changes):
   put in a P ("Possibly inappropriate use of a Span");
 - Figures and Formulas on their own line get Placement Block ("Possibly inappropriate use of a Figure/Formula");
   pictures inside a paragraph stay inline.
+- the Span wrapping skips groups inside a line of text: inline math (`<em>`, `<sub>`) becomes NonStruct inside a P, and
+  wrapping it made a P inside a P (1,949 PAC warnings on a math article);
+- a printed contents page read as a grid with a cell per leader dot (20+ columns, off the page) becomes the contents
+  list a dot-leader paragraph becomes (`extract_digital._toc_tables`);
+- email addresses printed as plain text become `mailto:` links with the same text (allowed change "email_links";
+  PAC: "Link in text does not have a Link element").
 The five samples pass PDF/UA-1 in veraPDF (`org.verapdf.apps:greenfield-apps` from Maven Central,
 `java -cp greenfield-apps-<v>.jar org.verapdf.apps.GreenfieldCliWrapper -f ua1 out.pdf`).
 

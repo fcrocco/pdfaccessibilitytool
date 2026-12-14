@@ -151,7 +151,22 @@ def fix_links(h):
         else:
             name = f"{site} page"
         return f'{before}<a href="{href}" data-a11y-original="{html.escape(t)}">{html.escape(name)}</a>'
-    return re.sub(r'(^|.{0,80}?)<a href="([^"]+)">(.*?)</a>', describe, h, flags=re.S)
+    h = re.sub(r'(^|.{0,80}?)<a href="([^"]+)">(.*?)</a>', describe, h, flags=re.S)
+    return _email_links(h)
+
+
+_EMAIL = re.compile(r"(?<![\w.+-])[A-Za-z0-9][\w.+-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w@-])")
+
+
+def _email_links(h):
+    """An email address printed as plain text becomes an email link with the same text. PDF/UA checkers (PAC:
+    "Link in text does not have a Link element") expect text that is an address to be a link, and a reader can
+    then open it. Text already inside a link, or inside a tag, is left alone."""
+    parts = re.split(r"(<a\b.*?</a>|<[^>]+>)", h, flags=re.S | re.I)
+    for i in range(0, len(parts), 2):
+        parts[i] = _EMAIL.sub(lambda m: f'<a href="mailto:{m.group(0)}" data-a11y="email-link">{m.group(0)}</a>',
+                              parts[i])
+    return "".join(parts)
 
 
 def _numericish(t):
@@ -622,16 +637,34 @@ def _walk_elems(pdf):
 _GROUPS = {"/Caption", "/Div", "/NonStruct", "/Part", "/Sect", "/Art", "/Document", "/BlockQuote"}
 
 
+# tags that hold a line of text: a NonStruct or Div inside one is part of the sentence (an <em> or <sub> in
+# inline math), not a block, and its spans stay as they are
+_TEXT_HOLDERS = {"/P", "/Span", "/Link", "/Lbl", "/LBody", "/TD", "/TH", "/Quote", "/Code", "/Reference",
+                 "/BibEntry", "/Note", "/Formula", "/Figure", "/H", "/H1", "/H2", "/H3", "/H4", "/H5", "/H6"}
+
+
+def _inside_text(e) -> bool:
+    """True if e sits (at any depth) inside a tag that holds a line of text."""
+    p, n = e.get("/P"), 0
+    while _is_elem(p) and n < 100:
+        if str(p.S) in _TEXT_HOLDERS:
+            return True
+        p, n = p.get("/P"), n + 1
+    return False
+
+
 def _loose_spans_in_paragraphs(pdf) -> int:
     """WeasyPrint leaves some text as a bare <Span> straight inside a grouping tag: figure caption lines
     (inside Caption), the "Image description" label (inside the NonStruct of <details>), and equation numbers
     (inside the Div next to a Formula). A Span is inline text that belongs in a paragraph, and PAC (axes4)
     warns "Possibly inappropriate use of a Span structure element" for each one. Each run of such spans is
-    put inside one new P tag. Text, reading order, and marked content are unchanged. Returns spans moved."""
+    put inside one new P tag. A NonStruct inside a line of text (the <em> and <sub> of inline math in a P) is
+    part of that sentence and is left alone: wrapping it would put a paragraph inside a paragraph. Text,
+    reading order, and marked content are unchanged. Returns spans moved."""
     import pikepdf
     moved = 0
     for e in list(_walk_elems(pdf)):
-        if str(e.S) not in _GROUPS:
+        if str(e.S) not in _GROUPS or _inside_text(e):
             continue
         kids = _kids(e)
         if not any(_is_elem(x) and str(x.S) == "/Span" for x in kids):
