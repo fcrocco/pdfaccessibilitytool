@@ -202,9 +202,52 @@ def gather_images(doc, icons: dict, ocr: bool = False):
     return images, contexts, kinds
 
 
-def read_math(src, doc, outdir, name, math_json, scanned) -> dict | None:
-    """Run the math-reading step when the admin has switched it on (or reuse an earlier reading of the same
-    document from math_json, with any reviewer edits). Writes <name>_math.json for the review screen and the
+def start_math_reading(src, outdir, math_json, scanned):
+    """Start the slow part of math reading (the math-reading program, minutes on a long paper) at once, so it runs
+    alongside extraction, alt text, and the rest; read_math() waits for it before the formulas are placed.
+    Returns a handle for read_math(), or None when there is nothing to read here. Which pages have math and the
+    PDF's fingerprint are worked out first, in this thread (the PDF library isn't safe to share between threads);
+    the background thread only waits on the program. MATH_READER_PARALLEL=0 reads in turn instead."""
+    import threading
+    from . import math_reader
+    if scanned or not math_reader.enabled() or (math_json and os.path.exists(math_json)):
+        return None
+    h = {"log": [], "pages": {}, "fingerprint": "", "reused": False}
+    try:
+        pages = math_reader.pages_with_math(src)
+        if not pages:
+            return h
+        h["fingerprint"] = key = math_reader.fingerprint(src, pages)
+        saved = math_reader.cache_get(key)
+        if saved:                                    # the same PDF was read before: no need to read it again
+            h.update(pages=saved["pages"], reused=True)
+            h["log"].append({"program": os.path.basename(os.environ.get("MATH_READER_CMD", "")),
+                             "pages": len(pages), "seconds": 0, "ok": True, "reused": True})
+            return h
+    except Exception as e:                           # noqa: BLE001 - reported, the document still goes on
+        h["error"] = str(e)[:500]
+        return h
+
+    def work():
+        try:
+            md = math_reader.run_marker(src, pages, os.path.join(outdir, "math_reader"), h["log"])
+            h["pages"] = {str(k): v for k, v in md.items()}
+            math_reader.cache_put(key, md, h["log"][-1].get("seconds", 0))
+        except Exception as e:                       # noqa: BLE001
+            h["error"] = str(e)[:500]
+
+    if os.environ.get("MATH_READER_PARALLEL", "1").strip() == "0":
+        work()
+    else:
+        h["thread"] = threading.Thread(target=work, name="math-reader", daemon=True)
+        h["thread"].start()
+        h["parallel"] = True
+    return h
+
+
+def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict | None:
+    """Place the formulas the math-reading step read (started by start_math_reading, or an earlier reading of the
+    same document from math_json, with any reviewer edits). Writes <name>_math.json for the review screen and the
     next rebuild. A failure leaves the formulas as styled text and is reported; it never stops the document."""
     from . import math_reader
     prev = json.load(open(math_json)) if math_json and os.path.exists(math_json) else {}
@@ -214,25 +257,23 @@ def read_math(src, doc, outdir, name, math_json, scanned) -> dict | None:
     info = {"fingerprint": prev.get("fingerprint", ""),
             "engine": prev.get("engine", "marker"), "pages": prev.get("pages") or {}, "edits": prev.get("edits") or {},
             "keep_text": prev.get("keep_text") or [], "log": prev.get("log") or []}
-    ran_now = not info["pages"]
+    ran_now = False
     if not info["pages"]:
-        try:
-            pages = math_reader.pages_with_math(src)
-            if pages:
-                info["fingerprint"] = key = math_reader.fingerprint(src, pages)
-                saved = math_reader.cache_get(key)
-                if saved:                            # the same PDF was read before: no need to read it again
-                    ran_now = False
-                    info["pages"] = saved["pages"]
-                    info["log"].append({"program": os.path.basename(os.environ.get("MATH_READER_CMD", "")),
-                                        "pages": len(pages), "seconds": 0, "ok": True, "reused": True})
-                else:
-                    md = math_reader.run_marker(src, pages, os.path.join(outdir, "math_reader"), info["log"])
-                    info["pages"] = {str(k): v for k, v in md.items()}
-                    math_reader.cache_put(key, md, info["log"][-1].get("seconds", 0))
-        except Exception as e:                       # noqa: BLE001 - reported, the document still goes on
-            info["error"] = str(e)[:500]
-            doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + str(e)[:200])
+        h = started if started is not None else start_math_reading(src, outdir, None, scanned)
+        if h is not None:
+            t0 = time.time()
+            if h.get("thread"):
+                h["thread"].join()
+            info["log"] += h["log"]
+            info["fingerprint"] = h["fingerprint"]
+            info["pages"] = h["pages"]
+            ran_now = not h["reused"] and bool(h["pages"] or h.get("error"))
+            if info["log"] and h.get("parallel"):
+                # how long the rest of the document waited for the reading (0 when it was done first)
+                info["log"][-1]["waited_seconds"] = round(time.time() - t0, 1)
+            if h.get("error"):
+                info["error"] = h["error"]
+                doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + h["error"][:200])
     if info["pages"]:
         try:
             counts = math_reader.apply(doc, {int(k): v for k, v in info["pages"].items()}, info["edits"],
@@ -266,6 +307,9 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     t0 = time.time()
     before = audit_pdf(src)
     scanned = before["info"].get("scanned_pages", 0) >= 0.5 * before["info"]["pages"]
+
+    # the math-reading program takes minutes: start it now, alongside everything else
+    math_started = start_math_reading(src, outdir, math_json, scanned)
 
     fixes = json.load(open(fixes_json)) if fixes_json else {}
     if scanned:
@@ -307,7 +351,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                    "requests": ai_log}, f, indent=1)
 
     # ---- math reading (admin switch): inline formulas proven against the page become MathML / Formula tags
-    math_info = read_math(src, doc, outdir, name, math_json, scanned)
+    math_info = read_math(src, doc, outdir, name, math_json, scanned, started=math_started)
     if math_info:                     # math reading is AI too: it goes in the AI use log
         p = os.path.join(outdir, f"{name}_ai_log.json")
         log = json.load(open(p))

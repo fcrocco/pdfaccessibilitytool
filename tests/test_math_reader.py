@@ -188,3 +188,23 @@ def test_same_pdf_uploaded_again_reuses_the_saved_reading(tmp_path, fake_marker,
     other.write_bytes(open(pdf, "rb").read() + b"\n% different\n")
     r3 = remediate(str(other), str(tmp_path / "c"), name="n", ai=False)
     assert r3["math"].get("error")
+
+
+@needs_node
+def test_math_reading_runs_alongside_the_rest(tmp_path, fake_marker, monkeypatch):
+    from pdfa11y import pipeline
+    pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
+    slow = fake_marker.read_text().replace("import", "import time; time.sleep(1.5); import", 1)
+    fake_marker.write_text(slow)
+    h = pipeline.start_math_reading(pdf, str(tmp_path / "o"), None, False)
+    assert h["parallel"] and h["thread"].is_alive()          # started, and the caller goes on at once
+    r = pipeline.remediate(pdf, str(tmp_path / "out"), name="n", ai=False)
+    assert r["math"]["counts"]["used"] == 1 and r["math"]["reading"]["this_run"]
+    assert "waited_seconds" in json.load(open(tmp_path / "out" / "n_math.json"))["log"][-1]
+    h["thread"].join()
+    # MATH_READER_PARALLEL=0 reads in turn, with the same result
+    monkeypatch.setenv("MATH_READER_PARALLEL", "0")
+    h2 = pipeline.start_math_reading(pdf, str(tmp_path / "o2"), None, False)
+    assert "thread" not in h2 and h2["pages"]
+    r2 = pipeline.remediate(pdf, str(tmp_path / "out2"), name="n", ai=False)
+    assert r2["math"]["counts"] == r["math"]["counts"]

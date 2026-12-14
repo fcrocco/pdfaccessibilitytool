@@ -63,7 +63,11 @@ and roots. The reading is saved as `<name>_math.json`; a rebuild reuses it with 
 and the formulas they chose to leave as text (`edits`, `keep_text`; `--math`), so the program doesn't run again.
 A formula left as text is still found on the page, so the formulas after it keep their places. A fresh reading is also saved
 under the PDF's fingerprint in `MATH_CACHE_DIR` (`math_reader.fingerprint`, `cache_get`, `cache_put`), so a new
-upload of the same file doesn't run the program again. Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
+upload of the same file doesn't run the program again. The program starts at the beginning of `remediate`
+(`start_math_reading`, in a background thread; the pages with math and the fingerprint are found first, in the
+main thread) and runs alongside extraction, alt text, and the rest; `read_math` waits for it before placing the
+formulas. `MATH_READER_PARALLEL=0` runs it in turn instead. The web app starts each job in its own process group,
+so a stopped job also ends the math reader. Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
 
 ## LMS checker rules (added after a Panorama run)
 
