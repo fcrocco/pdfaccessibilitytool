@@ -550,3 +550,77 @@ def test_link_text_sits_directly_in_the_link_tag(tmp_path):
     assert st["nested_link_pages"] == [] and st["empty_tags"] == 0 and st["mcid_order_pages"] == []
     assert [p.get_text() for p in pymupdf.open(path)] == [p.get_text() for p in pymupdf.open(raw)]
     assert len(pymupdf.open(path)[0].get_links()) == len(pymupdf.open(raw)[0].get_links())
+
+
+def _elems(pdf):
+    import pikepdf
+    out = []
+
+    def walk(e, parent):
+        if isinstance(e, pikepdf.Array):
+            for x in e:
+                walk(x, parent)
+        elif isinstance(e, pikepdf.Dictionary) and "/S" in e:
+            out.append((e, parent))
+            if "/K" in e:
+                walk(e.K, e)
+    walk(pdf.Root.StructTreeRoot.K, None)
+    return out
+
+
+def _attr(e, owner):
+    import pikepdf
+    a = e.get("/A")
+    for x in (list(a) if isinstance(a, pikepdf.Array) else [a]) if a is not None else []:
+        if isinstance(x, pikepdf.Dictionary) and str(x.get("/O", "")) == owner:
+            return x
+    return {}
+
+
+def test_pac_table_headers_spans_and_placement(tmp_path):
+    """PAC (axes4): a corner header over a column of row labels was linked to nothing ("Table header cell has
+    no associated subcells"); bare Spans in captions and Figures without Placement Block were warnings."""
+    import base64
+    import io
+    import pikepdf
+    import pymupdf
+    import weasyprint
+    from PIL import Image
+    from pdfa11y import render
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 30), "orange").save(buf, "PNG")
+    img = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    html_str = ('<html lang="en"><title>T</title><table><caption>Table 1 Samples</caption><thead>'
+                '<tr><th scope="colgroup" colspan="2">Sample</th><th scope="col">Size</th></tr>'
+                '<tr><th scope="col">Name</th><th scope="col">Count</th><th scope="col">nm</th></tr></thead>'
+                '<tbody><tr><th scope="row">A</th><td>1</td><td>2</td></tr>'
+                '<tr><th scope="row">B</th><td>3</td><td>4</td></tr></tbody></table>'
+                f'<figure><img src="{img}" alt="An orange box"><figcaption>Fig. 1. An orange box.'
+                '<details><summary>Image description</summary><p>Plain orange.</p></details></figcaption></figure>')
+    raw = str(tmp_path / "raw.pdf")
+    weasyprint.HTML(string=html_str).write_pdf(raw, pdf_variant="pdf/ua-1")
+    path = str(tmp_path / "o.pdf")
+    render.render_pdf(html_str, path, "T")
+    pdf = pikepdf.open(path)
+    els = _elems(pdf)
+    # every header cell is named by some cell's Headers, and every ID can be looked up
+    ths = [e for e, _ in els if str(e.S) == "/TH"]
+    named = {str(h) for e, _ in els if str(e.S) in ("/TH", "/TD") for h in _attr(e, "/Table").get("/Headers", [])}
+    assert ths and all(str(t.ID) in named for t in ths)
+    ids = pikepdf.NameTree(pdf.Root.StructTreeRoot.IDTree)
+    assert all(str(t.ID) in ids for t in ths)
+    by_text = {}
+    for t in ths:
+        by_text[str(_attr(t, "/Table").get("/Scope"))] = by_text.get(str(_attr(t, "/Table").get("/Scope")), 0) + 1
+    assert by_text == {"/Column": 5, "/Row": 2}
+    # the spanning "Sample" header covers both of its columns: the Count cells name it
+    sample_id = str(ths[0].ID)
+    tds = [e for e, _ in els if str(e.S) == "/TD"]
+    assert sample_id in [str(h) for h in _attr(tds[0], "/Table").Headers]
+    # no bare Span straight inside a grouping tag; the picture is a block
+    assert not [1 for e, p in els if str(e.S) == "/Span" and p is not None
+                and str(p.S) in ("/Caption", "/Div", "/NonStruct", "/Part")]
+    figs = [e for e, _ in els if str(e.S) == "/Figure"]
+    assert figs and all(str(_attr(f, "/Layout").get("/Placement")) == "/Block" for f in figs)
+    # nothing on the page changed
+    assert [p.get_text() for p in pymupdf.open(path)] == [p.get_text() for p in pymupdf.open(raw)]

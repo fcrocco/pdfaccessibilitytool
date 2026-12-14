@@ -578,10 +578,231 @@ def _fix_tags(path):
     changed += _unwrap_single_child_groups(pdf)
     changed += _heading_text_in_heading_tag(pdf)
     changed += _link_text_in_link_tag(pdf)
+    changed += _loose_spans_in_paragraphs(pdf)
+    changed += _block_placement(pdf)
+    changed += _table_header_links(pdf)
     changed += _renumber_mcids_in_tag_order(pdf)
     if changed:
         pdf.save(path)
     pdf.close()
+
+
+def _kids(e) -> list:
+    import pikepdf
+    if not isinstance(e, pikepdf.Dictionary) or "/K" not in e:
+        return []
+    return list(e.K) if isinstance(e.K, pikepdf.Array) else [e.K]
+
+
+def _is_elem(x) -> bool:
+    import pikepdf
+    return isinstance(x, pikepdf.Dictionary) and "/S" in x \
+        and str(x.get("/Type", "/StructElem")) == "/StructElem"
+
+
+def _walk_elems(pdf):
+    """Every structure element once, parents before children."""
+    seen = set()
+    stack = list(reversed(_kids(pdf.Root.StructTreeRoot)))
+    while stack:
+        e = stack.pop()
+        if not _is_elem(e):
+            continue
+        try:
+            if e.objgen in seen:
+                continue
+            seen.add(e.objgen)
+        except Exception:
+            pass
+        yield e
+        stack.extend(reversed(_kids(e)))
+
+
+# grouping tags that should hold paragraphs and other blocks, not bare text
+_GROUPS = {"/Caption", "/Div", "/NonStruct", "/Part", "/Sect", "/Art", "/Document", "/BlockQuote"}
+
+
+def _loose_spans_in_paragraphs(pdf) -> int:
+    """WeasyPrint leaves some text as a bare <Span> straight inside a grouping tag: figure caption lines
+    (inside Caption), the "Image description" label (inside the NonStruct of <details>), and equation numbers
+    (inside the Div next to a Formula). A Span is inline text that belongs in a paragraph, and PAC (axes4)
+    warns "Possibly inappropriate use of a Span structure element" for each one. Each run of such spans is
+    put inside one new P tag. Text, reading order, and marked content are unchanged. Returns spans moved."""
+    import pikepdf
+    moved = 0
+    for e in list(_walk_elems(pdf)):
+        if str(e.S) not in _GROUPS:
+            continue
+        kids = _kids(e)
+        if not any(_is_elem(x) and str(x.S) == "/Span" for x in kids):
+            continue
+        out, run = [], []
+
+        def flush():
+            nonlocal moved
+            if not run:
+                return
+            p = pdf.make_indirect(pikepdf.Dictionary(
+                Type=pikepdf.Name("/StructElem"), S=pikepdf.Name("/P"), P=e, K=pikepdf.Array(run)))
+            pg = run[0].get("/Pg", None)
+            if pg is not None:
+                p.Pg = pg
+            for s in run:
+                s.P = p
+            moved += len(run)
+            out.append(p)
+            run.clear()
+
+        for x in kids:
+            if _is_elem(x) and str(x.S) == "/Span":
+                run.append(x)
+            else:
+                flush()
+                out.append(x)
+        flush()
+        e.K = pikepdf.Array(out) if len(out) > 1 else out[0]
+    return moved
+
+
+# tags a picture or equation can sit inside as part of a line of text
+_INLINE_PARENTS = {"/P", "/Span", "/Link", "/Lbl", "/Quote", "/Code", "/Reference", "/BibEntry", "/Note",
+                   "/H", "/H1", "/H2", "/H3", "/H4", "/H5", "/H6"}
+
+
+def _block_placement(pdf) -> int:
+    """PDF treats Figure and Formula as inline unless told otherwise. A picture or display equation on its
+    own line needs the layout attribute Placement /Block, or PAC (axes4) warns "Possibly inappropriate use of
+    a Figure (Formula) structure element". WeasyPrint writes only the bounding box. Returns tags changed."""
+    import pikepdf
+    n = 0
+    for e in _walk_elems(pdf):
+        if str(e.S) not in ("/Figure", "/Formula"):
+            continue
+        parent = e.get("/P")
+        if _is_elem(parent) and str(parent.S) in _INLINE_PARENTS:
+            continue
+        a = e.get("/A")
+        dicts = [x for x in (list(a) if isinstance(a, pikepdf.Array) else [a])
+                 if isinstance(x, pikepdf.Dictionary)] if a is not None else []
+        layout = next((d for d in dicts if str(d.get("/O", "")) == "/Layout"), None)
+        if layout is None:
+            layout = pikepdf.Dictionary(O=pikepdf.Name("/Layout"))
+            if a is None:
+                e.A = layout
+            elif isinstance(a, pikepdf.Array):
+                a.append(layout)
+            else:
+                e.A = pikepdf.Array([a, layout])
+        if str(layout.get("/Placement", "")) != "/Block":
+            layout.Placement = pikepdf.Name("/Block")
+            n += 1
+    return n
+
+
+def _table_attr(cell):
+    """The cell's /Table attribute dictionary (created if missing)."""
+    import pikepdf
+    a = cell.get("/A")
+    for x in (list(a) if isinstance(a, pikepdf.Array) else [a]) if a is not None else []:
+        if isinstance(x, pikepdf.Dictionary) and str(x.get("/O", "")) == "/Table":
+            return x
+    t = pikepdf.Dictionary(O=pikepdf.Name("/Table"))
+    if a is None:
+        cell.A = t
+    elif isinstance(a, pikepdf.Array):
+        a.append(t)
+    else:
+        cell.A = pikepdf.Array([a, t])
+    return t
+
+
+def _table_header_links(pdf) -> int:
+    """Tell every table cell which header cells describe it (Headers, by ID) and every header which way it
+    reads (Scope). WeasyPrint gets this wrong in ways PAC (axes4) reports as "Table header cell has no
+    associated subcells", and that screen readers feel:
+    - it links only data cells (TD) to headers, so a header above a column of row labels (TH), such as a
+      corner "Sample" header, describes nothing;
+    - a header spanning several columns is linked only to the first of them;
+    - it writes header IDs without the ID tree that lets a reader find them, and no Scope at all.
+    Header cells in THead read down (Column); TH cells in the body read across (Row). Each cell lists the
+    column headers above it in all its columns, then the row headers to its left. Returns cells changed."""
+    import pikepdf
+    tables = [e for e in _walk_elems(pdf) if str(e.S) == "/Table"]
+    if not tables:
+        return 0
+    root = pdf.Root.StructTreeRoot
+    ids = {}            # ID string -> element, for the ID tree
+    if "/IDTree" in root:
+        for k, v in pikepdf.NameTree(root.IDTree).items():
+            ids[str(k)] = v
+    n = 0
+    for ti, table in enumerate(tables, 1):
+        rows = []       # (TR, in_thead)
+        for x in _kids(table):
+            if not _is_elem(x):
+                continue
+            s = str(x.S)
+            if s == "/TR":
+                rows.append((x, False))
+            elif s in ("/THead", "/TBody", "/TFoot"):
+                rows += [(r, s == "/THead") for r in _kids(x) if _is_elem(r) and str(r.S) == "/TR"]
+        # place cells on a grid, honoring RowSpan and ColSpan
+        taken = set()
+        cells = []      # (cell, row, col, rowspan, colspan, scope)
+        for ri, (tr, in_head) in enumerate(rows):
+            col = 0
+            for c in _kids(tr):
+                if not (_is_elem(c) and str(c.S) in ("/TH", "/TD")):
+                    continue
+                while (ri, col) in taken:
+                    col += 1
+                t = _table_attr(c)
+                rs, cs = int(t.get("/RowSpan", 1)), int(t.get("/ColSpan", 1))
+                for dr in range(rs):
+                    for dc in range(cs):
+                        taken.add((ri + dr, col + dc))
+                scope = None
+                if str(c.S) == "/TH":
+                    scope = "/Column" if in_head else "/Row"
+                cells.append((c, ri, col, rs, cs, scope))
+                col += cs
+        # IDs for every header
+        for c, ri, ci, rs, cs, scope in cells:
+            if scope is None:
+                continue
+            cid = str(c.get("/ID", "")) or f"t{ti}-r{ri}-c{ci}"
+            while cid in ids and ids[cid].objgen != c.objgen:
+                cid += "x"
+            c.ID = pikepdf.String(cid)
+            ids[cid] = c
+        for c, ri, ci, rs, cs, scope in cells:
+            heads = []
+            for h, hr, hc, hrs, hcs, hscope in cells:
+                if h is c or hscope is None:
+                    continue
+                cols_overlap = hc < ci + cs and ci < hc + hcs
+                rows_overlap = hr < ri + rs and ri < hr + hrs
+                if hscope == "/Column" and cols_overlap and hr + hrs <= ri:
+                    heads.append((0, hr, hc, h))          # column headers above, top first
+                elif hscope == "/Row" and rows_overlap and hc + hcs <= ci and scope != "/Column":
+                    heads.append((1, hc, hr, h))          # row headers to the left
+            t = _table_attr(c)
+            new = pikepdf.Array([pikepdf.String(str(h.ID)) for *_, h in sorted(heads, key=lambda x: x[:3])])
+            old = [str(x) for x in t.get("/Headers", [])]
+            if scope is not None:
+                t.Scope = pikepdf.Name(scope)
+            if [str(x) for x in new] != old or scope is not None:
+                if len(new):
+                    t.Headers = new
+                elif "/Headers" in t:
+                    del t["/Headers"]
+                n += 1
+    if ids:
+        root.IDTree = pikepdf.NameTree.new(pdf).obj
+        tree = pikepdf.NameTree(root.IDTree)
+        for k in sorted(ids):
+            tree[k] = ids[k]
+    return n
 
 
 _PLAIN_SPAN_KEYS = {"/K", "/S", "/Type", "/P", "/Pg"}
