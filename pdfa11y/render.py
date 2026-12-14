@@ -170,7 +170,9 @@ def _email_links(h):
 
 
 def _toc_key(t):
-    return re.sub(r"\W+", " ", t.lower()).strip()
+    # NFKC: the contents' "𝑆1" and the heading's bold "𝑺1" are both "S1"
+    import unicodedata
+    return re.sub(r"\W+", " ", unicodedata.normalize("NFKC", t).lower()).strip()
 
 
 def _numericish(t):
