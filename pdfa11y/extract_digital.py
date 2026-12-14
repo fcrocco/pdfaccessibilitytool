@@ -1215,9 +1215,13 @@ def _strip_controls(blocks):
     """Math fonts often map the pieces of big brackets and radicals to control characters (\\x02, \\x03, …).
     They print as part of a drawn symbol, are not text, and a screen reader may read them as "control" or
     garbage. They are taken out of every block's text. (\\x00 is kept: the tool marks inline icons with it.)"""
+    def sub(v):
+        # a space, not nothing: the code stood for a drawn symbol between two pieces of text
+        return re.sub(r"(?<=\S) {2,}(?=\S)", " ", _CONTROLS.sub(" ", v)).strip() if _CONTROLS.search(v) else v
+
     def fix(v):
         if isinstance(v, str):
-            return _CONTROLS.sub("", v)
+            return sub(v)
         if isinstance(v, list):
             return [fix(x) for x in v]
         if isinstance(v, tuple):
@@ -1227,11 +1231,11 @@ def _strip_controls(blocks):
         for f in ("text", "html", "caption", "alt"):
             v = getattr(b, f, None)
             if isinstance(v, str) and _CONTROLS.search(v):
-                setattr(b, f, _CONTROLS.sub("", v))
+                setattr(b, f, sub(v))
         b.items = fix(b.items)
         b.rows = fix(b.rows)
         if getattr(b, "caption_html", None):
-            b.caption_html = _CONTROLS.sub("", b.caption_html)
+            b.caption_html = sub(b.caption_html)
     return blocks
 
 
@@ -1648,7 +1652,8 @@ def _toc_headings(blocks, toc):
         return blocks
     # NFKC turns math letters (𝐶, 𝑆) into plain ones, so "4.1. … 𝐶2, 𝛼-Kähler" matches the outline's "C2,α-Kähler"
     key = lambda t: re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", t or "").lower())
-    tk = {key(t): lvl for lvl, t, _ in toc if key(t)}
+    # a broken outline title can carry an escape code for an accent ('on "0362Xt' for 'on X̂t'): dropped
+    tk = {key(re.sub(r'"[0-7]{4}', "", t)): lvl for lvl, t, _ in toc if key(t)}
     seen_levels = {}
     i = 0
     while i < len(blocks):
@@ -1731,8 +1736,9 @@ def _cut_after_key(text, k, key):
 
 
 def _html_after_key(h, k, key):
-    """The paragraph's HTML after the title whose key is k, with its inline markup; None if it can't be cut
-    cleanly (the title ends inside a tag that goes on into the sentence)."""
+    """The paragraph's HTML after the title whose key is k, with its inline markup; None if the title isn't
+    found. Tags and punctuation that close the title ("</strong>", ")") go with it; the rest is re-balanced."""
+    from bs4 import BeautifulSoup
     acc = ""
     parts = re.findall(r"<[^>]+>|&#?\w+;|[^<&]|[<&]", h)
     for n, part in enumerate(parts):
@@ -1741,13 +1747,9 @@ def _html_after_key(h, k, key):
         acc += key(html.unescape(part))
         if acc == k:
             rest = parts[n + 1:]
-            while rest and (re.match(r"</", rest[0]) or (not key(html.unescape(rest[0])) and not rest[0].isspace()
-                                                         and not rest[0].startswith("<"))):
-                rest = rest[1:]            # tags closing the title, and its closing punctuation
-            out = "".join(rest).strip()
-            opened = re.findall(r"<([a-z0-9]+)\b(?![^>]*/>)", out)
-            closed = re.findall(r"</([a-z0-9]+)>", out)
-            return out if sorted(opened) == sorted(closed) else None
+            while rest and (rest[0].startswith("<") or (not key(html.unescape(rest[0])) and not rest[0].isspace())):
+                rest = rest[1:]            # tags around the title's end, and its closing punctuation
+            return str(BeautifulSoup("".join(rest).strip(), "html.parser"))
         if not k.startswith(acc):
             return None
     return None

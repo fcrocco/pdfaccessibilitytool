@@ -724,6 +724,7 @@ def test_page_number_beside_running_header_and_math_headings_and_controls():
     assert out[0].kind == "heading" and out[0].level == 2
     out = _strip_controls(out)
     assert out[1].text == "On the 𝑋𝑡 side" and out[1].html == "On the <em>𝑋𝑡</em> side" and out[2].items == ["a b"]
+    assert _strip_controls([Block("para", text="class\x022𝜋")])[0].text == "class 2𝜋"
 
 
 def test_page_number_on_the_running_header_line_is_an_artifact(tmp_path):
@@ -760,3 +761,23 @@ def test_run_in_section_title_becomes_its_own_heading():
         ("heading", 3, "4.1.1. Kähler metrics on 𝑆1-bundles away from P"),
         ("para", 0, "For 𝑇≫1, we define")]
     assert out[2].html == "For <em>𝑇</em>≫1, we define"
+
+
+def test_run_in_titles_with_bold_math_and_broken_outline_codes():
+    """6.3.3 left a stray ")" in the next paragraph; 6.4's outline title held an escape code ('"0362')."""
+    from pdfa11y import render
+    from pdfa11y.extract_digital import _toc_headings
+    from pdfa11y.model import Block
+    toc = [[2, "6.3 Construction", 112], [3, "6.3.3 Construction of ω(t)", 116],
+           [2, '6.4 Global weighted analysis on "0362Xt and the proof of the main theorem', 124]]
+    blocks = [Block("para", text="6.3.3. Construction of 𝝎(𝒕) We will divide a neighborhood",
+                    html="<strong>6.3.3. Construction of <em>𝝎</em>(<em>𝒕</em></strong><strong>)</strong> We will "
+                         "divide a neighborhood", page=116),
+              Block("para", text="6.4. Global weighted analysis on 𝑿𝒕and the proof of the main theorem We are now",
+                    html="<em><strong>6.4.</strong></em> <em><strong>Global weighted analysis on</strong></em> "
+                         "<strong></strong><em>𝑿</em><sub><em><strong>𝒕</strong></em></sub><em><strong>and the proof "
+                         "of the main theorem</strong></em> We are <em>now</em>", page=124)]
+    out = _toc_headings(blocks, toc)
+    assert [(b.kind, b.level) for b in out] == [("heading", 3), ("para", 0), ("heading", 2), ("para", 0)]
+    assert out[1].html == "We will divide a neighborhood" and out[3].html == "We are <em>now</em>"
+    assert render._toc_key("4.1.1 Kähler metrics on 𝑆1-bundles") == render._toc_key("4.1.1. Kähler metrics on 𝑺1-bundles")
