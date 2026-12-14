@@ -92,7 +92,7 @@ FAKE_MARKER = """import sys, os
 out = sys.argv[sys.argv.index("--output_dir") + 1]
 os.makedirs(os.path.join(out, "doc"), exist_ok=True)
 open(os.path.join(out, "doc", "doc.md"), "w").write(
-    "{0}" + "-" * 48 + "\\n\\n# Notes on Points\\n\\nLet $x_1$ be a point on the line, and let $y$ be its height.\\n")
+    "{0}" + "-" * 48 + "\\n\\n# Notes on Points\\n\\nLet $x_2$ be a point on the line, and let $y$ be its height.\\n")
 """
 
 
@@ -114,7 +114,7 @@ def test_pipeline_end_to_end(tmp_path, fake_marker):
     from pdfa11y.pipeline import remediate
     pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
     r = remediate(pdf, str(tmp_path / "out"), name="n", ai=False)
-    # y is used; x_1 isn't: the tool's reading of this page has the 1 on the line, not lowered
+    # y is used; x_2 isn't: the page prints x1
     assert r["math"]["counts"]["used"] == 1 and r["math"]["counts"]["not_matched"] == 1
     assert r["content_check"]["identical"] and r["pdf_text_check"]["identical"]
     assert r["allowed_changes_check"]["ok"]
@@ -124,15 +124,18 @@ def test_pipeline_end_to_end(tmp_path, fake_marker):
         alts = [str(o.get("/Alt")) for o in p.objects if isinstance(o, pikepdf.Dictionary) and o.get("/S") == "/Formula"]
     assert alts == ["y"]
     info = json.load(open(tmp_path / "out" / "n_math.json"))
-    assert info["pages"] and info["unmatched"][0]["latex"] == "x_1"
+    assert info["pages"] and info["unmatched"][0]["latex"] == "x_2"
     # a rebuild reuses the reading (the program doesn't run again), and a reviewer's edit is checked the same way
     fake_marker.write_text("#!/bin/sh\nexit 3\n")
-    info["edits"] = {info["unmatched"][0]["id"]: "x1"}
+    # the page's text doesn't mark the 1 as lowered, so x_1 is used and flagged for a look
+    info["edits"] = {info["unmatched"][0]["id"]: "x_1"}
     side = tmp_path / "reviewed.math.json"
     side.write_text(json.dumps(info))
     r2 = remediate(pdf, str(tmp_path / "out2"), name="n", ai=False, math_json=str(side))
     assert not r2["math"].get("error")
     assert r2["math"]["counts"]["used"] == 2 and r2["content_check"]["identical"] and r2["allowed_changes_check"]["ok"]
+    m2 = json.load(open(tmp_path / "out2" / "n_math.json"))
+    assert next(f for f in m2["formulas"] if f["latex"] == "x_1")["check"] == ["scripts"]
 
 
 def test_switch_off_means_no_math(tmp_path, monkeypatch):

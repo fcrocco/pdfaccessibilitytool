@@ -546,7 +546,8 @@ def _approve_all_plan(review):
 
 FORMULAS_PER_PAGE = 100
 FORMULA_CHECK_WORDS = {"style": "The letter style (script, double-struck, bold, or fraktur) isn't compared with the page.",
-                       "layout": "Where its accents, fraction parts, or roots sit isn't compared with the page."}
+                       "layout": "Where its accents, fraction parts, or roots sit isn't compared with the page.",
+                       "scripts": "The page's text doesn't mark which characters are raised or lowered, so that isn't compared."}
 
 
 def _formula_groups(formulas):

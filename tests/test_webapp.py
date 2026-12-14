@@ -332,8 +332,8 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     i = next(k.split("_")[1] for k, v in fields.items() if v == "1.0")
     prog.write_text("#!/bin/sh\nexit 3\n")
     r = client.post(f"/jobs/{job_id}/formulas", follow_redirects=False,
-                    data={"csrf": tok, "count": len(fields), **fields, f"latex_{i}": "x1"})
-    assert r.status_code == 303 and webapp.jobs.load_review(job_id)["math_edits"] == {"1.0": "x1"}
+                    data={"csrf": tok, "count": len(fields), **fields, f"latex_{i}": "x_1"})
+    assert r.status_code == 303 and webapp.jobs.load_review(job_id)["math_edits"] == {"1.0": "x_1"}
     assert webapp.db.get(job_id)["status"] == "queued"
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)

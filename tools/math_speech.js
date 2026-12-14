@@ -43,6 +43,8 @@ function operatorNames(latex) {
 function tidySpeech(speech, latex) {
   let s = speech
     .replace(/raised to the asterisk power|to the asterisk power|superscript asterisk/g, 'star')
+    .replace(/\bpartial differential\b/g, 'partial')
+    .replace(/\bhorizontal bar\b/g, 'bar')
     .replace(/\s+/g, ' ').trim();
   for (const name of operatorNames(latex)) {
     const re = new RegExp('\\b(' + name + '(?: sub(?: (?!times\\b|open\\b)[^ ]+){1,8})?) times (open paren)', 'g');

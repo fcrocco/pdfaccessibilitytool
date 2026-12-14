@@ -39,7 +39,7 @@ MATH_RANGES = ((0x1D400, 0x1D7FF), (0x0370, 0x03FF), (0x2200, 0x22FF), (0x2190, 
                (0x2980, 0x29FF), (0x2A00, 0x2AFF), (0x2100, 0x214F))
 # characters that are the same mark in print, however the PDF or the LaTeX spells them
 FOLD = {"ϵ": "ε", "ϕ": "φ", "ϑ": "θ", "ϱ": "ρ", "ϖ": "π", "ς": "σ", "−": "-", "–": "-", "∗": "*", "⋆": "*",
-        "′": "'", "’": "'", "∶": ":", "∣": "|", "‖": "||", "∥": "||", "·": "⋅", "∙": "⋅", "…": "...", "⋯": "...",
+        "′": "'", "’": "'", "∶": ":", "∣": "|", "‖": "||", "∥": "||", "·": "⋅", "∙": "⋅", "…": "...", "⋯": "⋅⋅⋅", "―": "‾", "⁃": "-",
         "˜": "~", "̃": "~", "ˆ": "^", "̂": "^", "¯": "‾", "̄": "‾", "‾": "‾", "˙": "˙", "̇": "˙", "⟨": "〈", "⟩": "〉",
         "∖": "\\", "√": "", "ı": "i", "ȷ": "j", "ℏ": "ħ", "∼": "~", "‐": "-", "＝": "="}
 # marks MathML writes that the page doesn't print as a character
@@ -55,6 +55,13 @@ def fold(ch: str) -> str:
 
 
 ACCENTS = set("~^‾˙¨ˇ´`˘˚")
+BARS = set("‾")          # over- and underlines: often drawn as a rule, not stored as a character
+DOTS3 = re.compile(r"⋅⋅⋅|\.\.\.")
+
+
+def _dots(t: str) -> str:
+    """Three dots, centered or low, are one mark for matching (the same length, so positions don't move)."""
+    return DOTS3.sub("...", t)
 
 
 def is_mathy(ch: str) -> bool:
@@ -285,9 +292,14 @@ class Stream:
         return stack
 
 
-def _levels_agree(page_levels: list, formula_pos: list) -> bool:
+def _levels_agree(page_levels: list, formula_pos: list):
     """Raised and lowered characters on the page must be raised and lowered in the formula, and the other way
-    round (the outermost level: the page's text doesn't show a script inside a script). Positions inside fractions, roots, and accents ('?') can't be compared and are accepted."""
+    round (the outermost level: the page's text doesn't show a script inside a script). Positions inside
+    fractions, roots, and accents ('?') can't be compared and are accepted. Returns True, False, or
+    "unmarked" when the page's text marks nothing as raised or lowered here (some PDFs store a subscript as
+    an ordinary character), so it can't say."""
+    if any(fp and "?" not in fp for fp in formula_pos) and not any(page_levels):
+        return "unmarked"
     for pl, fp in zip(page_levels, formula_pos):
         if "?" in fp:
             continue
@@ -301,26 +313,35 @@ def _levels_agree(page_levels: list, formula_pos: list) -> bool:
 WORD_RE = re.compile(r"[A-Za-z]")
 
 
-def find(stream: Stream, chars: list[str], poss: list, start: int):
+def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool = True):
     """First place at or after printed character `start` where the formula's characters are printed.
-    Returns (begin, end) in stream.chars, or None."""
+    Returns (begin, end, notes) in stream.chars, or None. notes lists what couldn't be compared ("scripts").
+    strict=False skips the raised/lowered and accent checks (only to explain a mismatch)."""
     keep = [k for k, c in enumerate(chars) if c not in ACCENTS]
-    key = "".join(chars[k] for k in keep)
+    key = _dots("".join(chars[k] for k in keep))
     kposs = [poss[k] for k in keep]
-    accents = sorted(c for c in chars if c in ACCENTS)
+    accents = sorted(c for c in chars if c in ACCENTS and c not in BARS)
     if not key:
         return None
+    plain = _dots(stream.plain)
     p0 = next((n for n, i in enumerate(stream.idx) if i >= start), len(stream.idx))
-    n = stream.plain.find(key, p0)
+    n = plain.find(key, p0)
     while n >= 0:
         i, j = stream.idx[n], stream.idx[n + len(key) - 1] + 1
-        while i > 0 and stream.chars[i - 1] in ACCENTS and stream.chars[i - 1] in accents:
+        allowed = set(accents) | BARS
+        while i > 0 and stream.chars[i - 1] in allowed:
             i -= 1
-        while j < len(stream.chars) and stream.chars[j] in ACCENTS and stream.chars[j] in accents:
+        while j < len(stream.chars) and stream.chars[j] in allowed:
             j += 1
         inner = [k for k in range(i, j) if stream.chars[k] not in ACCENTS]
-        ok = sorted(c for c in stream.chars[i:j] if c in ACCENTS) == accents
-        ok = ok and any(stream.mathy[i:j]) and _levels_agree([stream.level[k] for k in inner], kposs)
+        notes = []
+        ok = any(stream.mathy[i:j])
+        if strict:
+            ok = ok and sorted(c for c in stream.chars[i:j] if c in ACCENTS and c not in BARS) == accents
+            lv = _levels_agree([stream.level[k] for k in inner], kposs)
+            if lv == "unmarked":
+                notes.append("scripts")
+            ok = ok and bool(lv)
         # don't take part of an ordinary word: a plain letter at either edge must not run on into another one
         if ok and i > 0 and not stream.space_before[i] and WORD_RE.match(stream.chars[i]) and \
                 WORD_RE.match(stream.chars[i - 1]) and not stream.mathy[i] and not stream.mathy[i - 1]:
@@ -341,8 +362,8 @@ def find(stream: Stream, chars: list[str], poss: list, start: int):
                 else:
                     run = 0
         if ok:
-            return i, j
-        n = stream.plain.find(key, n + 1)
+            return i, j, notes
+        n = plain.find(key, n + 1)
     return None
 
 
@@ -448,6 +469,9 @@ def apply(doc, pages_md: dict, edits: dict | None = None) -> dict:
         cand = [i for i, (b, _) in enumerate(slots) if page == 0 or b.page == page]
         si, pos = cursor.get(page, (cand[0] if cand else 0, 0))
         order = [i for i in cand if i >= si] + [i for i in cand if i <= si]
+        if page:
+            # a paragraph that starts on the page before (or runs on to the next one) belongs to that page
+            order += [i for i, (b, _) in enumerate(slots) if b.page in (page - 1, page + 1)]
         hit = None
         for k_try, i in enumerate(order):
             if i not in streams:
@@ -463,10 +487,12 @@ def apply(doc, pages_md: dict, edits: dict | None = None) -> dict:
                 break
         if not hit:
             counts["not_matched"] += 1
+            loose = any(find(streams[i], chs, poss, 0, strict=False) for i in order for chs, poss in readings)
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
-                              "why": "its characters differ from the page"})
+                              "why": "its accents, or which characters are raised or lowered, differ from the page"
+                              if loose else "its characters differ from the page"})
             continue
-        i, (a, bnd) = hit
+        i, (a, bnd, notes) = hit
         st = streams[i]
         res = cut(st, a, bnd, mid)
         if not res:
@@ -487,7 +513,8 @@ def apply(doc, pages_md: dict, edits: dict | None = None) -> dict:
         doc.math[mid] = {"id": fid, "page": page, "latex": latex, "mathml": _compact(c["mathml"]),
                          "speech": c.get("speech", ""), "orig_html": orig_html,
                          "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", orig_html)),
-                         "edited": fid in edits, "read_latex": read_latex[fid], "check": unchecked(c["mathml"])}
+                         "edited": fid in edits, "read_latex": read_latex[fid],
+                         "check": unchecked(c["mathml"]) + [n for n in notes if n not in unchecked(c["mathml"])]}
         counts["used"] += 1
         mid += 1
     doc.math_unmatched = unmatched
@@ -497,7 +524,8 @@ def apply(doc, pages_md: dict, edits: dict | None = None) -> dict:
 def unchecked(mathml: str) -> list[str]:
     """What the letter-by-letter match can't prove for a formula, so a person may want to look:
     'style' (script, double-struck, bold, or fraktur letters: the PDF's text doesn't say) and
-    'layout' (where accents, fraction parts, and roots sit)."""
+    'layout' (where accents, fraction parts, and roots sit). find() can add 'scripts' (the page's text
+    doesn't mark which characters are raised or lowered)."""
     out = []
     if re.search(r'mathvariant="(?!normal|italic)[^"]+"', mathml):
         out.append("style")
