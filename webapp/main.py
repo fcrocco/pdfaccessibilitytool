@@ -568,7 +568,7 @@ def _formula_groups(formulas):
     return list(groups.values())
 
 
-FORMULA_NOTICES = {"right": "Marked as looking right.", "text": "Saved: this formula will stay as styled text.",
+FORMULA_NOTICES = {"right": "Approved.", "text": "Saved: this formula will stay as styled text.",
                    "math": "Saved: this formula will be read as math again.", "edit": "Your LaTeX was saved.",
                    "same": "Nothing changed."}
 
@@ -627,7 +627,7 @@ def source_page_image(request: Request, job_id: str, n: int):
 
 @app.post("/jobs/{job_id}/formulas")
 async def formulas_save(request: Request, job_id: str):
-    """One button at a time: Looks Right, Leave as Text, Use as Math Again, Save Edit, or Rebuild the Document.
+    """One button at a time: Approve, Leave as Text, Use as Math Again, Save Edit, or Rebuild the Document.
     Choices are saved at once; the document is rebuilt only when asked, so several can be made first."""
     form = await request.form()
     check_csrf(request, form.get("csrf", ""))

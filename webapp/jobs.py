@@ -96,7 +96,7 @@ def review_changes(before: dict, after: dict) -> list:
         out.append(f"Formula {fid}: left as styled text" if fid in ktb else f"Formula {fid}: used as math again")
     ca, cb = set(before.get("math_checked") or []), set(after.get("math_checked") or [])
     for fid in sorted(ca ^ cb):
-        out.append(f"Formula {fid}: marked as looking right" if fid in cb else f"Formula {fid}: check withdrawn")
+        out.append(f"Formula {fid}: approved" if fid in cb else f"Formula {fid}: approval withdrawn")
     if bool(before.get("ocr_reviewed")) != bool(after.get("ocr_reviewed")):
         out.append("Scanned text marked as proofread" if after.get("ocr_reviewed") else "Proofreading mark withdrawn")
     return out
