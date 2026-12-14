@@ -21,7 +21,8 @@ ALLOWED = {
                       "WCAG 1.3.2 Meaningful Sequence"),
     "title": ("Document title set", "WCAG 2.4.2 Page Titled"),
     "language": ("Document language set", "WCAG 3.1.1 Language of Page"),
-    "artifacts": ("Running headers and footers, page numbers, repeated table header rows, dot leaders, and "
+    "artifacts": ("Running headers and footers, page numbers, repeated table header rows, dot leaders, control codes "
+                  "from math fonts, and "
                   "line-break hyphens treated as page layout instead of text", "Artifacts (also WCAG 1.3.1 / 1.3.2)"),
     # text added or replaced
     "alt_text": ("Alt text for images (not visible text)", "WCAG 1.1.1 Non-text Content"),
@@ -74,7 +75,8 @@ SCAN_CORRECTIONS = {
     "reviewer transcription of handwriting OCR could not read",
 }
 # content_check categories that are layout or order, not content
-_LAYOUT_CATS = {"page header/footer/number (artifact)", "dot leaders (layout)", "list bullet → list markup",
+_LAYOUT_CATS = {"page header/footer/number (artifact)", "dot leaders (layout)",
+                "control characters from math fonts (not text)", "list bullet → list markup",
                 "list number → <ol> numbering", "spacing or sub/superscript markup (layout)",
                 "spacing, line-break hyphen, or script order (layout)", "moved (reading order)"}
 

@@ -1672,6 +1672,23 @@ def _toc_headings(blocks, toc):
                     break
         i += 1
     blocks[:] = [b for b in blocks if b.kind != "_drop"]
+    # a run-in heading: the section title and the section's first sentence printed as one paragraph
+    # ("4.1.1. Kähler metrics on 𝑆1-bundles away from P For 𝑇≫1, we define …"): the title becomes its own block
+    numbered = sorted((k for k in tk if re.match(r"\d", k) and len(k) >= 8), key=len, reverse=True)
+    i = 0
+    while i < len(blocks):
+        b = blocks[i]
+        if b.kind == "para" and key(b.text) not in tk:
+            kb = key(b.text)
+            k = next((k for k in numbered if kb.startswith(k) and len(kb) > len(k)), None)
+            cut = _cut_after_key(b.text, k, key) if k else None
+            if cut and b.text[cut:].strip():
+                title, rest = b.text[:cut].strip(), b.text[cut:].strip()
+                rest_html = _html_after_key(b.html, k, key) if b.html else None
+                blocks[i:i + 1] = [Block("para", text=title, html=html.escape(title), page=b.page),
+                                   Block("para", text=rest, html=rest_html or html.escape(rest), page=b.page)]
+                i += 1
+        i += 1
     for b in blocks:
         if b.kind not in ("para", "heading", "list"):
             continue
@@ -1696,6 +1713,44 @@ def _toc_headings(blocks, toc):
         else:
             b.kind = "para"                             # banner/author lines etc. are not sections
     return blocks
+
+
+def _cut_after_key(text, k, key):
+    """Index in text just after the characters whose key() is k (k a prefix of key(text)); None if none."""
+    acc = ""
+    for i, ch in enumerate(text):
+        acc += key(ch)
+        if acc == k:
+            j = i + 1
+            while j < len(text) and not key(text[j]) and not text[j].isspace():
+                j += 1                      # punctuation that closes the title stays with it
+            return j
+        if not k.startswith(acc):
+            return None
+    return None
+
+
+def _html_after_key(h, k, key):
+    """The paragraph's HTML after the title whose key is k, with its inline markup; None if it can't be cut
+    cleanly (the title ends inside a tag that goes on into the sentence)."""
+    acc = ""
+    parts = re.findall(r"<[^>]+>|&#?\w+;|[^<&]|[<&]", h)
+    for n, part in enumerate(parts):
+        if part.startswith("<"):
+            continue
+        acc += key(html.unescape(part))
+        if acc == k:
+            rest = parts[n + 1:]
+            while rest and (re.match(r"</", rest[0]) or (not key(html.unescape(rest[0])) and not rest[0].isspace()
+                                                         and not rest[0].startswith("<"))):
+                rest = rest[1:]            # tags closing the title, and its closing punctuation
+            out = "".join(rest).strip()
+            opened = re.findall(r"<([a-z0-9]+)\b(?![^>]*/>)", out)
+            closed = re.findall(r"</([a-z0-9]+)>", out)
+            return out if sorted(opened) == sorted(closed) else None
+        if not k.startswith(acc):
+            return None
+    return None
 
 
 def _join_rules(rects):
