@@ -169,6 +169,10 @@ def _email_links(h):
     return "".join(parts)
 
 
+def _toc_key(t):
+    return re.sub(r"\W+", " ", t.lower()).strip()
+
+
 def _numericish(t):
     t = re.sub("<[^>]+>", "", t or "").strip()
     return bool(t) and re.fullmatch(r"[\d.,\u2013\u2212\-+\u00d7%()\s]+", t) is not None
@@ -261,7 +265,9 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             lis = []
             for it in b.items:
                 label = re.sub(r"\s+– page \d+$", "", it).strip()
-                target = next((a for t, a in heading_ids if t.startswith(label.lower()[:30])), None)
+                # "1.1 Background" in the contents matches the heading "1.1. Background": compare words only
+                key = _toc_key(label)[:30]
+                target = next((a for t, a in heading_ids if key and _toc_key(t).startswith(key)), None)
                 # page numbers mean nothing in a reflowed page; the entry becomes a link (original kept for the check)
                 orig_t = re.sub(r"\s+– page (\d+)$", r" \1", it)
                 orig = f' data-a11y-original="{html.escape(orig_t)}"' if label != orig_t else ""
