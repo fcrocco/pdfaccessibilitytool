@@ -6,6 +6,7 @@
 |---|---|
 | `pdfa11y/pipeline.py` | One document end to end: audit → extract → alt text → render → verify → result JSON |
 | `pdfa11y/providers.py` | AI providers for alt text (none / Claude API / OpenAI-compatible). Add new ones here |
+| `pdfa11y/math_reader.py` + `tools/math_speech.js` | Math reading (admin switch): Marker's LaTeX, proven character by character against the page, to MathML and spoken text |
 | `webapp/main.py` | Routes: upload, job pages, review, report, AI log, downloads, preview |
 | `webapp/worker.py` | Background threads that run the engine in a subprocess per job, plus retention cleanup |
 | `webapp/jobs.py` | Job folders, review state (`review.json`), engine sidecars for rebuilds, review status |

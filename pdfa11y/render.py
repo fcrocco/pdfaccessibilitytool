@@ -55,6 +55,7 @@ nav.contents h2 { border: 0; margin: .2rem 0 .4rem; padding: 0; font-size: 1.1re
 nav.contents ol { margin: 0 0 .4rem; list-style: none; padding-left: 0; }
 ol.refs { list-style: none; padding-left: 0; font-size: .95rem; }
 ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
+.imath { white-space: nowrap; }
 .equation { display: flex; align-items: center; gap: 1rem; margin: 1rem 0 1.2rem; overflow-x: auto; }
 .equation math { flex: 1; font-size: 1.15em; }
 .equation .eq-img { max-width: 100%; height: auto; max-height: 4.2rem; }
@@ -214,7 +215,11 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
         h = re.sub(r"\x00ICON:([^\x00]+)\x00", icon_sub, h)
         h = re.sub(r"<mark>(.*?)</mark>", r'<mark>\1</mark><span class="sr-only" data-a11y="added"> (highlighted)</span>', h)
         h = h.replace("<strong> </strong>", " ").replace("<em> </em>", " ")
-        return re.sub(r"\s+", " ", h).strip()
+        h = re.sub(r"\s+", " ", h).strip()
+        if getattr(doc, "math", None):
+            from .math_reader import render_inline
+            h = render_inline(h, doc.math, for_pdf)
+        return h
 
     last_heading = ""
     last_para = ""
@@ -476,8 +481,33 @@ def _cell(row, c, is_html, inline):
     return inline(v) if is_html else html.escape(v)
 
 
+def _tag_inline_formulas():
+    """WeasyPrint tags every <span> as a Span. An inline formula (math reading) is a span carrying
+    data-formula-alt: tag it as a Formula whose Alt is the spoken text (PDF/UA, Matterhorn 17), keeping the
+    printed characters inside it."""
+    from weasyprint.pdf import tags
+    import pydyf
+    if getattr(tags, "_pdfa11y_formulas", False):
+        return
+    build = tags._build_box_tree
+
+    def build_with_formulas(box, parent, pdf, *rest):
+        for el in build(box, parent, pdf, *rest):
+            b = getattr(box, "_box", box)
+            elem = getattr(b, "element", None)
+            alt = elem.get("data-formula-alt") if elem is not None and hasattr(elem, "get") else None
+            if alt and el.get("S") == "/Span":
+                el["S"] = "/Formula"
+                el["Alt"] = pydyf.String(alt)
+            yield el
+    tags._build_box_tree = build_with_formulas
+    tags._pdfa11y_formulas = True
+
+
 def render_pdf(html_str: str, out_path: str, title: str):
     import weasyprint
+    if "data-formula-alt" in html_str:
+        _tag_inline_formulas()
     weasyprint.HTML(string=html_str).write_pdf(out_path, pdf_variant="pdf/ua-1")
     _fix_tags(out_path)
 

@@ -41,6 +41,14 @@ Open the review step from the document's page. It is called **Review alt text**,
 **Save review.** If you changed any text, the document is rebuilt with your changes (about a minute). You can
 save partway through and come back.
 
+### Formulas (when math reading is on)
+
+If your administrator has turned on math reading, formulas inside sentences become real math, so screen readers
+say "X sub t" instead of "X t". The document page then shows **Check formulas**. Checking is optional: a formula is
+used only when it matches the printed characters exactly, and the rest stay as they were. The page lists first the
+formulas whose letter style (script, double-struck, bold, or fraktur) or accents and fractions can't be compared
+with the page. To fix one, edit its LaTeX and choose **Save and rebuild**.
+
 ## 3. Check report
 
 Shows whether the remediated text is identical to the original (it must be, apart from allowed accessibility

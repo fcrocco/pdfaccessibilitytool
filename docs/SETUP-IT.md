@@ -186,6 +186,29 @@ Even with a provider configured, AI is off for each upload unless the uploader t
 "AI use" page lists every request: when, which model, the image size, and the exact text sent with it.
 `ALLOW_AI=0` hides the option entirely.
 
+## Math reading (optional, off by default)
+
+Reads formulas inside sentences (X_t, CP^{n+1}, k/2π) as math: MathML in the HTML and `<Formula>` tags with
+spoken text in the PDF, so a screen reader says "X sub t" instead of "X t". It runs a math-reading model on this
+server; nothing is sent anywhere.
+
+1. Install Marker in its own Python environment (it brings PyTorch and its own models, about 3 GB):
+   `python3 -m venv /opt/marker && /opt/marker/bin/pip install marker-pdf`. On an Apple-chip Mac, also
+   `pip install mlx-vlm` and use Surya's MLX engine (put its settings in `MATH_READER_ARGS`).
+2. In `.env`: `MATH_READER_CMD=/opt/marker/bin/marker_single` (and `MATH_READER_ARGS=...` if needed). Raise
+   `JOB_TIMEOUT_SECONDS` to 5400: a 130-page math article takes about 20 minutes to read on an M4 Pro.
+3. An administrator turns it on at the end of the **AI settings** page. It applies to new uploads and rebuilds.
+
+How it stays faithful to the text: a formula is used only when every character Marker reads is the character
+printed on the page, in order, and its raised and lowered characters sit where they are printed. Anything else
+stays as styled text. The final check (`allowed_changes.py`) also refuses any MathML that shows other characters
+than the original. Speech comes from MathJax and Speech Rule Engine (`tools/math_speech.js`, `npm install` in
+`tools/`), with fixes for math papers (Ω is "Omega", not "ohms"; ∧ is "wedge", not "and").
+
+License: Marker's code is Apache 2.0, but its model weights use a modified OpenRAIL-M license: free for research,
+personal use, and organizations under $5M in funding or revenue; other use needs a license from Datalab. Check
+with your legal or IT office before turning it on for course materials.
+
 ## Data and privacy summary (for a security review)
 
 - **Stored:** the uploaded PDF, its outputs, reviewer decisions (alt text, OCR corrections), the folder

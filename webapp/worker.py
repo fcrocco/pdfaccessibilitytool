@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from . import ai_settings, db, jobs, users
+from . import ai_settings, db, jobs, math_settings, users
 from .config import settings
 
 log = logging.getLogger("webapp.worker")
@@ -35,7 +35,11 @@ def run_job(job_id: str) -> None:
         cmd += ["--fixes", fixes_path]
     if review.get("fair_use_notice"):
         cmd.append("--notice")
+    math_path = jobs.write_math_sidecar(job_id, job, review, rdir) if n > 1 else None
+    if math_path:
+        cmd += ["--math", math_path]      # reuse the earlier math reading (it takes minutes), with the reviewer's edits
     env = dict(os.environ)
+    env.update(math_settings.env_for_jobs())
     if job["ai_allowed"] and ai_settings.available():
         env.update(ai_settings.env_for_jobs())      # the AI settings in force right now (page, else .env)
     else:

@@ -42,6 +42,12 @@
       <span class="step-state">{% if status.complete %}Done{% else %}{{ review_left(status) }}{% endif %}</span>
       {% if status.scanned and not status.complete %}<span class="hint">This is a scan, so its words were read from page images by text recognition (OCR), which can misread them. A person checks the text before it goes to students.</span>{% endif %}
     </li>
+    {% if math and math.used %}
+    <li>
+      <a href="/jobs/{{ job.id }}/formulas">Check formulas</a>
+      <span class="step-state">Optional: {{ math.used }} formula{{ '' if math.used == 1 else 's' }} read as math, {{ math.not_matched + math.not_converted }} left as styled text</span>
+    </li>
+    {% endif %}
     <li class="{{ 'done' if status.content_ok and status.axe_ok else 'todo' }}">
       <a href="/jobs/{{ job.id }}/report">Read the check report</a>
       <span class="step-state">{{ 'Content check passed: the text matches the original' if status.content_ok else ('Content check found a change outside the allowed list: the files stay drafts' if not status.allowed_ok else ('Content check found differences, which you confirmed' if status.diffs_confirmed else 'Content check found differences: check them before using the files')) }}; {{ 'no automated accessibility violations' if status.axe_ok else 'automated accessibility check needs attention' }}</span>

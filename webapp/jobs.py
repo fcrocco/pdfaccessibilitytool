@@ -87,6 +87,10 @@ def review_changes(before: dict, after: dict) -> list:
         if (w in ka) != (w in kb):
             out.append(f"Automatic correction “{w}” → “{kb.get(w) or ka.get(w)}” "
                        + ("undone (kept as OCR read)" if w in kb else "restored"))
+    ma, mb = before.get("math_edits") or {}, after.get("math_edits") or {}
+    for fid in sorted(set(ma) | set(mb)):
+        if ma.get(fid) != mb.get(fid):
+            out.append(f"Formula {fid}: LaTeX changed to “{mb[fid]}”" if fid in mb else f"Formula {fid}: edit removed")
     if bool(before.get("ocr_reviewed")) != bool(after.get("ocr_reviewed")):
         out.append("Scanned text marked as proofread" if after.get("ocr_reviewed") else "Proofreading mark withdrawn")
     return out
@@ -151,6 +155,8 @@ def inputs_hash(review: dict) -> str:
         content["keep_as_read"] = sorted(review["keep_as_read"])
     if review.get("fair_use_notice"):
         content["fair_use_notice"] = True
+    if review.get("math_edits"):
+        content["math_edits"] = dict(sorted(review["math_edits"].items()))
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
@@ -179,6 +185,31 @@ def write_sidecars(job_id, review: dict, rdir: str):
         with open(fixes_path, "w") as f:
             json.dump(fixes, f, indent=1, ensure_ascii=False)
     return (alt_path if alt else None), fixes_path
+
+
+def load_math(job) -> dict:
+    """The latest run's math reading (formulas used, and those left as text), or {}."""
+    if not job or not job["run_no"]:
+        return {}
+    p = os.path.join(run_dir(job["id"], job["run_no"]), f"{job['short_name']}_math.json")
+    try:
+        with open(p) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def write_math_sidecar(job_id, job, review: dict, rdir: str):
+    """For a rebuild: the previous run's math reading plus the reviewer's LaTeX edits, so the math-reading
+    program doesn't run again."""
+    prev = load_math(job)
+    if not prev.get("pages"):
+        return None
+    prev["edits"] = dict(review.get("math_edits") or {})
+    p = os.path.join(rdir, "reviewed.math.json")
+    with open(p, "w") as f:
+        json.dump(prev, f, ensure_ascii=False)
+    return p
 
 
 def review_status(job, result, review) -> dict:

@@ -4,7 +4,7 @@
 {% macro invalid(name) -%}{% if (errors | selectattr(0, 'equalto', name) | list) %}aria-invalid="true"{% endif %}{%- endmacro %}
 {% block content %}
 <h1>AI Settings</h1>
-<p>Only the alt-text step can use AI. Here you choose which AI service drafts alt text. Choosing one doesn't turn AI on for every document: each upload still has its own switch, and it starts off.</p>
+<p>The alt-text step can use an AI service, chosen here. Math reading, at the end of this page, uses its own model on this computer. Here you choose which AI service drafts alt text. Choosing one doesn't turn AI on for every document: each upload still has its own switch, and it starts off.</p>
 
 <div class="panel">
   <h2>Right Now</h2>
@@ -70,4 +70,18 @@
   <p class="hint">The test sends one small blank square image, nothing from your documents.</p>
 </form>
 {% endif %}
+
+<h2>Math Reading</h2>
+<p>Reads the formulas inside sentences (such as X<sub>t</sub> or k/2π) as math, so screen readers say "X sub t" instead of "X t". The HTML gets MathML, and the PDF gets Formula tags with spoken text. A math-reading model (Marker) runs on this computer, so nothing leaves it. A formula is used only when it matches the printed characters exactly; the rest stay as they are. It adds several minutes for a long math article.</p>
+<p>License: Marker's model is free for research and personal use. Check with your IT office before using it for courses.</p>
+<div class="panel"><p>{% if math.installed %}The math-reading program is installed.{% else %}The math-reading program isn't installed on this computer{% if math.program %} (nothing found at {{ math.program }}){% endif %}, so turning this on has no effect yet. Setup steps are in docs/SETUP-IT.md.{% endif %}
+Math reading is <strong>{{ 'on' if math.on and math.installed else 'off' }}</strong>.</p></div>
+<form method="post" action="/settings/math" class="stack" novalidate>
+  {{ csrf_field(csrf) }}
+  <div class="checkbox">
+    <input type="checkbox" id="math_reading" name="math_reading" value="on" {% if math.on %}checked{% endif %}>
+    <label for="math_reading">Read inline formulas as math</label>
+  </div>
+  <div class="actions-inline"><button type="submit" class="button">Save</button></div>
+</form>
 {% endblock %}
