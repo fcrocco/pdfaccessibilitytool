@@ -319,26 +319,60 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     assert r.status_code == 303 and ms.enabled() and ms.env_for_jobs() == {"MATH_READER": "marker"}
     assert ">on<" in client.get("/settings").text
 
-    job_id = upload(client, make_math_pdf(str(pdfdir / "points.pdf"))).headers["location"].split("/jobs/")[1].split("?")[0]
-    while (j := webapp.db.claim_next()) not in (job_id, None):      # set aside jobs other tests left waiting
-        webapp.db.update(j, status="failed")
-    assert j == job_id
-    webapp.worker.run_job(job_id)
+    # math reading is AI: with only math reading on, the document's AI switch can be turned on, and it says so
+    home = client.get("/").text
+    assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0] and "reads the formulas" in home
+
+    def run(**extra):
+        jid = upload(client, make_math_pdf(str(pdfdir / "points.pdf")), **extra).headers["location"].split("/jobs/")[1].split("?")[0]
+        while (j := webapp.db.claim_next()) not in (jid, None):      # set aside jobs other tests left waiting
+            webapp.db.update(j, status="failed")
+        assert j == jid
+        webapp.worker.run_job(jid)
+        return jid
+    # AI switch off for the document: no math reading
+    off = run()
+    assert not webapp.jobs.load_math(webapp.db.get(off)) and "Check formulas" not in client.get(f"/jobs/{off}").text
+    job_id = run(ai_allowed="1")
     assert "Check formulas" in client.get(f"/jobs/{job_id}").text
+    log = client.get(f"/jobs/{job_id}/ai-log").text
+    assert "math reading by Marker with the Surya formula model, on this server" in log and "1 formula matched" in log
     fp = client.get(f"/jobs/{job_id}/formulas").text
     assert "Check Formulas" in fp and "<math" in fp and "Left as Styled Text (1)" in fp
-    # correct the formula the model misread: saved as an edit, and the document is rebuilt without reading again
-    fields = dict(re.findall(r'name="(fid_\d+)" value="([^"]+)"', fp))
-    i = next(k.split("_")[1] for k, v in fields.items() if v == "1.0")
+    rows = lambda page: dict(re.findall(r'name="fid_(\w+)" value="([^"]+)"', page))
+    row_of = lambda page, fid: next(k for k, v in rows(page).items() if v == fid)
+    def do(action, row, page="", **extra):          # the whole form is sent, as a browser does
+        data = {"csrf": tok, "do": f"{action}:{row}" if row else action, **extra}
+        data.update({f"fid_{k}": v for k, v in rows(page).items()})
+        return client.post(f"/jobs/{job_id}/formulas", follow_redirects=False, data=data)
+    # correct the formula the model misread (LaTeX behind Edit), and leave the other one as text: both are
+    # saved at once, and the document is rebuilt only when asked, without reading again
+    assert "<summary>Edit" in fp and "Leave as Text" in fp
+    i = row_of(fp, "1.0")
     prog.write_text("#!/bin/sh\nexit 3\n")
-    r = client.post(f"/jobs/{job_id}/formulas", follow_redirects=False,
-                    data={"csrf": tok, "count": len(fields), **fields, f"latex_{i}": "x_1"})
-    assert r.status_code == 303 and webapp.jobs.load_review(job_id)["math_edits"] == {"1.0": "x_1"}
-    assert webapp.db.get(job_id)["status"] == "queued"
+    r = do("edit", i, fp, **{f"latex_{i}": "x_1"})
+    assert r.status_code == 303 and "/formulas?" in r.headers["location"] and "done=edit" in r.headers["location"]
+    assert webapp.jobs.load_review(job_id)["math_edits"] == {"1.0": "x_1"} and webapp.db.get(job_id)["status"] != "queued"
+    assert "aren't in the document yet" in client.get(f"/jobs/{job_id}").text
+    used = next(f["id"] for f in webapp.jobs.load_math(webapp.db.get(job_id))["formulas"])
+    r = do("text", row_of(fp, used), fp)
+    fp = client.get(r.headers["location"]).text
+    assert "You have 2 changes" in fp and "Use as Math Again" in fp and "stay as styled text" in fp
+    r = do("rebuild", "")
+    assert r.status_code == 303 and webapp.db.get(job_id)["status"] == "queued"
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)
     m = webapp.jobs.load_math(webapp.db.get(job_id))
-    assert m["counts"]["used"] == 2 and not m.get("error")
-    assert any("Formula 1.0: LaTeX changed" in c for e in webapp.jobs.read_changes(job_id) for c in e.get("changes") or [])
+    assert m["counts"]["used"] == 1 and m["counts"]["kept_as_text"] == 1 and not m.get("error")
+    assert [f["id"] for f in m["formulas"]] == ["1.0"] and any(u.get("kept") and u["id"] == used for u in m["unmatched"])
+    changes = [c for e in webapp.jobs.read_changes(job_id) for c in e.get("changes") or []]
+    assert any("Formula 1.0: LaTeX changed" in c for c in changes) and f"Formula {used}: left as styled text" in changes
+    # the edited formula is worth a look (raised and lowered characters aren't marked on this page): Looks Right
+    fp = client.get(f"/jobs/{job_id}/formulas").text
+    assert "Worth a Look (1)" in fp and "You have" not in fp
+    r = do("right", row_of(fp.split("Other Formulas")[0], "1.0"), fp)
+    assert webapp.jobs.load_review(job_id)["math_checked"] == ["1.0"] and webapp.db.get(job_id)["status"] != "queued"
+    fp = client.get(r.headers["location"]).text
+    assert "Worth a Look (0)" in fp and "Checked" in fp and "You have" not in fp
     client.post("/settings/math", data={"csrf": tok})
     assert not ms.switched_on()

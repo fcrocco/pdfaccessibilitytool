@@ -211,7 +211,8 @@ def read_math(src, doc, outdir, name, math_json, scanned) -> dict | None:
     if scanned or not math_reader.enabled():
         return None
     info = {"engine": prev.get("engine", "marker"), "pages": prev.get("pages") or {}, "edits": prev.get("edits") or {},
-            "log": prev.get("log") or []}
+            "keep_text": prev.get("keep_text") or [], "log": prev.get("log") or []}
+    ran_now = not info["pages"]
     if not info["pages"]:
         try:
             pages = math_reader.pages_with_math(src)
@@ -223,7 +224,8 @@ def read_math(src, doc, outdir, name, math_json, scanned) -> dict | None:
             doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + str(e)[:200])
     if info["pages"]:
         try:
-            counts = math_reader.apply(doc, {int(k): v for k, v in info["pages"].items()}, info["edits"])
+            counts = math_reader.apply(doc, {int(k): v for k, v in info["pages"].items()}, info["edits"],
+                                         info["keep_text"])
         except Exception as e:                       # noqa: BLE001
             info["error"] = str(e)[:500]
             counts = None
@@ -238,7 +240,9 @@ def read_math(src, doc, outdir, name, math_json, scanned) -> dict | None:
                                  "characters exactly and stay as styled text.")
     with open(os.path.join(outdir, f"{name}_math.json"), "w") as f:
         json.dump(info, f, indent=1, ensure_ascii=False)
-    return {k: info.get(k) for k in ("counts", "error")}
+    out = {k: info.get(k) for k in ("counts", "error")}
+    out["reading"] = (info["log"][-1] if info["log"] else {}) | {"this_run": ran_now}
+    return out
 
 
 def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | None = None,
@@ -293,6 +297,15 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
 
     # ---- math reading (admin switch): inline formulas proven against the page become MathML / Formula tags
     math_info = read_math(src, doc, outdir, name, math_json, scanned)
+    if math_info:                     # math reading is AI too: it goes in the AI use log
+        p = os.path.join(outdir, f"{name}_ai_log.json")
+        log = json.load(open(p))
+        r = math_info["reading"]
+        log["math_reading"] = {"model": "Marker with the Surya formula model", "where": "this server",
+                               "pages": r.get("pages"), "seconds": r.get("seconds"), "this_run": r.get("this_run"),
+                               "counts": math_info.get("counts"), "error": math_info.get("error")}
+        with open(p, "w") as f:
+            json.dump(log, f, indent=1)
 
     # ---- render
     html_str = render.render_html(doc, alts, icons)

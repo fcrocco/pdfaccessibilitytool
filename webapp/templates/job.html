@@ -6,7 +6,7 @@
   <div><dt>Status</dt><dd><span id="job-status" data-poll="/jobs/{{ job.id }}/status.json" data-status="{{ job.status }}">{{ status_badge(job) }}</span></dd></div>
   <div><dt>Uploaded</dt><dd>{{ job.created_at | when }}{% if job.submitter %} by {{ job.submitter }}{% endif %}</dd></div>
   <div><dt>Folder</dt><dd>{% if job.course %}<a href="/jobs?folder={{ job.course | urlencode }}">{{ job.course }}</a>{% else %}None{% endif %}</dd></div>
-  <div><dt>AI alt text</dt><dd>{{ 'Allowed for this document' if job.ai_allowed else 'Off: nothing was sent to an AI model' }}</dd></div>
+  <div><dt>AI</dt><dd>{{ 'Allowed for this document (alt text drafts and, when your administrator has turned it on, math reading)' if job.ai_allowed else 'Off: nothing was sent to an AI model' }}</dd></div>
   <div><dt>Fair use cover page</dt><dd>{{ 'Added' if notice else 'None' }}</dd></div>
   {% if delete_on %}<div><dt>Deleted automatically</dt><dd>{{ delete_on | day }}, with all its files and its change log</dd></div>{% endif %}
 </dl>
@@ -42,10 +42,10 @@
       <span class="step-state">{% if status.complete %}Done{% else %}{{ review_left(status) }}{% endif %}</span>
       {% if status.scanned and not status.complete %}<span class="hint">This is a scan, so its words were read from page images by text recognition (OCR), which can misread them. A person checks the text before it goes to students.</span>{% endif %}
     </li>
-    {% if math and math.used %}
+    {% if math and (math.used or math.kept_as_text) %}
     <li>
       <a href="/jobs/{{ job.id }}/formulas">Check formulas</a>
-      <span class="step-state">Optional: {{ math.used }} formula{{ '' if math.used == 1 else 's' }} read as math, {{ math.not_matched + math.not_converted }} left as styled text</span>
+      <span class="step-state">{% if math_pending %}Your formula choices aren't in the document yet: open Check formulas and choose Rebuild the Document{% else %}Optional: {{ math.used }} formula{{ '' if math.used == 1 else 's' }} read as math, {{ math.not_matched + math.not_converted + (math.kept_as_text or 0) }} left as styled text{% endif %}</span>
     </li>
     {% endif %}
     <li class="{{ 'done' if status.content_ok and status.axe_ok else 'todo' }}">

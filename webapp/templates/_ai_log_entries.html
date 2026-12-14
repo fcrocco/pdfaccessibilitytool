@@ -1,8 +1,16 @@
 {# The AI use log, shared by its page and its downloadable copy. #}
 {% set total = runs | map(attribute=1) | map(attribute='requests') | map('length') | sum %}
-{% if total == 0 %}
+{% set math_runs = runs | map(attribute=1) | selectattr('math_reading') | list %}
+{% if total == 0 and not math_runs %}
 <p><strong>Nothing from this document was sent to an AI model.</strong>{% if not job.ai_allowed %} AI was turned off for it.{% endif %}</p>
+{% elif total == 0 %}
+<p><strong>No alt-text requests were sent to an AI model.</strong></p>
 {% endif %}
+{% for n, log in runs %}{% if log.math_reading %}{% set m = log.math_reading %}
+<p>Run {{ n }}: math reading by {{ m.model }}, on {{ m.where }}. Nothing was sent anywhere.
+{% if m.this_run %}It read the {{ m.pages }} page{{ '' if m.pages == 1 else 's' }} with math as images, in {{ m.seconds | round | int }} seconds.{% else %}It reused the earlier reading of this document, with any formula corrections from the review.{% endif %}
+{% if m.counts %}{{ m.counts.used }} formula{{ '' if m.counts.used == 1 else 's' }} matched the printed page and became math; {{ m.counts.not_matched + m.counts.not_converted }} stayed as styled text.{% endif %}{% if m.error %} It didn't finish: {{ m.error }}{% endif %}</p>
+{% endif %}{% endfor %}
 {% for n, log in runs %}{% if log.requests %}
 <table class="data">
   <caption>Run {{ n }}: {{ log.requests|length }} request{{ '' if log.requests|length == 1 else 's' }} to {{ log.provider }}{% if log.model %} ({{ log.model }}){% endif %}</caption>

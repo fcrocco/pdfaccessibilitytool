@@ -37,7 +37,7 @@ MESSAGES = {
     "retry": "The document was put back in line.",
     "deleted": "The document and all its files were deleted.",
     "ai_saved": "AI settings saved. New uploads will use them.",
-    "math_saved": "Math reading setting saved. New uploads and rebuilds will use it.",
+    "math_saved": "Math reading setting saved. It applies to new uploads and rebuilds whose AI switch is on.",
     "folder_saved": "Folder saved.",
     "rebuilding_notice": "Saved. The document is being rebuilt with your change to the cover page; this page updates when it is done.",
     "confirmed": "Your confirmation was saved. It applies to this version of the files only.",
@@ -241,17 +241,22 @@ NOT_YOURS = ("This document belongs to another account. Only the person who uplo
 
 
 def ai_available() -> bool:
-    return ai_settings.available()
+    """Can a document's AI switch be turned on: AI alt text is set up, or the admin turned on math reading."""
+    return ai_settings.available() or math_settings.enabled()
+
+
+def ai_context() -> dict:
+    """What a document's AI switch does on this server, for the pages that describe it."""
+    return {"ai_available": ai_available(), "alt_available": ai_settings.available(), "math_on": math_settings.enabled(),
+            "ai": ai_settings.describe()}
 
 
 # ---------------------------------------------------------------- pages
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    describe_config = ai_settings.describe
     u = current_user(request)
     prefs = u["prefs"]
-    return page(request, "upload.html", title="Upload a PDF", ai_available=ai_available(),
-                ai=describe_config(), errors=[], folders=db.courses(u["id"])[0],
+    return page(request, "upload.html", title="Upload a PDF", **ai_context(), errors=[], folders=db.courses(u["id"])[0],
                 form={"ai_allowed": "1" if prefs.get("ai_default") else "", "notice": "1" if prefs.get("notice_default") else ""})
 
 
@@ -281,9 +286,8 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
         errors.append(("file", f"You already have {settings.max_queued_per_user} documents waiting or being "
                                "remediated. Upload this one when some of them have finished."))
     if errors:
-        describe_config = ai_settings.describe
         return page(request, "upload.html", status_code=400, title="Upload a PDF (Error)",
-                    ai_available=ai_available(), ai=describe_config(), errors=errors,
+                    **ai_context(), errors=errors,
                     folders=db.courses(u["id"])[0],
                     form={"folder": folder, "folder_choice": folder_choice if not folder.strip() else NEW_FOLDER,
                           "ai_allowed": ai_allowed, "notice": notice})
@@ -336,7 +340,9 @@ def _job_page(request, job, errors=None, status_code=200):
     return page(request, "job.html", status_code=status_code, errors=errors or [], title=job["original_name"], job=job, result=result, status=status,
                 folders=db.courses(job["owner_id"])[0], notice=bool(review.get("fair_use_notice")), delete_on=jobs.delete_on(job),
                 position=db.queue_position(job_id) if job["status"] == "queued" else None,
-                outputs=jobs.outputs(job), math=(jobs.load_math(job).get("counts") if result else None))
+                outputs=jobs.outputs(job), math=(jobs.load_math(job).get("counts") if result else None),
+                math_pending=bool(result) and job["status"] not in ("queued", "running")
+                and jobs.inputs_hash(review) != job["inputs_hash"])
 
 
 @app.get("/jobs/{job_id}/status.json")
@@ -562,24 +568,49 @@ def _formula_groups(formulas):
     return list(groups.values())
 
 
+FORMULA_NOTICES = {"right": "Marked as looking right.", "text": "Saved: this formula will stay as styled text.",
+                   "math": "Saved: this formula will be read as math again.", "edit": "Your LaTeX was saved.",
+                   "same": "Nothing changed."}
+
+
+def _formula_rows(math, review):
+    """The Check Formulas rows, with the reviewer's choices that the built files may not have yet."""
+    edits = review.get("math_edits") or {}
+    keep = set(review.get("math_keep_text") or [])
+    checked = set(review.get("math_checked") or [])
+    groups = _formula_groups(math.get("formulas") or [])
+    for g in groups:
+        ids = g["ids"]
+        g["state"] = "text" if all(i in keep for i in ids) else "checked" if all(i in checked for i in ids) else ""
+        g["edit_latex"] = edits.get(ids[0], g["latex"])
+        g["pending_edit"] = any(edits.get(i, g.get("read_latex", g["latex"])) != g["latex"] for i in ids)
+        g["pending"] = g["state"] == "text" or g["pending_edit"]
+    unmatched = [dict(u) for u in math.get("unmatched") or []]
+    for u in unmatched:
+        u["edit_latex"] = edits.get(u["id"], u["latex"])
+        u["pending_edit"] = not u.get("kept") and edits.get(u["id"], u.get("read_latex", u["latex"])) != u["latex"]
+        u["back_to_math"] = bool(u.get("kept")) and u["id"] not in keep
+        u["pending"] = u["pending_edit"] or u["back_to_math"]
+    return groups, unmatched
+
+
 @app.get("/jobs/{job_id}/formulas", response_class=HTMLResponse)
-def formulas_page(request: Request, job_id: str, start: int = 0):
+def formulas_page(request: Request, job_id: str, start: int = 0, done: str = ""):
     job = get_job(request, job_id)
     if not jobs.load_result(job):
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     math = jobs.load_math(job)
-    groups = _formula_groups(math.get("formulas") or [])
-    flagged = [f for f in groups if f.get("check") or f.get("edited")]
-    others = [f for f in groups if not (f.get("check") or f.get("edited"))]
+    groups, unmatched = _formula_rows(math, jobs.load_review(job_id))
+    flagged = [f for f in groups if f.get("check") and f["state"] != "checked"]
+    others = [f for f in groups if not (f.get("check") and f["state"] != "checked")]
     start = max(0, min(start, max(0, len(others) - 1)))
     page_rows = others[start:start + FORMULAS_PER_PAGE]
-    unmatched = math.get("unmatched") or []
-    shown_flagged = flagged if start == 0 else []
-    count = len(shown_flagged) + len(page_rows) + (len(unmatched) if start == 0 else 0)
+    pending = sum(1 for r in groups + unmatched if r["pending"])
     return page(request, "formulas.html", title=f"Check Formulas: {job['original_name']}", job=job, math=math,
-                flagged=shown_flagged, flagged_shown=len(shown_flagged), page_rows=page_rows, unmatched=unmatched,
-                total=len(others), start=start, per_page=FORMULAS_PER_PAGE, count=count,
-                check_words=FORMULA_CHECK_WORDS, busy=job["status"] in ("queued", "running"))
+                flagged=flagged if start == 0 else [], page_rows=page_rows, unmatched=unmatched,
+                total=len(others), start=start, per_page=FORMULAS_PER_PAGE, pending=pending,
+                notice=FORMULA_NOTICES.get(done), check_words=FORMULA_CHECK_WORDS,
+                busy=job["status"] in ("queued", "running"))
 
 
 @app.get("/jobs/{job_id}/source-page/{n}.png")
@@ -596,6 +627,8 @@ def source_page_image(request: Request, job_id: str, n: int):
 
 @app.post("/jobs/{job_id}/formulas")
 async def formulas_save(request: Request, job_id: str):
+    """One button at a time: Looks Right, Leave as Text, Use as Math Again, Save Edit, or Rebuild the Document.
+    Choices are saved at once; the document is rebuilt only when asked, so several can be made first."""
     form = await request.form()
     check_csrf(request, form.get("csrf", ""))
     job = get_job(request, job_id)
@@ -605,25 +638,44 @@ async def formulas_save(request: Request, job_id: str):
     read = {f["id"]: f.get("read_latex", f.get("latex", "")) for f in (math.get("formulas") or []) + (math.get("unmatched") or [])}
     review = jobs.load_review(job_id)
     before = json.loads(json.dumps(review))
+    action, _, row = str(form.get("do", "")).partition(":")
+    back = f"/jobs/{job_id}/formulas?start={int(form.get('start', 0) or 0)}"
+    if action == "rebuild":
+        if jobs.inputs_hash(review) != job["inputs_hash"]:
+            db.update(job_id, status="queued")
+            return RedirectResponse(f"/jobs/{job_id}?msg=rebuilding", status_code=303)
+        return RedirectResponse(f"/jobs/{job_id}?msg=saved", status_code=303)
+    ids = [i for i in str(form.get(f"fid_{row}", "")).split(",") if i in read]   # one row can be a repeated formula
+    if action not in ("right", "text", "math", "edit") or not ids:
+        raise HTTPException(400, "Unknown choice. Go back to Check Formulas and try again.")
     edits = dict(review.get("math_edits") or {})
-    for i in range(int(form.get("count", 0) or 0)):
-        latex = " ".join(str(form.get(f"latex_{i}", "")).split())
-        for fid in str(form.get(f"fid_{i}", "")).split(","):      # one row can stand for the same formula repeated
-            if fid not in read:
-                continue
+    keep = set(review.get("math_keep_text") or [])
+    checked = set(review.get("math_checked") or [])
+    for fid in ids:
+        if action == "right":
+            checked.add(fid)
+            keep.discard(fid)
+        elif action == "text":
+            keep.add(fid)
+            checked.discard(fid)
+        elif action == "math":
+            keep.discard(fid)
+        else:
+            latex = " ".join(str(form.get(f"latex_{row}", "")).split())
             if not latex or latex == " ".join(read[fid].split()):
                 edits.pop(fid, None)                 # back to what the model read
             else:
                 edits[fid] = latex
+            checked.discard(fid)                     # a new reading is a new formula to look at
     review["math_edits"] = edits
+    review["math_keep_text"] = sorted(keep)
+    review["math_checked"] = sorted(checked)
     jobs.save_review(job_id, review)
     changed = jobs.review_changes(before, review)
     if changed:
         jobs.log_change(job_id, "review", by=who(request), changes=changed)
-    if jobs.inputs_hash(review) != job["inputs_hash"]:
-        db.update(job_id, status="queued")
-        return RedirectResponse(f"/jobs/{job_id}?msg=rebuilding", status_code=303)
-    return RedirectResponse(f"/jobs/{job_id}?msg=saved", status_code=303)
+    anchor = "#worth" if action == "right" else f"#row-{row}"
+    return RedirectResponse(f"{back}&done={action if changed else 'same'}{anchor}", status_code=303)
 
 
 @app.get("/jobs/{job_id}/review/approve-all", response_class=HTMLResponse)
@@ -788,7 +840,7 @@ def preview(request: Request, job_id: str):
 
 @app.get("/about", response_class=HTMLResponse)
 def about(request: Request):
-    return page(request, "about.html", title="About This Tool", ai=ai_settings.describe(), ai_available=ai_available())
+    return page(request, "about.html", title="About This Tool", **ai_context())
 
 
 # ---------------------------------------------------------------- AI settings
@@ -820,7 +872,7 @@ def _settings_page(request, status_code=200, errors=None, form=None, test=None):
                               "base_url": ANTHROPIC_OPENAI_URL if legacy and cur else cur.get("base_url", "")},
                 key_hint=ai_settings.masked_key(cur), using_env=using_env, env_cfg=ai_settings.describe() if using_env else None,
                 locked=ai_settings.locked(), allow_ai=settings.allow_ai, ai=ai_settings.describe(),
-                ai_available=ai_available(), test=test,
+                ai_available=ai_settings.available(), test=test,
                 math={"on": math_settings.switched_on(), "installed": math_settings.installed(),
                       "program": math_settings.program()})
 

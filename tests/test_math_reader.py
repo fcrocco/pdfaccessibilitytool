@@ -150,3 +150,17 @@ def test_switch_off_means_no_math(tmp_path, monkeypatch):
     monkeypatch.setenv("MATH_READER", "none")
     r = remediate(make_math_pdf(str(tmp_path / "n.pdf")), str(tmp_path / "o"), name="n", ai=False)
     assert r["math"] is None and "<math" not in open(r["outputs"]["html"]).read()
+
+
+@needs_node
+def test_reviewer_can_leave_a_formula_as_text():
+    html = "Let <em>𝑥</em><sub>1</sub> and <em>𝑥</em><sub>2</sub> be points, then <em>𝑥</em><sub>1</sub> again."
+    md = "Let $x_1$ and $x_2$ be points, then $x_1$ again."
+    doc = doc_with(html)
+    counts = mr.apply(doc, {1: md}, keep_text={"1.0"})
+    # the first x_1 stays as printed, and the later formulas still find their own places
+    assert counts["used"] == 2 and counts["kept_as_text"] == 1
+    assert [f["id"] for f in doc.math.values()] == ["1.1", "1.2"]
+    assert doc.blocks[0].html.startswith("Let <em>𝑥</em><sub>1</sub> and ")
+    kept = doc.math_unmatched[0]
+    assert kept["kept"] and kept["id"] == "1.0" and kept["orig_text"] == "𝑥1"

@@ -28,6 +28,6 @@
   <li class="file-report"><a href="/jobs/{{ job.id }}/files/changelog" download>Change log</a>
     <span class="hint">A dated history of everything that happened to this document: the upload, each run of the tool, AI drafts, and every edit and approval in the review, with who made it. <a href="/jobs/{{ job.id }}/changes">Read it in the browser<span class="visually-hidden">: change log</span></a>.</span></li>
   <li class="file-report"><a href="/jobs/{{ job.id }}/files/ai-log" download>AI use log</a>
-    <span class="hint">Every request this document sent to an AI model for alt text, with the exact text sent with each image{{ '' if job.ai_allowed else ' (AI was off for this document, so it says nothing was sent)' }}. <a href="/jobs/{{ job.id }}/ai-log">Read it in the browser<span class="visually-hidden">: AI use log</span></a>.</span></li>
+    <span class="hint">Every request this document sent to an AI model for alt text, with the exact text sent with each image, and any math reading{{ '' if job.ai_allowed else ' (AI was off for this document, so it says nothing was sent)' }}. <a href="/jobs/{{ job.id }}/ai-log">Read it in the browser<span class="visually-hidden">: AI use log</span></a>.</span></li>
 </ul>
 {% endblock %}
