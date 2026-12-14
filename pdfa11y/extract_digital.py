@@ -552,6 +552,7 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _toc_headings(blocks, doc.get_toc())
     blocks = _captions(blocks)
     blocks = _label_value_groups(blocks)
+    blocks = _toc_tables(blocks)
     blocks = _drop_toc_leaders(blocks)
     if counters_glob["symbols"]:
         notes.append(f"Repaired {counters_glob['symbols']} math/symbol glyphs that the PDF mapped to the wrong characters "
@@ -1159,6 +1160,48 @@ def _rejoin_split_words(blocks):
         elif b.kind == "list":
             b.items = [fix_html(x) for x in b.items]
     return blocks
+
+
+_DOTS = re.compile(r"[\s.·…]*[.·…][\s.·…]*")
+_PAGE_NO = re.compile(r"[ivxlcdm]+|\d{1,4}", re.I)
+
+
+def _toc_tables(blocks):
+    """A printed table of contents whose dot leaders were read as a ruled grid comes out as a "table" with a
+    cell for every dot ("1.1 | Background and main results . . . | . | . | … | 2"): 20 or more columns that
+    run off the page, read by a screen reader as "dot, dot, dot". Such a table (many cells that are only
+    dots, and most rows ending in a page number) becomes the same contents list a dot-leader paragraph
+    becomes: "1.1 Background and main results – page 2". A row with only a title ("Contents") stays as a
+    paragraph before the list. No words are dropped; the dots are layout."""
+    out = []
+    for b in blocks:
+        if b.kind != "table" or len(b.rows) < 3:
+            out.append(b)
+            continue
+        cells = [(c or "").strip() for r in b.rows for c in r]
+        filled = [c for c in cells if c]
+        dots = [c for c in filled if _DOTS.fullmatch(c)]
+        rows = [[c.strip() for c in r if (c or "").strip() and not _DOTS.fullmatch(c.strip())] for r in b.rows]
+        paged = [r for r in rows if len(r) >= 2 and _PAGE_NO.fullmatch(r[-1])]
+        if not filled or len(dots) < max(6, 0.25 * len(filled)) or len(paged) < 0.6 * len([r for r in rows if r]):
+            out.append(b)
+            continue
+        entries = []
+        for r in rows:
+            if not r:
+                continue
+            if len(r) >= 2 and _PAGE_NO.fullmatch(r[-1]):
+                label = re.sub(r"(?:\s*[.·…]){2,}\s*$", "", " ".join(r[:-1])).strip()
+                entries.append(f"{label} – page {r[-1]}")
+            elif not entries and len(r) == 1:
+                out.append(Block("para", text=r[0], html=html.escape(r[0]), page=b.page))
+            else:
+                entries.append(re.sub(r"(?:\s*[.·…]){2,}\s*$", "", " ".join(r)).strip())
+        if out and out[-1].kind == "toc":
+            out[-1].items.extend(entries)
+        else:
+            out.append(Block("toc", items=entries, page=b.page))
+    return out
 
 
 def _drop_toc_leaders(blocks):

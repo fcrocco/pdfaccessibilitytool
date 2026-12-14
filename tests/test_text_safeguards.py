@@ -624,3 +624,60 @@ def test_pac_table_headers_spans_and_placement(tmp_path):
     assert figs and all(str(_attr(f, "/Layout").get("/Placement")) == "/Block" for f in figs)
     # nothing on the page changed
     assert [p.get_text() for p in pymupdf.open(path)] == [p.get_text() for p in pymupdf.open(raw)]
+
+
+def test_inline_math_is_not_wrapped_in_a_paragraph(tmp_path):
+    """PR 66 wrapped the spans of an inline <sub> (a NonStruct inside a P) in a new P: a paragraph inside a
+    paragraph (PAC: 1,949 "Possibly inappropriate use of a P" on a math article)."""
+    import pikepdf
+    from pdfa11y import render
+    html_str = ('<html lang="en"><title>T</title><p>The family <em>X</em><sub><em>X</em><em>t</em></sub> has '
+                'class 2<em>c</em><sub>1</sub>(<em>L</em>).</p>'
+                '<figure><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="A dot">'
+                '<figcaption>Fig. 1. A dot.</figcaption></figure>')
+    path = str(tmp_path / "m.pdf")
+    render.render_pdf(html_str, path, "T")
+    pdf = pikepdf.open(path)
+    els = _elems(pdf)
+
+    def inside_p(e):
+        p = e.get("/P")
+        while isinstance(p, pikepdf.Dictionary) and "/S" in p:
+            if str(p.S) == "/P":
+                return True
+            p = p.get("/P")
+        return False
+    assert not [1 for e, _ in els if str(e.S) == "/P" and inside_p(e)]
+    assert not [1 for e, p in els if str(e.S) == "/Span" and p is not None and str(p.S) == "/Caption"]
+
+
+def test_dotted_contents_table_becomes_a_contents_list():
+    """A printed contents page read as a grid with a cell per leader dot (22-26 columns, off the page)."""
+    from pdfa11y.extract_digital import _toc_tables
+    from pdfa11y.model import Block
+    dots = ["."] * 20
+    rows = [["Contents"] + [""] * 22,
+            ["1", "Introduction"] + dots + ["2"],
+            ["1.1", "Background and main results . . . ."] + dots + ["2"],
+            ["1.2", "Outline of the proof of the main theorem"] + dots + ["11"],
+            ["2", "Calabi-Yau metrics with torus symmetry"] + dots + ["16"]]
+    out = _toc_tables([Block("table", rows=rows, header_rows=1, page=3), Block("para", text="Next", page=4)])
+    assert [b.kind for b in out] == ["para", "toc", "para"]
+    assert out[0].text == "Contents"
+    assert out[1].items == ["1 Introduction – page 2", "1.1 Background and main results – page 2",
+                            "1.2 Outline of the proof of the main theorem – page 11",
+                            "2 Calabi-Yau metrics with torus symmetry – page 16"]
+    # an ordinary data table with a few dots is left alone
+    data = [["Name", "Value"], ["a", "."], ["b", "2"], ["c", "3"]]
+    assert _toc_tables([Block("table", rows=data, header_rows=1)])[0].kind == "table"
+
+
+def test_plain_text_email_becomes_a_link():
+    from pdfa11y import allowed_changes, render
+    h = render.fix_links("E-mail: songsun@zju.edu.cn. Also <a href=\"mailto:x@y.org\">x@y.org</a>.")
+    assert h.count("<a ") == 2 and 'href="mailto:songsun@zju.edu.cn" data-a11y="email-link">songsun@zju.edu.cn</a>.' in h
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(f'<html lang="en"><title>T</title><body><p>{h}</p></body></html>', "html.parser")
+    a = soup.select_one('a[data-a11y="email-link"]')
+    assert a.get_text() == "songsun@zju.edu.cn"
+    assert "email_links" in dict((k, 1) for k, *_ in allowed_changes.itemized())
