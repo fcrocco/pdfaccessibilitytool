@@ -39,7 +39,8 @@ def run_job(job_id: str) -> None:
     if math_path:
         cmd += ["--math", math_path]      # reuse the earlier math reading (it takes minutes), with the reviewer's edits
     env = dict(os.environ)
-    env.update(math_settings.env_for_jobs())
+    # math reading is AI too: it runs only when the admin has turned it on AND the document's AI switch is on
+    env.update(math_settings.env_for_jobs() if job["ai_allowed"] else {"MATH_READER": "none"})
     if job["ai_allowed"] and ai_settings.available():
         env.update(ai_settings.env_for_jobs())      # the AI settings in force right now (page, else .env)
     else:

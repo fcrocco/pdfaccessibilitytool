@@ -20,9 +20,9 @@
     <legend>Start each upload with</legend>
     <div class="checkbox">
       <input type="checkbox" id="ai_default" name="ai_default" value="1" {% if account.prefs.ai_default %}checked{% endif %} aria-describedby="ai_default-hint">
-      <label for="ai_default">AI-drafted alt text switched on</label>
+      <label for="ai_default">AI switched on</label>
     </div>
-    <p class="hint" id="ai_default-hint">Only applies when an AI service is set up. You can still switch it off for any upload.</p>
+    <p class="hint" id="ai_default-hint">Only applies when an AI service is set up or math reading is on. You can still switch it off for any upload.</p>
     <div class="checkbox">
       <input type="checkbox" id="notice_default" name="notice_default" value="1" {% if account.prefs.notice_default %}checked{% endif %}>
       <label for="notice_default">The fair use cover page ticked</label>

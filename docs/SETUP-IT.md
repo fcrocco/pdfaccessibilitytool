@@ -197,7 +197,9 @@ server; nothing is sent anywhere.
    `pip install mlx-vlm` and use Surya's MLX engine (put its settings in `MATH_READER_ARGS`).
 2. In `.env`: `MATH_READER_CMD=/opt/marker/bin/marker_single` (and `MATH_READER_ARGS=...` if needed). Raise
    `JOB_TIMEOUT_SECONDS` to 5400: a 130-page math article takes about 20 minutes to read on an M4 Pro.
-3. An administrator turns it on at the end of the **AI settings** page. It applies to new uploads and rebuilds.
+3. An administrator turns it on at the end of the **AI settings** page. It is AI, so it then runs only for documents
+   whose uploader turns on the document's AI switch (the switch can be turned on when either AI alt text or math
+   reading is set up), and each run is listed in the document's AI use log.
 
 How it stays faithful to the text: a formula is used only when every character Marker reads is the character
 printed on the page, in order, and its raised and lowered characters sit where they are printed. Anything else

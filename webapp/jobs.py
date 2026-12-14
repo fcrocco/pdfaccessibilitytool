@@ -91,6 +91,12 @@ def review_changes(before: dict, after: dict) -> list:
     for fid in sorted(set(ma) | set(mb)):
         if ma.get(fid) != mb.get(fid):
             out.append(f"Formula {fid}: LaTeX changed to “{mb[fid]}”" if fid in mb else f"Formula {fid}: edit removed")
+    kta, ktb = set(before.get("math_keep_text") or []), set(after.get("math_keep_text") or [])
+    for fid in sorted(kta ^ ktb):
+        out.append(f"Formula {fid}: left as styled text" if fid in ktb else f"Formula {fid}: used as math again")
+    ca, cb = set(before.get("math_checked") or []), set(after.get("math_checked") or [])
+    for fid in sorted(ca ^ cb):
+        out.append(f"Formula {fid}: marked as looking right" if fid in cb else f"Formula {fid}: check withdrawn")
     if bool(before.get("ocr_reviewed")) != bool(after.get("ocr_reviewed")):
         out.append("Scanned text marked as proofread" if after.get("ocr_reviewed") else "Proofreading mark withdrawn")
     return out
@@ -157,6 +163,8 @@ def inputs_hash(review: dict) -> str:
         content["fair_use_notice"] = True
     if review.get("math_edits"):
         content["math_edits"] = dict(sorted(review["math_edits"].items()))
+    if review.get("math_keep_text"):
+        content["math_keep_text"] = sorted(review["math_keep_text"])
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
@@ -206,6 +214,7 @@ def write_math_sidecar(job_id, job, review: dict, rdir: str):
     if not prev.get("pages"):
         return None
     prev["edits"] = dict(review.get("math_edits") or {})
+    prev["keep_text"] = sorted(review.get("math_keep_text") or [])
     p = os.path.join(rdir, "reviewed.math.json")
     with open(p, "w") as f:
         json.dump(prev, f, ensure_ascii=False)

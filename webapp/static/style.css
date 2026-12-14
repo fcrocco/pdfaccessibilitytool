@@ -67,6 +67,8 @@ textarea.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size
 .button:hover { background:var(--brand-dark); border-color:var(--brand-dark); color:var(--on-brand); }
 .button-secondary { background:var(--surface); color:var(--err); border-color:var(--err); }
 .button-secondary:hover { background:var(--err-bg); color:var(--err); border-color:var(--err); }
+.button-outline { background:var(--surface); color:var(--link); border-color:var(--link); }
+.button-outline:hover { background:var(--info-bg); color:var(--link); border-color:var(--link); }
 .notice { border-left:6px solid var(--ok); background:var(--ok-bg); padding:.6rem 1rem; margin-bottom:1.25rem; }
 .notice p { margin:.2rem 0; }
 .panel { border:2px solid var(--brand); border-radius:6px; padding:.4rem 1.1rem 1rem; margin:1.25rem 0; background:var(--soft); }
@@ -241,3 +243,14 @@ ul.file-cards > li > a { font-size:1.2rem; }
 .js .button-delete[aria-disabled="true"] { background:var(--switch-bg); border-color:var(--switch-bg); color:var(--muted); cursor:not-allowed; }
 .js .button-delete[aria-disabled="true"]:hover { background:var(--switch-bg); border-color:var(--switch-bg); color:var(--muted); }
 @media (forced-colors: active) { .js .button-delete[aria-disabled="true"] { color:GrayText; border-color:GrayText; } }
+
+/* Check Formulas */
+.formula-item .actions-inline { display:flex; flex-wrap:wrap; gap:.6rem; margin:.6rem 0; }
+.formula-item .mono, .formula-item dd { overflow-wrap:anywhere; }
+.formula-item .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.formula-item { min-width:0; }
+.formula-math { max-width:100%; overflow-x:auto; }
+.formula-edit summary { cursor:pointer; color:var(--link); text-decoration:underline; width:max-content; }
+.formula-edit[open] summary { margin-bottom:.4rem; }
+.formula-edit button { display:block; margin-top:.5rem; }
+.formula-note { font-weight:600; }

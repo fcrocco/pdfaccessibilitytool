@@ -1,18 +1,47 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf_field %}
-{% macro formula_row(f, i) -%}
-<fieldset class="review-item formula-item">
-  <legend>{% if f.ids | length > 1 %}Formula used {{ f.ids | length }} times, first on page {{ f.page }}{% else %}Formula on page {{ f.page }}{% endif %}{% if f.edited %} <span class="badge">Edited</span>{% endif %}</legend>
+{% macro see_page(p) -%}
+<a href="/jobs/{{ job.id }}/source-page/{{ p }}.png" target="_blank" rel="noopener">See page {{ p }} as printed<span class="visually-hidden"> (opens in a new tab)</span></a>
+{%- endmacro %}
+{% macro edit_box(i, latex) -%}
+<details class="formula-edit">
+  <summary>Edit<span class="visually-hidden"> the LaTeX of this formula</span></summary>
+  <p class="hint">For people who know LaTeX. The formula is used only if your LaTeX matches the printed characters.</p>
+  <label for="latex_{{ i }}">LaTeX</label>
+  <textarea id="latex_{{ i }}" name="latex_{{ i }}" rows="2" class="mono" spellcheck="false">{{ latex }}</textarea>
+  <button type="submit" class="button button-outline" name="do" value="edit:{{ i }}">Save Edit</button>
+</details>
+{%- endmacro %}
+{% macro formula_row(f, i, flagged) -%}
+<fieldset class="review-item formula-item" id="row-{{ i }}">
+  <legend>{% if f.ids | length > 1 %}Formula used {{ f.ids | length }} times, first on page {{ f.page }}{% else %}Formula on page {{ f.page }}{% endif %}{% if f.state == 'checked' %} <span class="badge badge-ready">Checked</span>{% elif f.edited or f.pending_edit %} <span class="badge">Edited</span>{% endif %}</legend>
   <input type="hidden" name="fid_{{ i }}" value="{{ f.ids | join(',') }}">
   <dl class="formula-facts">
-    <dt>Printed characters</dt><dd class="mono">{{ f.orig_text }} <a href="/jobs/{{ job.id }}/source-page/{{ f.page }}.png" target="_blank" rel="noopener">See page {{ f.page }} as printed<span class="visually-hidden"> (opens in a new tab)</span></a></dd>
+    <dt>Printed characters</dt><dd><span class="mono">{{ f.orig_text }}</span> {{ see_page(f.page) }}</dd>
     <dt>Shown as math</dt><dd class="formula-math">{{ f.mathml | safe }}</dd>
     <dt>Spoken text</dt><dd>{{ f.speech }}</dd>
-    {% if f.check %}<dt>Worth a look</dt><dd>{% for c in f.check %}{{ check_words[c] }}{% if not loop.last %} {% endif %}{% endfor %}</dd>{% endif %}
+    {% if flagged and f.check %}<dt>Worth a look</dt><dd>{% for c in f.check %}{{ check_words[c] }}{% if not loop.last %} {% endif %}{% endfor %}</dd>{% endif %}
   </dl>
-  <label for="latex_{{ i }}">LaTeX</label>
-  <textarea id="latex_{{ i }}" name="latex_{{ i }}" rows="1" class="mono" spellcheck="false">{{ f.latex }}</textarea>
+  {% if f.state == 'text' %}
+  <p class="formula-note">You chose to leave this as styled text. It changes when you rebuild the document.</p>
+  <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="math:{{ i }}">Use as Math Again</button></div>
+  {% else %}
+  {% if f.pending_edit %}<p class="formula-note">Your edit is saved. It changes the document when you rebuild it.</p>{% endif %}
+  <div class="actions-inline">
+    {% if flagged %}<button type="submit" class="button" name="do" value="right:{{ i }}">Looks Right</button>{% endif %}
+    <button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Text</button>
+  </div>
+  {{ edit_box(i, f.edit_latex) }}
+  {% endif %}
 </fieldset>
+{%- endmacro %}
+{% macro rebuild_panel() -%}
+{% if pending %}
+<div class="panel formula-pending">
+  <p>You have {{ pending }} change{{ '' if pending == 1 else 's' }} that {{ 'isn\'t' if pending == 1 else 'aren\'t' }} in the document yet.</p>
+  <button type="submit" class="button" name="do" value="rebuild">Rebuild the Document</button>
+</div>
+{% endif %}
 {%- endmacro %}
 {% block content %}
 <h1>Check Formulas: {{ job.original_name }}</h1>
@@ -22,39 +51,46 @@
 {% elif not math.counts %}
 <p>This document has no formulas read as math.{% if math.error %} Math reading didn't finish: {{ math.error }}{% endif %}</p>
 {% else %}
-<p>The tool read the formulas with a math-reading model, then compared every formula with the page, character by character. A formula is used only when its letters, digits, and symbols are exactly the ones printed, and its raised and lowered characters sit where they are printed. The rest stay as styled text, just as before.</p>
-<p class="summary-line">{{ math.counts.used }} formula{{ '' if math.counts.used == 1 else 's' }} read as math; {{ math.counts.not_matched + math.counts.not_converted }} left as styled text.</p>
-<p>Checking is optional. The match can't prove two things, so formulas with them are listed first: the letter style (script, double-struck, bold, or fraktur), and where accents, fraction parts, and roots sit. To fix one, edit its LaTeX and save. The document is rebuilt, and the formula is used only if it still matches the page.</p>
+{% if notice %}<p class="panel" role="status">{{ notice }}</p>{% endif %}
+<p class="summary-line">{{ math.counts.used }} formula{{ '' if math.counts.used == 1 else 's' }} read as math; {{ math.counts.not_matched + math.counts.not_converted + (math.counts.kept_as_text or 0) }} left as styled text.</p>
+<p>Checking is optional. Every formula was compared with the page, character by character, and is used only when its characters are exactly the ones printed. A few things can't be compared that way, so those formulas are listed first. For each one, choose <strong>Looks Right</strong> or <strong>Leave as Text</strong>. Leaving one as text gives readers the printed characters, just as before.</p>
 
-<form method="post" action="/jobs/{{ job.id }}/formulas" class="stack" novalidate>
+<form method="post" action="/jobs/{{ job.id }}/formulas" novalidate>
   {{ csrf_field(csrf) }}
-  <input type="hidden" name="count" value="{{ count }}">
   <input type="hidden" name="start" value="{{ start }}">
+  {{ rebuild_panel() }}
   {% if start == 0 %}
-  <h2>Worth a Look ({{ flagged | length }})</h2>
-  {% for f in flagged %}{{ formula_row(f, loop.index0) }}{% else %}<p>None: every formula matched in full.</p>{% endfor %}
+  <h2 id="worth">Worth a Look ({{ flagged | length }})</h2>
+  {% for f in flagged %}{{ formula_row(f, 'w' ~ loop.index0, true) }}{% else %}<p>None left to look at.</p>{% endfor %}
   {% endif %}
   {% if total %}<h2>Other Formulas ({{ start + 1 }} to {{ start + page_rows | length }} of {{ total }})</h2>{% endif %}
-  {% for f in page_rows %}{{ formula_row(f, flagged_shown + loop.index0) }}{% endfor %}
+  {% for f in page_rows %}{{ formula_row(f, 'o' ~ loop.index0, false) }}{% endfor %}
   {% if total > per_page %}<nav aria-label="More formulas" class="pager">
     {% if start > 0 %}<a href="/jobs/{{ job.id }}/formulas?start={{ [start - per_page, 0] | max }}">Previous {{ per_page }}</a>{% endif %}
     {% if start + per_page < total %}<a href="/jobs/{{ job.id }}/formulas?start={{ start + per_page }}">Next {{ per_page }}</a>{% endif %}
   </nav>{% endif %}
   {% if start == 0 and unmatched %}
   <h2>Left as Styled Text ({{ unmatched | length }})</h2>
-  <p>These didn't match the printed characters, so readers get the text as it was. Often the model misread an accent or a script. If you can see what it should be, correct the LaTeX.</p>
+  <p>Readers get these as printed. Most didn't match the printed characters, often because the model misread an accent or a letter style.</p>
   {% for u in unmatched %}
-  {% set i = flagged_shown + page_rows | length + loop.index0 %}
-  <fieldset class="review-item formula-item">
-    <legend>Formula on page {{ u.page }}</legend>
+  {% set i = 'u' ~ loop.index0 %}
+  <fieldset class="review-item formula-item" id="row-{{ i }}">
+    <legend>Formula on page {{ u.page }}{% if u.pending_edit %} <span class="badge">Edited</span>{% endif %}</legend>
     <input type="hidden" name="fid_{{ i }}" value="{{ u.id }}">
-    <p>Why it stayed as text: {{ u.why }}. <a href="/jobs/{{ job.id }}/source-page/{{ u.page }}.png" target="_blank" rel="noopener">See page {{ u.page }} as printed<span class="visually-hidden"> (opens in a new tab)</span></a></p>
-    <label for="latex_{{ i }}">LaTeX</label>
-    <textarea id="latex_{{ i }}" name="latex_{{ i }}" rows="1" class="mono" spellcheck="false">{{ u.latex }}</textarea>
+    <p>{% if u.kept %}You chose to leave this as styled text{% if u.orig_text %}: <span class="mono">{{ u.orig_text }}</span>{% endif %}.{% else %}Why it stayed as text: {{ u.why }}.{% endif %} {{ see_page(u.page) }}</p>
+    {% if u.back_to_math %}
+    <p class="formula-note">It will be read as math again when you rebuild the document, if it still matches the page.</p>
+    <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Text</button></div>
+    {% elif u.kept %}
+    <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="math:{{ i }}">Use as Math Again</button></div>
+    {% else %}
+    {% if u.pending_edit %}<p class="formula-note">Your edit is saved. It changes the document when you rebuild it.</p>{% endif %}
+    {{ edit_box(i, u.edit_latex) }}
+    {% endif %}
   </fieldset>
   {% endfor %}
   {% endif %}
-  <div class="actions-inline"><button type="submit" class="button">Save and rebuild</button></div>
+  {{ rebuild_panel() }}
 </form>
 {% endif %}
 {% endblock %}

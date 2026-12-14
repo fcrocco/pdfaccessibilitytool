@@ -60,7 +60,8 @@ then the text is replaced by a placeholder; the renderer writes MathML with the 
 `<Formula>` with `/Alt` (PDF). Unmatched formulas stay as styled text and are listed on the Check Formulas page.
 What the match can't prove is flagged there: letter style (`mathvariant`) and the layout of accents, fractions,
 and roots. The reading is saved as `<name>_math.json`; a rebuild reuses it with the reviewer's LaTeX edits
-(`--math`), so the program doesn't run again. Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
+and the formulas they chose to leave as text (`edits`, `keep_text`; `--math`), so the program doesn't run again.
+A formula left as text is still found on the page, so the formulas after it keep their places. Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
 
 ## LMS checker rules (added after a Panorama run)
 

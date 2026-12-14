@@ -407,12 +407,15 @@ def _compact(mathml: str) -> str:
     return re.sub(r'\s(?:href|style|class|id|on\w+|xlink:href|src)="[^"]*"', "", m)
 
 
-def apply(doc, pages_md: dict, edits: dict | None = None) -> dict:
+def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dict:
     """Put proven formulas into the document's paragraphs, list items, and headings.
     pages_md: {page: markdown} from the program (page 0 = unknown page, matched across the whole document).
     edits: {formula id: LaTeX} typed by a reviewer (checked the same way).
+    keep_text: formula ids a reviewer chose to leave as styled text (found, so later formulas stay in step,
+    but not replaced).
     Sets doc.math = {id: {...}}. Returns counts for the report."""
     edits = edits or {}
+    keep_text = set(keep_text or ())
     formulas = []                     # (page, n, latex)
     for page in sorted(pages_md):
         for n, latex in enumerate(inline_formulas(pages_md[page])):
@@ -495,6 +498,15 @@ def apply(doc, pages_md: dict, edits: dict | None = None) -> dict:
         i, (a, bnd, notes) = hit
         st = streams[i]
         res = cut(st, a, bnd, mid)
+        if fid in keep_text:
+            ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si else 0
+            if ahead < 2500:
+                cursor[page] = (i, bnd)
+            counts["kept_as_text"] = counts.get("kept_as_text", 0) + 1
+            unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
+                              "why": "you chose to leave it as styled text", "kept": True,
+                              "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", res[1])) if res else ""})
+            continue
         if not res:
             counts["not_matched"] += 1
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
