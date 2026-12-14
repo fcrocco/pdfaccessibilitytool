@@ -61,7 +61,9 @@ then the text is replaced by a placeholder; the renderer writes MathML with the 
 What the match can't prove is flagged there: letter style (`mathvariant`) and the layout of accents, fractions,
 and roots. The reading is saved as `<name>_math.json`; a rebuild reuses it with the reviewer's LaTeX edits
 and the formulas they chose to leave as text (`edits`, `keep_text`; `--math`), so the program doesn't run again.
-A formula left as text is still found on the page, so the formulas after it keep their places. Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
+A formula left as text is still found on the page, so the formulas after it keep their places. A fresh reading is also saved
+under the PDF's fingerprint in `MATH_CACHE_DIR` (`math_reader.fingerprint`, `cache_get`, `cache_put`), so a new
+upload of the same file doesn't run the program again. Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
 
 ## LMS checker rules (added after a Panorama run)
 

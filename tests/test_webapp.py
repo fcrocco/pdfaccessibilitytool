@@ -4,6 +4,7 @@ import importlib
 import json
 import os
 import re
+from pathlib import Path
 
 import pytest
 
@@ -323,8 +324,10 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     home = client.get("/").text
     assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0] and "reads the formulas" in home
 
+    points = make_math_pdf(str(pdfdir / "points.pdf"))     # one file, uploaded several times
+
     def run(**extra):
-        jid = upload(client, make_math_pdf(str(pdfdir / "points.pdf")), **extra).headers["location"].split("/jobs/")[1].split("?")[0]
+        jid = upload(client, points, **extra).headers["location"].split("/jobs/")[1].split("?")[0]
         while (j := webapp.db.claim_next()) not in (jid, None):      # set aside jobs other tests left waiting
             webapp.db.update(j, status="failed")
         assert j == jid
@@ -374,5 +377,16 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     assert webapp.jobs.load_review(job_id)["math_checked"] == ["1.0"] and webapp.db.get(job_id)["status"] != "queued"
     fp = client.get(r.headers["location"]).text
     assert "Worth a Look (0)" in fp and ">Approved<" in fp and "You have" not in fp
+    # the reading was saved under the PDF's fingerprint: a second upload of the same PDF reuses it (the program
+    # fails now, so a fresh reading would show an error), and deleting both documents deletes the saved reading
+    cache = list(Path(webapp.jobs.math_cache_dir()).glob("*.json"))
+    assert len(cache) == 1
+    again = run(ai_allowed="1")
+    m2 = webapp.jobs.load_math(webapp.db.get(again))
+    assert not m2.get("error") and m2["counts"]["read"] == m["counts"]["read"]
+    assert "reused that saved reading" in client.get(f"/jobs/{again}/ai-log").text
+    for jid in (job_id, again):
+        assert client.post(f"/jobs/{jid}/delete", data={"csrf": tok, "confirm": "1"}).status_code == 200
+        assert cache[0].exists() == (jid == job_id)          # kept while the other copy still uses it
     client.post("/settings/math", data={"csrf": tok})
     assert not ms.switched_on()
