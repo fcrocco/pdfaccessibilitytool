@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import html
 import re
+import unicodedata
 from collections import Counter, defaultdict
 
 import pdfplumber
@@ -248,14 +249,17 @@ def build_document(path: str, source_name: str) -> Document:
                 seen.add(norm(L["text"]))
         zone_count.update(seen)
     repeated = {k for k, v in zone_count.items() if v >= max(2, 0.4 * npages)}
-    # bare page numbers: alone on their baseline, at the same height on many pages
+    # bare page numbers: alone on their baseline (or beside only the running header, as in
+    # "2   S. Sun and R. Zhang"), at the same height on many pages
+    def _alone_but_header(L, lines):
+        return not any(M is not L and abs(M["bbox"].y0 - L["bbox"].y0) < 3 and norm(M["text"]) not in repeated
+                       for M in lines)
     num_y = Counter()
     for pno, lines in enumerate(page_lines):
         H = doc[pno].rect.height
         for L in lines:
             if re.fullmatch(r"(page\s*)?\d+(\s*of\s*\d+)?", _clean(L["text"]), re.I) and \
-                    (L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H) and \
-                    not any(M is not L and abs(M["bbox"].y0 - L["bbox"].y0) < 3 for M in lines):
+                    (L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H) and _alone_but_header(L, lines):
                 num_y[round(L["bbox"].y0 / 4)] += 1
     folio_y = {y for y, c in num_y.items() if c >= max(2, 0.4 * npages)}
     artifacts = 0
@@ -266,7 +270,7 @@ def build_document(path: str, source_name: str) -> Document:
             inzone = L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H
             edge = L["bbox"].y1 < 0.07 * H or L["bbox"].y0 > 0.92 * H
             nl = norm(L["text"])
-            alone = not any(M is not L and abs(M["bbox"].y0 - L["bbox"].y0) < 3 for M in lines)
+            alone = _alone_but_header(L, lines)
             is_num = re.fullmatch(r"(page\s*)?[#\s]+(\s*of\s*#+)?", nl) is not None
             if inzone and is_num:
                 # a bare number is a page number only when it stands alone on its line
@@ -554,6 +558,7 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _label_value_groups(blocks)
     blocks = _toc_tables(blocks)
     blocks = _drop_toc_leaders(blocks)
+    blocks = _strip_controls(blocks)
     if counters_glob["symbols"]:
         notes.append(f"Repaired {counters_glob['symbols']} math/symbol glyphs that the PDF mapped to the wrong characters "
                      "(e.g., ‘ð’→‘(’, ‘¼’→‘=’, ‘b’→‘β’, ‘C@O’→‘C=O’).")
@@ -1192,9 +1197,42 @@ def _toc_tables(blocks):
             out.extend(between)
             continue
         if title:
-            out.append(Block("para", text=title, html=html.escape(title), page=b.page))
+            out.append(Block("heading", text=title, html=html.escape(title), page=b.page, level=0))
         out.append(Block("toc", items=_by_page(entries), page=b.page))
+    # the title ("Contents") is a heading at the level of the document's first section heading, so it never
+    # comes before a higher level (checkers fail an H2 before the first H1)
+    top = min((x.level for x in out if x.kind == "heading" and x.level), default=1)
+    for x in out:
+        if x.kind == "heading" and x.level == 0:
+            x.level = top
     return out
+
+
+_CONTROLS = re.compile(r"[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _strip_controls(blocks):
+    """Math fonts often map the pieces of big brackets and radicals to control characters (\\x02, \\x03, …).
+    They print as part of a drawn symbol, are not text, and a screen reader may read them as "control" or
+    garbage. They are taken out of every block's text. (\\x00 is kept: the tool marks inline icons with it.)"""
+    def fix(v):
+        if isinstance(v, str):
+            return _CONTROLS.sub("", v)
+        if isinstance(v, list):
+            return [fix(x) for x in v]
+        if isinstance(v, tuple):
+            return tuple(fix(x) for x in v)
+        return v
+    for b in blocks:
+        for f in ("text", "html", "caption", "alt"):
+            v = getattr(b, f, None)
+            if isinstance(v, str) and _CONTROLS.search(v):
+                setattr(b, f, _CONTROLS.sub("", v))
+        b.items = fix(b.items)
+        b.rows = fix(b.rows)
+        if getattr(b, "caption_html", None):
+            b.caption_html = _CONTROLS.sub("", b.caption_html)
+    return blocks
 
 
 def _by_page(entries):
@@ -1608,7 +1646,8 @@ def _toc_headings(blocks, toc):
     """Use the PDF's own bookmark outline as the authority for section headings."""
     if not toc:
         return blocks
-    key = lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower())
+    # NFKC turns math letters (𝐶, 𝑆) into plain ones, so "4.1. … 𝐶2, 𝛼-Kähler" matches the outline's "C2,α-Kähler"
+    key = lambda t: re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", t or "").lower())
     tk = {key(t): lvl for lvl, t, _ in toc if key(t)}
     seen_levels = {}
     i = 0
