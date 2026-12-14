@@ -63,6 +63,20 @@ The renderer now prevents what YuJa Panorama flagged on the syllabus and SAP out
 - documents with six or more sections get a Contents list. (The tool doesn't split documents into parts or flag
   their length: a reading's length can't change without changing the author's text.)
 
+## PDF/UA rules (added after a PAC run)
+
+PAC (axes4, Matterhorn Protocol) on the journal article reported what WeasyPrint leaves out; `render._fix_tags` now adds it
+after the PDF is written (no text or page content changes):
+- table headers: every header gets an ID in the ID tree and a Scope (Column in THead, Row in the body), and every cell,
+  row labels included, lists all headers above it in all of its columns and to its left. WeasyPrint linked only data cells,
+  only to a spanning header's first column, and wrote IDs with no ID tree ("Table header cell has no associated subcells");
+- bare Spans straight inside Caption, Div, NonStruct, or Part (caption lines, "Image description", equation numbers) are
+  put in a P ("Possibly inappropriate use of a Span");
+- Figures and Formulas on their own line get Placement Block ("Possibly inappropriate use of a Figure/Formula");
+  pictures inside a paragraph stay inline.
+The five samples pass PDF/UA-1 in veraPDF (`org.verapdf.apps:greenfield-apps` from Maven Central,
+`java -cp greenfield-apps-<v>.jar org.verapdf.apps.GreenfieldCliWrapper -f ua1 out.pdf`).
+
 ## Scanned-page handling (added with the Shirky and Swift samples)
 
 - Pages scanned sideways are turned upright (the rotation whose OCR reads as real words wins), and tilted photocopies are straightened before OCR.
