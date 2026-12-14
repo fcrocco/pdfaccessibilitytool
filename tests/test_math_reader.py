@@ -164,3 +164,27 @@ def test_reviewer_can_leave_a_formula_as_text():
     assert doc.blocks[0].html.startswith("Let <em>𝑥</em><sub>1</sub> and ")
     kept = doc.math_unmatched[0]
     assert kept["kept"] and kept["id"] == "1.0" and kept["orig_text"] == "𝑥1"
+
+
+@needs_node
+def test_same_pdf_uploaded_again_reuses_the_saved_reading(tmp_path, fake_marker, monkeypatch):
+    from pdfa11y.pipeline import remediate
+    monkeypatch.setenv("MATH_CACHE_DIR", str(tmp_path / "cache"))
+    pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
+    r1 = remediate(pdf, str(tmp_path / "a"), name="n", ai=False)
+    assert r1["math"]["reading"]["this_run"] and len(list((tmp_path / "cache").glob("*.json"))) == 1
+    # a new upload of the same file: the program isn't run again (it would fail now), and the result is the same
+    fake_marker.write_text("#!/bin/sh\nexit 3\n")
+    r2 = remediate(pdf, str(tmp_path / "b"), name="n", ai=False)
+    assert not r2["math"].get("error") and r2["math"]["counts"] == r1["math"]["counts"]
+    assert not r2["math"]["reading"]["this_run"] and r2["math"]["reading"]["reused"]
+    log = json.load(open(tmp_path / "b" / "n_ai_log.json"))["math_reading"]
+    assert log["reused_saved"] and not log["this_run"]
+    m = json.load(open(tmp_path / "b" / "n_math.json"))
+    assert m["fingerprint"] == json.load(open(tmp_path / "a" / "n_math.json"))["fingerprint"]
+    assert open(tmp_path / "b" / "n_math.json").read(300).find('"fingerprint"') >= 0
+    # a different file is read afresh
+    other = tmp_path / "other.pdf"
+    other.write_bytes(open(pdf, "rb").read() + b"\n% different\n")
+    r3 = remediate(str(other), str(tmp_path / "c"), name="n", ai=False)
+    assert r3["math"].get("error")

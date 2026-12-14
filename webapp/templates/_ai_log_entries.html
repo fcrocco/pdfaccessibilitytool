@@ -8,7 +8,7 @@
 {% endif %}
 {% for n, log in runs %}{% if log.math_reading %}{% set m = log.math_reading %}
 <p>Run {{ n }}: math reading by {{ m.model }}, on {{ m.where }}. Nothing was sent anywhere.
-{% if m.this_run %}It read the {{ m.pages }} page{{ '' if m.pages == 1 else 's' }} with math as images, in {{ m.seconds | round | int }} seconds.{% else %}It reused the earlier reading of this document, with any formula corrections from the review.{% endif %}
+{% if m.this_run %}It read the {{ m.pages }} page{{ '' if m.pages == 1 else 's' }} with math as images, in {{ m.seconds | round | int }} seconds.{% elif m.reused_saved %}This PDF had been read before, so it reused that saved reading instead of reading the pages again.{% else %}It reused the earlier reading of this document, with any formula corrections from the review.{% endif %}
 {% if m.counts %}{{ m.counts.used }} formula{{ '' if m.counts.used == 1 else 's' }} matched the printed page and became math; {{ m.counts.not_matched + m.counts.not_converted }} stayed as styled text.{% endif %}{% if m.error %} It didn't finish: {{ m.error }}{% endif %}</p>
 {% endif %}{% endfor %}
 {% for n, log in runs %}{% if log.requests %}

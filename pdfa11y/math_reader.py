@@ -139,6 +139,53 @@ def run_marker(pdf_path: str, pages: list[int], workdir: str, log: list) -> dict
     return split_pages(md)
 
 
+# ---------------------------------------------------------------- saved readings (same PDF uploaded again)
+
+CACHE_VERSION = 1
+
+
+def fingerprint(pdf_path: str, pages: list[int]) -> str:
+    """Same file, same pages, same program and settings -> same reading. The file's own bytes are hashed."""
+    import hashlib
+    h = hashlib.sha256()
+    with open(pdf_path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    h.update(json.dumps([CACHE_VERSION, pages, os.path.basename(os.environ.get("MATH_READER_CMD", "")),
+                         os.environ.get("MATH_READER_ARGS", "")]).encode())
+    return h.hexdigest()
+
+
+def _cache_file(key: str) -> str | None:
+    d = os.environ.get("MATH_CACHE_DIR", "").strip()
+    if not d or not re.fullmatch(r"[0-9a-f]{64}", key or ""):
+        return None
+    return os.path.join(d, key + ".json")
+
+
+def cache_get(key: str) -> dict | None:
+    """An earlier reading of the same PDF: {"pages": {page: markdown}, "seconds": ...}, or None."""
+    p = _cache_file(key)
+    try:
+        with open(p, encoding="utf-8") as f:
+            got = json.load(f)
+        os.utime(p)                    # kept as long as it is used (deleted after the retention period otherwise)
+        return got if got.get("pages") else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def cache_put(key: str, pages_md: dict, seconds: float) -> None:
+    p = _cache_file(key)
+    if not p or not pages_md:
+        return
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"pages": {str(k): v for k, v in pages_md.items()}, "seconds": seconds}, f, ensure_ascii=False)
+    os.replace(tmp, p)
+
+
 INLINE_RE = re.compile(r"(?<![\\$])\$(?!\$)\s*(.+?)\s*(?<![\\$])\$(?!\$)", re.S)
 
 

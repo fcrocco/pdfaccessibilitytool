@@ -8,6 +8,7 @@ data/jobs/<id>/
   runs/<n>/run.log      what the engine printed (for troubleshooting)
 """
 from __future__ import annotations
+import glob
 import hashlib
 import json
 import os
@@ -269,5 +270,45 @@ def outputs(job) -> dict:
     return out
 
 
+def math_cache_dir() -> str:
+    """Saved formula readings by PDF fingerprint, so an upload of the same PDF doesn't read it again."""
+    return os.path.join(settings.data_dir, "math_cache")
+
+
+def _math_fingerprints(jdir: str) -> set:
+    """The PDF fingerprints a job's math readings were saved under (read from the top of each file)."""
+    out = set()
+    for p in glob.glob(os.path.join(jdir, "runs", "*", "*_math.json")):
+        try:
+            with open(p, encoding="utf-8") as f:
+                m = re.search(r'"fingerprint":\s*"([0-9a-f]{64})"', f.read(300))
+        except OSError:
+            continue
+        if m:
+            out.add(m.group(1))
+    return out
+
+
 def remove(job_id):
+    """Delete a document's files. Its saved formula reading goes too, unless another document is the same PDF."""
+    mine = _math_fingerprints(job_dir(job_id))
     shutil.rmtree(job_dir(job_id), ignore_errors=True)
+    if mine:
+        others = set()
+        for d in glob.glob(os.path.join(settings.jobs_dir, "*")):
+            others |= _math_fingerprints(d)
+        for key in mine - others:
+            try:
+                os.remove(os.path.join(math_cache_dir(), key + ".json"))
+            except OSError:
+                pass
+
+
+def prune_math_cache(cutoff: float) -> None:
+    """Saved formula readings not used since the retention cutoff are deleted, like the documents."""
+    for p in glob.glob(os.path.join(math_cache_dir(), "*.json")):
+        try:
+            if os.path.getmtime(p) < cutoff:
+                os.remove(p)
+        except OSError:
+            pass

@@ -207,6 +207,11 @@ stays as styled text. The final check (`allowed_changes.py`) also refuses any Ma
 than the original. Speech comes from MathJax and Speech Rule Engine (`tools/math_speech.js`, `npm install` in
 `tools/`), with fixes for math papers (Ω is "Omega", not "ohms"; ∧ is "wedge", not "and").
 
+Saved readings: each reading is kept in `DATA_DIR/math_cache/`, named by a fingerprint (SHA-256) of the PDF's
+bytes, the pages read, and the program's settings. Another upload of the exact same PDF reuses it, so a long math
+article takes seconds instead of many minutes. A saved reading is deleted with the last document that used it,
+or after `RETENTION_DAYS` without use.
+
 License: Marker's code is Apache 2.0, but its model weights use a modified OpenRAIL-M license: free for research,
 personal use, and organizations under $5M in funding or revenue; other use needs a license from Datalab. Check
 with your legal or IT office before turning it on for course materials.

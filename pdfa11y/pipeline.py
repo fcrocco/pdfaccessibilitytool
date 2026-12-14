@@ -210,15 +210,26 @@ def read_math(src, doc, outdir, name, math_json, scanned) -> dict | None:
     prev = json.load(open(math_json)) if math_json and os.path.exists(math_json) else {}
     if scanned or not math_reader.enabled():
         return None
-    info = {"engine": prev.get("engine", "marker"), "pages": prev.get("pages") or {}, "edits": prev.get("edits") or {},
+    # "fingerprint" first: the web app reads it from the top of the file when a document is deleted
+    info = {"fingerprint": prev.get("fingerprint", ""),
+            "engine": prev.get("engine", "marker"), "pages": prev.get("pages") or {}, "edits": prev.get("edits") or {},
             "keep_text": prev.get("keep_text") or [], "log": prev.get("log") or []}
     ran_now = not info["pages"]
     if not info["pages"]:
         try:
             pages = math_reader.pages_with_math(src)
             if pages:
-                md = math_reader.run_marker(src, pages, os.path.join(outdir, "math_reader"), info["log"])
-                info["pages"] = {str(k): v for k, v in md.items()}
+                info["fingerprint"] = key = math_reader.fingerprint(src, pages)
+                saved = math_reader.cache_get(key)
+                if saved:                            # the same PDF was read before: no need to read it again
+                    ran_now = False
+                    info["pages"] = saved["pages"]
+                    info["log"].append({"program": os.path.basename(os.environ.get("MATH_READER_CMD", "")),
+                                        "pages": len(pages), "seconds": 0, "ok": True, "reused": True})
+                else:
+                    md = math_reader.run_marker(src, pages, os.path.join(outdir, "math_reader"), info["log"])
+                    info["pages"] = {str(k): v for k, v in md.items()}
+                    math_reader.cache_put(key, md, info["log"][-1].get("seconds", 0))
         except Exception as e:                       # noqa: BLE001 - reported, the document still goes on
             info["error"] = str(e)[:500]
             doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + str(e)[:200])
@@ -303,6 +314,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         r = math_info["reading"]
         log["math_reading"] = {"model": "Marker with the Surya formula model", "where": "this server",
                                "pages": r.get("pages"), "seconds": r.get("seconds"), "this_run": r.get("this_run"),
+                               "reused_saved": bool(r.get("reused")) and not r.get("this_run"),
                                "counts": math_info.get("counts"), "error": math_info.get("error")}
         with open(p, "w") as f:
             json.dump(log, f, indent=1)
