@@ -610,6 +610,10 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         t = l[4]
         if i in art:
             cats["page header/footer/number (artifact)"] += len(tokens(t)); continue
+        t0 = re.sub(r"[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]", "", t)          # math-font control codes: not text
+        if t0 != t:
+            cats["control characters from math fonts (not text)"] += 1
+            t = t0
         t2 = re.sub(r"(?:\s*\.\s*){4,}", " ", t)                       # dot leaders
         if t2 != t:
             cats["dot leaders (layout)"] += 1

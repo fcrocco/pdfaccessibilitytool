@@ -742,3 +742,21 @@ def test_page_number_on_the_running_header_line_is_an_artifact(tmp_path):
     texts = [b.text.strip() for b in doc.blocks if b.kind == "para"]
     assert not [t for t in texts if t.isdigit()], texts
     assert any("Body text of page 3" in t for t in texts)
+
+
+def test_run_in_section_title_becomes_its_own_heading():
+    """Math article: "4.1.1. Kähler metrics on 𝑆1-bundles away from P For 𝑇≫1, we define …" was one paragraph."""
+    from pdfa11y.extract_digital import _toc_headings
+    from pdfa11y.model import Block
+    toc = [[1, "4 Neck", 56], [2, "4.1 Construction of a family of C2,α-Kähler structures", 57],
+           [3, "4.1.1 Kähler metrics on S1-bundles away from P", 57]]
+    blocks = [Block("para", text="4.1. Construction of a family of 𝐶2, 𝛼-Kähler structures", page=57),
+              Block("para", text="4.1.1. Kähler metrics on 𝑆1-bundles away from P For 𝑇≫1, we define",
+                    html="<strong>4.1.1. Kähler metrics on <em>𝑆</em>1-bundles away from P</strong> For "
+                         "<em>𝑇</em>≫1, we define", page=57)]
+    out = _toc_headings(blocks, toc)
+    assert [(b.kind, b.level, b.text) for b in out] == [
+        ("heading", 2, "4.1. Construction of a family of 𝐶2, 𝛼-Kähler structures"),
+        ("heading", 3, "4.1.1. Kähler metrics on 𝑆1-bundles away from P"),
+        ("para", 0, "For 𝑇≫1, we define")]
+    assert out[2].html == "For <em>𝑇</em>≫1, we define"
