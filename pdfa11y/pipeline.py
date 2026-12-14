@@ -202,8 +202,48 @@ def gather_images(doc, icons: dict, ocr: bool = False):
     return images, contexts, kinds
 
 
+def read_math(src, doc, outdir, name, math_json, scanned) -> dict | None:
+    """Run the math-reading step when the admin has switched it on (or reuse an earlier reading of the same
+    document from math_json, with any reviewer edits). Writes <name>_math.json for the review screen and the
+    next rebuild. A failure leaves the formulas as styled text and is reported; it never stops the document."""
+    from . import math_reader
+    prev = json.load(open(math_json)) if math_json and os.path.exists(math_json) else {}
+    if scanned or not math_reader.enabled():
+        return None
+    info = {"engine": prev.get("engine", "marker"), "pages": prev.get("pages") or {}, "edits": prev.get("edits") or {},
+            "log": prev.get("log") or []}
+    if not info["pages"]:
+        try:
+            pages = math_reader.pages_with_math(src)
+            if pages:
+                md = math_reader.run_marker(src, pages, os.path.join(outdir, "math_reader"), info["log"])
+                info["pages"] = {str(k): v for k, v in md.items()}
+        except Exception as e:                       # noqa: BLE001 - reported, the document still goes on
+            info["error"] = str(e)[:500]
+            doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + str(e)[:200])
+    if info["pages"]:
+        try:
+            counts = math_reader.apply(doc, {int(k): v for k, v in info["pages"].items()}, info["edits"])
+        except Exception as e:                       # noqa: BLE001
+            info["error"] = str(e)[:500]
+            counts = None
+        if counts:
+            info["counts"] = counts
+            info["formulas"] = [{k: f[k] for k in ("id", "page", "latex", "read_latex", "speech", "orig_text",
+                                                   "mathml", "edited", "check")} for f in doc.math.values()]
+            info["unmatched"] = doc.math_unmatched
+            if counts["used"]:
+                doc.notes.append(f"Read {counts['used']} inline formulas as math (MathML in the HTML, Formula tags "
+                                 f"with spoken text in the PDF). {counts['not_matched']} didn't match the printed "
+                                 "characters exactly and stay as styled text.")
+    with open(os.path.join(outdir, f"{name}_math.json"), "w") as f:
+        json.dump(info, f, indent=1, ensure_ascii=False)
+    return {k: info.get(k) for k in ("counts", "error")}
+
+
 def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | None = None,
-              fixes_json: str | None = None, ai: bool = True, notice: bool = False) -> dict:
+              fixes_json: str | None = None, ai: bool = True, notice: bool = False,
+              math_json: str | None = None) -> dict:
     """ai=False keeps the document entirely on this server: no image or text is sent to any AI model,
     and images without reviewed alt text get a placeholder that a person must fill in."""
     os.makedirs(outdir, exist_ok=True)
@@ -251,6 +291,9 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         json.dump({"ai_allowed": ai, "provider": provider.name, "model": getattr(provider, "model", ""),
                    "requests": ai_log}, f, indent=1)
 
+    # ---- math reading (admin switch): inline formulas proven against the page become MathML / Formula tags
+    math_info = read_math(src, doc, outdir, name, math_json, scanned)
+
     # ---- render
     html_str = render.render_html(doc, alts, icons)
     html_path = os.path.join(outdir, f"{name}_accessible.html")
@@ -263,7 +306,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     # ---- final check: every change is on the itemized list of allowed accessibility changes
     allowed = allowed_changes.check(html_str, doc.dispositions, doc.corrections, scanned, content, notice=doc.notice)
 
-    has_math = any(b.kind == "equation" for b in doc.blocks)
+    has_math = any(b.kind == "equation" for b in doc.blocks) or bool(getattr(doc, "math", None))
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
     render.render_pdf(pdf_html, pdf_path, doc.title)
     pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
@@ -296,6 +339,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "lms": verify.lms_checks(html_str),
         "seconds": round(time.time() - t0, 1),
         "ai": {"allowed": ai, "provider": provider.name, "requests": len(ai_log)},
+        "math": math_info,
         "blocks": {k: sum(1 for b in doc.blocks if b.kind == k) for k in
                    ("heading", "para", "list", "table", "figure", "aside", "toc")},
     }
@@ -323,6 +367,7 @@ if __name__ == "__main__":
     ap.add_argument("--fixes", help="JSON of proofreading corrections {\"misread\": \"correct\"}")
     ap.add_argument("--no-ai", action="store_true", help="never send anything to an AI model for this document")
     ap.add_argument("--notice", action="store_true", help="add the optional fair use cover page")
+    ap.add_argument("--math", help="an earlier <name>_math.json (the math reading, with reviewer edits) to reuse")
     a = ap.parse_args()
-    r = remediate(a.pdf, a.outdir, a.alt, a.name, a.fixes, ai=not a.no_ai, notice=a.notice)
+    r = remediate(a.pdf, a.outdir, a.alt, a.name, a.fixes, ai=not a.no_ai, notice=a.notice, math_json=a.math)
     print(json.dumps({k: r[k] for k in ("name", "title", "blocks", "seconds")}, indent=1))

@@ -1,0 +1,142 @@
+"""Math reading: formulas are used only when they match the printed characters (no copyrighted samples needed)."""
+import json
+import os
+import shutil
+import sys
+
+import pytest
+
+from pdfa11y import math_reader as mr
+from pdfa11y.model import Block, Document
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+needs_node = pytest.mark.skipif(not os.path.isdir(os.path.join(ROOT, "tools", "node_modules", "mathjax-full"))
+                                or not shutil.which("node"), reason="cd tools && npm install")
+
+
+def doc_with(*htmls):
+    blocks = [Block("para", text="", html=h, page=1) for h in htmls]
+    return Document("t", "en", blocks, "t.pdf", "born-digital")
+
+
+def test_markdown_pages_and_inline_formulas():
+    md = "{0}" + "-" * 48 + "\n\nLet $x_1$ be and $$y=1$$ then $\\alpha$.\n\n{2}" + "-" * 48 + "\n\nAlso $z$ here."
+    pages = mr.split_pages(md)
+    assert sorted(pages) == [1, 3]
+    assert mr.inline_formulas(pages[1]) == ["x_1", "\\alpha"]
+    assert mr._ranges([3, 4, 5, 9]) == "2-4,8"
+
+
+@needs_node
+def test_only_formulas_matching_the_page_are_used():
+    doc = doc_with("Let <em>𝑥</em><sub>1</sub> be a point and <em>𝜔</em><sup>2</sup> its weight, with <em>𝑦</em> &gt; 0.")
+    # the model reads x_1 right, misreads the superscript 2 as a subscript, and invents a hat on y
+    md = "Let $x_1$ be a point and $\\omega_2$ its weight, with $\\hat{y} > 0$."
+    counts = mr.apply(doc, {1: md})
+    assert counts["used"] == 1 and counts["not_matched"] == 2
+    f = doc.math[0]
+    assert f["latex"] == "x_1" and f["orig_text"] == "𝑥1" and f["speech"] == "x sub 1"
+    h = doc.blocks[0].html
+    assert "\x00MATH:0\x00" in h and "𝜔" in h and "Let " in h
+
+
+@needs_node
+def test_rendered_copy_keeps_the_text_and_passes_the_checks():
+    from pdfa11y import allowed_changes, render, verify
+    doc = doc_with("The bundle <em>𝐿</em><sub><em>𝑖</em></sub> over <em>𝐷</em> is ample.")
+    mr.apply(doc, {1: "The bundle $L_i$ over $D$ is ample."})
+    out = render.render_html(doc, {}, {})
+    assert '<span class="imath" data-a11y-original="𝐿𝑖"><math alttext="L sub i"' in out
+    assert verify.remediated_text(out).split() == "The bundle 𝐿𝑖 over 𝐷 is ample.".split()
+    ac = allowed_changes.check(out, [], [], False, None)
+    assert ac["ok"] and ac["counts"]["inline_math"] == 2
+    pdf_html = render.render_html(doc, {}, {}, for_pdf=True)
+    assert 'data-formula-alt="L sub i"><em>𝐿</em><sub><em>𝑖</em></sub></span>' in pdf_html
+
+
+@needs_node
+def test_a_math_that_shows_other_characters_is_refused_by_the_final_check():
+    from pdfa11y import allowed_changes
+    bad = ('<p>Let <span class="imath" data-a11y-original="𝑥1"><math><msub><mi>x</mi><mn>2</mn></msub></math></span>.</p>')
+    ac = allowed_changes.check(f"<html><body><main>{bad}</main></body></html>", [], [], False, None)
+    assert not ac["ok"]
+
+
+@needs_node
+def test_speech_fixes():
+    out = mr.convert(["\\Omega_t \\wedge \\pi_t^*\\Omega_D", "\\Delta", "\\operatorname{Diam}_{\\omega}(X_t)"])
+    s = [o["speech"] for o in out]
+    assert "ohms" not in s[0] and "wedge" in s[0] and "star" in s[0] and "asterisk" not in s[0]
+    assert s[1] == "Delta"
+    assert "Diam sub omega of open paren" in s[2]
+
+
+def make_math_pdf(path):
+    """One line with an italic x and a lowered 1 (x₁), as LaTeX output prints it."""
+    import pymupdf
+    d = pymupdf.open()
+    p = d.new_page()
+    p.insert_text((72, 80), "Notes on Points", fontsize=20)
+    p.insert_text((72, 120), "Let", fontsize=11, fontname="helv")
+    p.insert_text((92, 120), "x", fontsize=11, fontname="Times-Italic")
+    p.insert_text((97.5, 123), "1", fontsize=7, fontname="Times-Roman")
+    p.insert_text((104, 120), "be a point on the line, and let", fontsize=11, fontname="helv")
+    p.insert_text((260, 120), "y", fontsize=11, fontname="Times-Italic")
+    p.insert_text((268, 120), "be its height.", fontsize=11, fontname="helv")
+    d.set_metadata({"title": "Notes on Points"})
+    d.save(path)
+    return path
+
+
+FAKE_MARKER = """import sys, os
+out = sys.argv[sys.argv.index("--output_dir") + 1]
+os.makedirs(os.path.join(out, "doc"), exist_ok=True)
+open(os.path.join(out, "doc", "doc.md"), "w").write(
+    "{0}" + "-" * 48 + "\\n\\n# Notes on Points\\n\\nLet $x_1$ be a point on the line, and let $y$ be its height.\\n")
+"""
+
+
+@pytest.fixture()
+def fake_marker(tmp_path, monkeypatch):
+    prog = tmp_path / "marker_single"
+    prog.write_text(f"#!{sys.executable}\n" + FAKE_MARKER)
+    prog.chmod(0o755)
+    monkeypatch.setenv("MATH_READER", "marker")
+    monkeypatch.setenv("MATH_READER_CMD", str(prog))
+    # base-14 test fonts aren't math fonts, so say which page has math
+    monkeypatch.setattr(mr, "pages_with_math", lambda path: [1])
+    return prog
+
+
+@needs_node
+def test_pipeline_end_to_end(tmp_path, fake_marker):
+    import pikepdf
+    from pdfa11y.pipeline import remediate
+    pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
+    r = remediate(pdf, str(tmp_path / "out"), name="n", ai=False)
+    # y is used; x_1 isn't: the tool's reading of this page has the 1 on the line, not lowered
+    assert r["math"]["counts"]["used"] == 1 and r["math"]["counts"]["not_matched"] == 1
+    assert r["content_check"]["identical"] and r["pdf_text_check"]["identical"]
+    assert r["allowed_changes_check"]["ok"]
+    html = open(r["outputs"]["html"]).read()
+    assert '<span class="imath" data-a11y-original="y"><math alttext="y"' in html
+    with pikepdf.open(r["outputs"]["pdf"]) as p:
+        alts = [str(o.get("/Alt")) for o in p.objects if isinstance(o, pikepdf.Dictionary) and o.get("/S") == "/Formula"]
+    assert alts == ["y"]
+    info = json.load(open(tmp_path / "out" / "n_math.json"))
+    assert info["pages"] and info["unmatched"][0]["latex"] == "x_1"
+    # a rebuild reuses the reading (the program doesn't run again), and a reviewer's edit is checked the same way
+    fake_marker.write_text("#!/bin/sh\nexit 3\n")
+    info["edits"] = {info["unmatched"][0]["id"]: "x1"}
+    side = tmp_path / "reviewed.math.json"
+    side.write_text(json.dumps(info))
+    r2 = remediate(pdf, str(tmp_path / "out2"), name="n", ai=False, math_json=str(side))
+    assert not r2["math"].get("error")
+    assert r2["math"]["counts"]["used"] == 2 and r2["content_check"]["identical"] and r2["allowed_changes_check"]["ok"]
+
+
+def test_switch_off_means_no_math(tmp_path, monkeypatch):
+    from pdfa11y.pipeline import remediate
+    monkeypatch.setenv("MATH_READER", "none")
+    r = remediate(make_math_pdf(str(tmp_path / "n.pdf")), str(tmp_path / "o"), name="n", ai=False)
+    assert r["math"] is None and "<math" not in open(r["outputs"]["html"]).read()

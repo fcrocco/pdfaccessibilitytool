@@ -299,3 +299,46 @@ def test_review_wording_for_scans_without_images(app_env):
     assert str(m.review_title(both)) == "Review alt text and proofread the scanned text"
     assert str(m.review_left(both)) == "1 of 2 images still to approve; scanned text not yet proofread"
     assert str(m.review_title(st(alts_total=1, alts_pending=1))) == "Review alt text"
+
+
+def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
+    from .test_math_reader import FAKE_MARKER, make_math_pdf, needs_node
+    if needs_node.args[0]:
+        pytest.skip("cd tools && npm install")
+    client, webapp, pdfdir = app_env
+    import webapp.math_settings as ms
+    tok = csrf(client)
+    page = client.get("/settings").text
+    assert "Math Reading" in page and "isn't installed" in page and ">off<" in page
+    prog = tmp_path / "marker_single"
+    prog.write_text(f"#!{__import__('sys').executable}\n" + FAKE_MARKER)
+    prog.chmod(0o755)
+    monkeypatch.setenv("MATH_READER_CMD", str(prog))
+    monkeypatch.setenv("MATH_READER_PAGES", "all")       # the engine runs in its own process
+    r = client.post("/settings/math", data={"csrf": tok, "math_reading": "on"}, follow_redirects=False)
+    assert r.status_code == 303 and ms.enabled() and ms.env_for_jobs() == {"MATH_READER": "marker"}
+    assert ">on<" in client.get("/settings").text
+
+    job_id = upload(client, make_math_pdf(str(pdfdir / "points.pdf"))).headers["location"].split("/jobs/")[1].split("?")[0]
+    while (j := webapp.db.claim_next()) not in (job_id, None):      # set aside jobs other tests left waiting
+        webapp.db.update(j, status="failed")
+    assert j == job_id
+    webapp.worker.run_job(job_id)
+    assert "Check formulas" in client.get(f"/jobs/{job_id}").text
+    fp = client.get(f"/jobs/{job_id}/formulas").text
+    assert "Check Formulas" in fp and "<math" in fp and "Left as Styled Text (1)" in fp
+    # correct the formula the model misread: saved as an edit, and the document is rebuilt without reading again
+    fields = dict(re.findall(r'name="(fid_\d+)" value="([^"]+)"', fp))
+    i = next(k.split("_")[1] for k, v in fields.items() if v == "1.0")
+    prog.write_text("#!/bin/sh\nexit 3\n")
+    r = client.post(f"/jobs/{job_id}/formulas", follow_redirects=False,
+                    data={"csrf": tok, "count": len(fields), **fields, f"latex_{i}": "x1"})
+    assert r.status_code == 303 and webapp.jobs.load_review(job_id)["math_edits"] == {"1.0": "x1"}
+    assert webapp.db.get(job_id)["status"] == "queued"
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    m = webapp.jobs.load_math(webapp.db.get(job_id))
+    assert m["counts"]["used"] == 2 and not m.get("error")
+    assert any("Formula 1.0: LaTeX changed" in c for e in webapp.jobs.read_changes(job_id) for c in e.get("changes") or [])
+    client.post("/settings/math", data={"csrf": tok})
+    assert not ms.switched_on()

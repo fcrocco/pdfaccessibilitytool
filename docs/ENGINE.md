@@ -47,6 +47,21 @@ To audit only: `python -c "from pdfa11y.audit import audit_pdf; import json; pri
 | `pdfa11y/render.py` | Semantic HTML (lang, title, headings, th scope and colspans, captions, figure alt, MathML equations, reflow-safe tables) and PDF/UA-1 via WeasyPrint, with equations retagged as <Formula> carrying spoken alt text. |
 | `pdfa11y/verify.py` + `tools/axe_check.js` | Verify: axe-core (wcag2a/2aa/21a/21aa) + 320 px reflow in headless Chrome, re-audit of the output PDF, figure-alt count, word-level fidelity vs. source, and LMS-checker rules modeled on YuJa Panorama / Ally (table captions, raw-URL link text, vague link text, adjacent links to the same URL, empty links, invalid mailto, content length). |
 
+## Math reading (`pdfa11y/math_reader.py`, admin switch, off by default)
+
+Marker (with Surya's formula model, a separate program named by `MATH_READER_CMD`) reads the pages that have math
+fonts or symbols, as Markdown with `$...$` formulas. Each formula goes through MathJax and Speech Rule Engine
+(`tools/math_speech.js`, ClearSpeak with fixes for math papers) and is then **proven against the page**: its printed
+characters (from the MathML, folded with NFKC and a short table of look-alikes, accents matched nearby because
+PDFs store them before or after the letter, √ ignored because it's drawn) must appear in the paragraph in order,
+with no character added or missing, raised and lowered characters in the same places, and no plain word cut. Only
+then the text is replaced by a placeholder; the renderer writes MathML with the original text in
+`data-a11y-original` (HTML), or the original styled text inside a span that `render._tag_inline_formulas` tags as
+`<Formula>` with `/Alt` (PDF). Unmatched formulas stay as styled text and are listed on the Check Formulas page.
+What the match can't prove is flagged there: letter style (`mathvariant`) and the layout of accents, fractions,
+and roots. The reading is saved as `<name>_math.json`; a rebuild reuses it with the reviewer's LaTeX edits
+(`--math`), so the program doesn't run again. Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
+
 ## LMS checker rules (added after a Panorama run)
 
 The renderer now prevents what YuJa Panorama flagged on the syllabus and SAP outputs:
@@ -112,6 +127,7 @@ HTML so it can be checked:
 | “Margin note:”, “Handwritten note:”, “(highlighted)” labels | WCAG 1.3.1 / 1.4.1 | `data-a11y="added"` |
 | Contents entry page numbers replaced by links | page numbers don't exist in a reflowed page | `data-a11y-original` |
 | Equation shown as MathML (HTML) or image + spoken text (PDF) | WCAG 1.1.1 / 1.3.1 | `data-a11y-original` |
+| Inline formula shown as MathML (HTML) or a Formula tag with spoken text (PDF), math reading only | WCAG 1.3.1 / 1.1.1 | `span.imath[data-a11y-original]`; its MathML must show exactly the printed characters |
 
 Not content, so not carried over: running headers/footers and page numbers (PDF/UA artifacts), dot leaders, list
 bullets and numbers that become list markup, line-break hyphens, and table header rows repeated after page breaks.

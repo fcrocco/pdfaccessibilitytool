@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import ai_settings, db, jobs, users, worker
+from . import ai_settings, db, jobs, math_settings, users, worker
 from .wording import title_case
 from .config import settings
 from pdfa11y.providers import _norm as _norm_provider, guess_where
@@ -37,6 +37,7 @@ MESSAGES = {
     "retry": "The document was put back in line.",
     "deleted": "The document and all its files were deleted.",
     "ai_saved": "AI settings saved. New uploads will use them.",
+    "math_saved": "Math reading setting saved. New uploads and rebuilds will use it.",
     "folder_saved": "Folder saved.",
     "rebuilding_notice": "Saved. The document is being rebuilt with your change to the cover page; this page updates when it is done.",
     "confirmed": "Your confirmation was saved. It applies to this version of the files only.",
@@ -335,7 +336,7 @@ def _job_page(request, job, errors=None, status_code=200):
     return page(request, "job.html", status_code=status_code, errors=errors or [], title=job["original_name"], job=job, result=result, status=status,
                 folders=db.courses(job["owner_id"])[0], notice=bool(review.get("fair_use_notice")), delete_on=jobs.delete_on(job),
                 position=db.queue_position(job_id) if job["status"] == "queued" else None,
-                outputs=jobs.outputs(job))
+                outputs=jobs.outputs(job), math=(jobs.load_math(job).get("counts") if result else None))
 
 
 @app.get("/jobs/{job_id}/status.json")
@@ -543,6 +544,87 @@ def _approve_all_plan(review):
     return will, skip
 
 
+FORMULAS_PER_PAGE = 100
+FORMULA_CHECK_WORDS = {"style": "The letter style (script, double-struck, bold, or fraktur) isn't compared with the page.",
+                       "layout": "Where its accents, fraction parts, or roots sit isn't compared with the page."}
+
+
+def _formula_groups(formulas):
+    """The same formula, read the same way, is checked once: [{..first formula.., "ids": [...], "pages": [...]}]."""
+    groups = {}
+    for f in formulas:
+        g = groups.setdefault((f["latex"], f["orig_text"]), dict(f, ids=[], pages=[]))
+        g["ids"].append(f["id"])
+        if f["page"] not in g["pages"]:
+            g["pages"].append(f["page"])
+        g["edited"] = g.get("edited") or f.get("edited")
+    return list(groups.values())
+
+
+@app.get("/jobs/{job_id}/formulas", response_class=HTMLResponse)
+def formulas_page(request: Request, job_id: str, start: int = 0):
+    job = get_job(request, job_id)
+    if not jobs.load_result(job):
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    math = jobs.load_math(job)
+    groups = _formula_groups(math.get("formulas") or [])
+    flagged = [f for f in groups if f.get("check") or f.get("edited")]
+    others = [f for f in groups if not (f.get("check") or f.get("edited"))]
+    start = max(0, min(start, max(0, len(others) - 1)))
+    page_rows = others[start:start + FORMULAS_PER_PAGE]
+    unmatched = math.get("unmatched") or []
+    shown_flagged = flagged if start == 0 else []
+    count = len(shown_flagged) + len(page_rows) + (len(unmatched) if start == 0 else 0)
+    return page(request, "formulas.html", title=f"Check Formulas: {job['original_name']}", job=job, math=math,
+                flagged=shown_flagged, flagged_shown=len(shown_flagged), page_rows=page_rows, unmatched=unmatched,
+                total=len(others), start=start, per_page=FORMULAS_PER_PAGE, count=count,
+                check_words=FORMULA_CHECK_WORDS, busy=job["status"] in ("queued", "running"))
+
+
+@app.get("/jobs/{job_id}/source-page/{n}.png")
+def source_page_image(request: Request, job_id: str, n: int):
+    """A page of the uploaded PDF as a picture, to compare formulas with the print."""
+    import pymupdf
+    job = get_job(request, job_id)
+    with pymupdf.open(jobs.source_path(job["id"])) as d:
+        if not 1 <= n <= len(d):
+            raise HTTPException(404)
+        png = d[n - 1].get_pixmap(dpi=150).tobytes("png")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/jobs/{job_id}/formulas")
+async def formulas_save(request: Request, job_id: str):
+    form = await request.form()
+    check_csrf(request, form.get("csrf", ""))
+    job = get_job(request, job_id)
+    if job["status"] in ("queued", "running"):
+        raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then check the formulas again.")
+    math = jobs.load_math(job)
+    read = {f["id"]: f.get("read_latex", f.get("latex", "")) for f in (math.get("formulas") or []) + (math.get("unmatched") or [])}
+    review = jobs.load_review(job_id)
+    before = json.loads(json.dumps(review))
+    edits = dict(review.get("math_edits") or {})
+    for i in range(int(form.get("count", 0) or 0)):
+        latex = " ".join(str(form.get(f"latex_{i}", "")).split())
+        for fid in str(form.get(f"fid_{i}", "")).split(","):      # one row can stand for the same formula repeated
+            if fid not in read:
+                continue
+            if not latex or latex == " ".join(read[fid].split()):
+                edits.pop(fid, None)                 # back to what the model read
+            else:
+                edits[fid] = latex
+    review["math_edits"] = edits
+    jobs.save_review(job_id, review)
+    changed = jobs.review_changes(before, review)
+    if changed:
+        jobs.log_change(job_id, "review", by=who(request), changes=changed)
+    if jobs.inputs_hash(review) != job["inputs_hash"]:
+        db.update(job_id, status="queued")
+        return RedirectResponse(f"/jobs/{job_id}?msg=rebuilding", status_code=303)
+    return RedirectResponse(f"/jobs/{job_id}?msg=saved", status_code=303)
+
+
 @app.get("/jobs/{job_id}/review/approve-all", response_class=HTMLResponse)
 def approve_all_confirm(request: Request, job_id: str):
     job = get_job(request, job_id)
@@ -737,7 +819,9 @@ def _settings_page(request, status_code=200, errors=None, form=None, test=None):
                               "base_url": ANTHROPIC_OPENAI_URL if legacy and cur else cur.get("base_url", "")},
                 key_hint=ai_settings.masked_key(cur), using_env=using_env, env_cfg=ai_settings.describe() if using_env else None,
                 locked=ai_settings.locked(), allow_ai=settings.allow_ai, ai=ai_settings.describe(),
-                ai_available=ai_available(), test=test)
+                ai_available=ai_available(), test=test,
+                math={"on": math_settings.switched_on(), "installed": math_settings.installed(),
+                      "program": math_settings.program()})
 
 
 def require_ai_admin(request):
@@ -791,6 +875,14 @@ async def settings_save(request: Request):
     if test is None:
         return RedirectResponse("/settings?msg=ai_saved", status_code=303)
     return _settings_page(request, test=test)
+
+
+@app.post("/settings/math")
+def math_settings_save(request: Request, csrf: str = Form(""), math_reading: str = Form("")):
+    require_ai_admin(request)
+    check_csrf(request, csrf)
+    math_settings.save(math_reading == "on")
+    return RedirectResponse("/settings?msg=math_saved", status_code=303)
 
 
 def providers_test():
