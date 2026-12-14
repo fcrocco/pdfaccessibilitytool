@@ -62,6 +62,13 @@ def test_a_math_that_shows_other_characters_is_refused_by_the_final_check():
     assert not ac["ok"]
 
 
+def test_final_check_treats_dots_and_drawn_bars_alike():
+    from pdfa11y.allowed_changes import _same_marks
+    assert _same_marks("w1,⋯,wn", "𝑤1, . . . , 𝑤𝑛") and _same_marks("x…y", "𝑥· · ·𝑦")
+    assert _same_marks("ν―t", "𝜈𝑡")              # an underline drawn as a rule on the page
+    assert not _same_marks("x2", "𝑥1")
+
+
 @needs_node
 def test_speech_fixes():
     out = mr.convert(["\\Omega_t \\wedge \\pi_t^*\\Omega_D", "\\Delta", "\\operatorname{Diam}_{\\omega}(X_t)"])

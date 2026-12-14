@@ -129,8 +129,11 @@ def _same_marks(a: str, b: str) -> bool:
     and underlines and root signs are often drawn rather than stored as characters, so they don't count."""
     from collections import Counter
     from .math_reader import BARS, fold
-    fa = Counter(c for ch in a for c in fold(ch) if c not in BARS)
-    fb = Counter(c for ch in b for c in fold(ch) if c not in BARS)
+
+    def marks(t):         # three dots, centered or low, are one mark (the matcher treats them the same)
+        f = "".join(c for ch in t for c in fold(ch) if c not in BARS and not c.isspace())
+        return Counter(f.replace("⋅⋅⋅", "…").replace("...", "…"))
+    fa, fb = marks(a), marks(b)
     return fa == fb
 
 
