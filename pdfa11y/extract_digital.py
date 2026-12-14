@@ -1171,37 +1171,71 @@ def _toc_tables(blocks):
     cell for every dot ("1.1 | Background and main results . . . | . | . | … | 2"): 20 or more columns that
     run off the page, read by a screen reader as "dot, dot, dot". Such a table (many cells that are only
     dots, and most rows ending in a page number) becomes the same contents list a dot-leader paragraph
-    becomes: "1.1 Background and main results – page 2". A row with only a title ("Contents") stays as a
-    paragraph before the list. No words are dropped; the dots are layout."""
+    becomes: "1.1 Background and main results – page 2". Its title row ("Contents", often read as a header
+    row) stays as a paragraph before the list. Pieces of one contents (columns, pages) become one list, in
+    page-number order; a page number or page-foot line printed between them moves after the list. No words
+    are dropped; the dots are layout."""
     out = []
     for b in blocks:
-        if b.kind != "table" or len(b.rows) < 3:
+        toc = _toc_from_table(b) if b.kind == "table" else None
+        if toc is None:
             out.append(b)
             continue
-        cells = [(c or "").strip() for r in b.rows for c in r]
-        filled = [c for c in cells if c]
-        dots = [c for c in filled if _DOTS.fullmatch(c)]
-        rows = [[c.strip() for c in r if (c or "").strip() and not _DOTS.fullmatch(c.strip())] for r in b.rows]
-        paged = [r for r in rows if len(r) >= 2 and _PAGE_NO.fullmatch(r[-1])]
-        if not filled or len(dots) < max(6, 0.25 * len(filled)) or len(paged) < 0.6 * len([r for r in rows if r]):
-            out.append(b)
+        title, entries = toc
+        # the previous piece of the same contents, with at most 3 paragraphs (a page number, a page-foot
+        # licence line) printed between them: those move after the joined list
+        prev = next((i for i in range(len(out) - 1, max(-1, len(out) - 5), -1) if out[i].kind == "toc"), None)
+        if not title and prev is not None and all(x.kind == "para" for x in out[prev + 1:]):
+            between = out[prev + 1:]
+            del out[prev + 1:]
+            out[prev].items = _by_page(out[prev].items + entries)
+            out.extend(between)
             continue
-        entries = []
-        for r in rows:
-            if not r:
-                continue
-            if len(r) >= 2 and _PAGE_NO.fullmatch(r[-1]):
-                label = re.sub(r"(?:\s*[.·…]){2,}\s*$", "", " ".join(r[:-1])).strip()
-                entries.append(f"{label} – page {r[-1]}")
-            elif not entries and len(r) == 1:
-                out.append(Block("para", text=r[0], html=html.escape(r[0]), page=b.page))
-            else:
-                entries.append(re.sub(r"(?:\s*[.·…]){2,}\s*$", "", " ".join(r)).strip())
-        if out and out[-1].kind == "toc":
-            out[-1].items.extend(entries)
-        else:
-            out.append(Block("toc", items=entries, page=b.page))
+        if title:
+            out.append(Block("para", text=title, html=html.escape(title), page=b.page))
+        out.append(Block("toc", items=_by_page(entries), page=b.page))
     return out
+
+
+def _by_page(entries):
+    """Contents entries in page order (a stable sort), when every entry has a page number."""
+    pages = [re.search(r"– page (\d+)$", e) for e in entries]
+    if not all(pages):
+        return entries
+    return [e for _, e in sorted(zip([int(m.group(1)) for m in pages], entries), key=lambda x: x[0])]
+
+
+def _toc_from_table(b):
+    """(title, entries) if table block b is a dot-leader contents page read as a grid, else None."""
+    if len(b.rows) < 3:
+        return None
+    cells = [(c or "").strip() for r in b.rows for c in r]
+    filled = [c for c in cells if c]
+    dots = [c for c in filled if _DOTS.fullmatch(c)]
+    rows = [[c.strip() for c in r if (c or "").strip() and not _DOTS.fullmatch(c.strip())] for r in b.rows]
+    paged = [r for r in rows if len(r) >= 2 and _PAGE_NO.fullmatch(r[-1])]
+    if not filled or len(dots) < max(6, 0.25 * len(filled)) or len(paged) < 0.6 * len([r for r in rows if r]):
+        return None
+    title = " ".join(t.strip() for hrow in (getattr(b, "header_spans", None) or [])
+                     for t, *_ in sorted(hrow, key=lambda c: c[1]) if t.strip())
+    if re.match(r"\d", title) or _PAGE_NO.fullmatch(title.split()[-1] if title else "x"):
+        title = ""      # a header row that is really an entry ("4.2 Kähler geometry … 66") is in the rows
+    entries = []
+    for r in rows:
+        if not r:
+            continue
+        if len(r) >= 2 and _PAGE_NO.fullmatch(r[-1]):
+            entries.append(f"{_strip_leader(' '.join(r[:-1]))} – page {r[-1]}")
+        elif not entries and len(r) == 1:
+            title = (title + " " + r[0]).strip()
+        else:
+            entries.append(_strip_leader(" ".join(r)))
+    return title, entries
+
+
+def _strip_leader(t):
+    """Drop a dot leader (". . . ." or a lone " .") at the end of a contents entry."""
+    return re.sub(r"(?:\s*[.·…]){2,}\s*$|\s+[.·…]\s*$", "", t).strip()
 
 
 def _drop_toc_leaders(blocks):

@@ -681,3 +681,34 @@ def test_plain_text_email_becomes_a_link():
     a = soup.select_one('a[data-a11y="email-link"]')
     assert a.get_text() == "songsun@zju.edu.cn"
     assert "email_links" in dict((k, 1) for k, *_ in allowed_changes.itemized())
+
+
+def test_contents_pieces_join_in_page_order_with_title_and_links():
+    """Math article: the contents came out as two lists with the page number "2" (and a page-foot licence line)
+    between them, a column read after the next page's, "Contents" lost (it was the table's header row),
+    a stray " ." left on an entry, and no links (headings read "1.1. Background", entries "1.1 Background")."""
+    from pdfa11y import render
+    from pdfa11y.extract_digital import _toc_tables
+    from pdfa11y.model import Block, Document
+    d = ["."] * 20
+    t1 = Block("table", rows=[["1", "Introduction", "2"],
+                              ["1.1", "Background and main results . . . ."] + d + ["2"],
+                              ["1.2", "Outline of the proof of the main theorem ."] + d + ["6"],
+                              ["2", "Calabi-Yau metrics", "7"]], page=1)
+    t1.header_spans = [[("Contents", 0, 3)]]
+    t2 = Block("table", rows=[["5", "Perturbation"] + d + ["89"], ["References", "131"],
+                              ["5.1", "Framework . . ."] + d + ["90"]], page=2)
+    t3 = Block("table", rows=[["4.2", "Kähler geometry . . ."] + d + ["66"], ["4.3", "Scales"] + d + ["76"],
+                              ["4.4", "Estimates"] + d + ["82"]], header_rows=1, page=2)
+    out = _toc_tables([t1, Block("para", text="© The Author(s), 2026.", page=1), Block("para", text="2", page=2),
+                       t2, t3, Block("heading", text="1. Introduction", level=1, page=2)])
+    assert [b.kind for b in out] == ["para", "toc", "para", "para", "heading"]
+    assert out[0].text == "Contents" and [b.text for b in out[2:4]] == ["© The Author(s), 2026.", "2"]
+    assert out[1].items == ["1 Introduction – page 2", "1.1 Background and main results – page 2",
+                            "1.2 Outline of the proof of the main theorem – page 6", "2 Calabi-Yau metrics – page 7",
+                            "4.2 Kähler geometry – page 66", "4.3 Scales – page 76", "4.4 Estimates – page 82",
+                            "5 Perturbation – page 89", "5.1 Framework – page 90", "References – page 131"]
+    doc = Document(title="T", lang="en", source_name="t.pdf", source_kind="born-digital", blocks=out + [
+        Block("heading", text="1.1. Background and main results", level=2, page=2)])
+    h = render.render_html(doc, {}, {})
+    assert h.count('<a href="#') >= 2 and ">1.1 Background and main results</a>" in h
