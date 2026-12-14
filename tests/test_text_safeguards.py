@@ -662,8 +662,8 @@ def test_dotted_contents_table_becomes_a_contents_list():
             ["1.2", "Outline of the proof of the main theorem"] + dots + ["11"],
             ["2", "Calabi-Yau metrics with torus symmetry"] + dots + ["16"]]
     out = _toc_tables([Block("table", rows=rows, header_rows=1, page=3), Block("para", text="Next", page=4)])
-    assert [b.kind for b in out] == ["para", "toc", "para"]
-    assert out[0].text == "Contents"
+    assert [b.kind for b in out] == ["heading", "toc", "para"]
+    assert out[0].text == "Contents" and out[0].level == 1
     assert out[1].items == ["1 Introduction – page 2", "1.1 Background and main results – page 2",
                             "1.2 Outline of the proof of the main theorem – page 11",
                             "2 Calabi-Yau metrics with torus symmetry – page 16"]
@@ -702,7 +702,7 @@ def test_contents_pieces_join_in_page_order_with_title_and_links():
                               ["4.4", "Estimates"] + d + ["82"]], header_rows=1, page=2)
     out = _toc_tables([t1, Block("para", text="© The Author(s), 2026.", page=1), Block("para", text="2", page=2),
                        t2, t3, Block("heading", text="1. Introduction", level=1, page=2)])
-    assert [b.kind for b in out] == ["para", "toc", "para", "para", "heading"]
+    assert [b.kind for b in out] == ["heading", "toc", "para", "para", "heading"]
     assert out[0].text == "Contents" and [b.text for b in out[2:4]] == ["© The Author(s), 2026.", "2"]
     assert out[1].items == ["1 Introduction – page 2", "1.1 Background and main results – page 2",
                             "1.2 Outline of the proof of the main theorem – page 6", "2 Calabi-Yau metrics – page 7",
@@ -712,3 +712,33 @@ def test_contents_pieces_join_in_page_order_with_title_and_links():
         Block("heading", text="1.1. Background and main results", level=2, page=2)])
     h = render.render_html(doc, {}, {})
     assert h.count('<a href="#') >= 2 and ">1.1 Background and main results</a>" in h
+
+
+def test_page_number_beside_running_header_and_math_headings_and_controls():
+    from pdfa11y.extract_digital import _strip_controls, _toc_headings
+    from pdfa11y.model import Block
+    blocks = [Block("para", text="4.1. Construction of a family of 𝐶2, 𝛼-Kähler structures", page=57),
+              Block("para", text="On the \x02𝑋𝑡 side", html="On the \x02<em>𝑋𝑡</em> side", page=57),
+              Block("list", items=["a \x07b"], page=57)]
+    out = _toc_headings(blocks, [[1, "4 Neck", 56], [2, "4.1 Construction of a family of C2,α-Kähler structures", 57]])
+    assert out[0].kind == "heading" and out[0].level == 2
+    out = _strip_controls(out)
+    assert out[1].text == "On the 𝑋𝑡 side" and out[1].html == "On the <em>𝑋𝑡</em> side" and out[2].items == ["a b"]
+
+
+def test_page_number_on_the_running_header_line_is_an_artifact(tmp_path):
+    """Math article: "2   S. Sun and R. Zhang" at the top of each page; the number was read as a paragraph."""
+    import pymupdf
+    from pdfa11y.extract_digital import build_document
+    path = str(tmp_path / "rh.pdf")
+    d = pymupdf.open()
+    for n in range(1, 6):
+        p = d.new_page()
+        p.insert_text((72, 40), str(n), fontsize=9)
+        p.insert_text((300, 40), "S. Sun and R. Zhang" if n % 2 == 0 else "Forum of Mathematics, Pi", fontsize=9)
+        p.insert_text((72, 120), f"Body text of page {n} about collapsing metrics and degenerations.", fontsize=11)
+    d.save(path)
+    doc = build_document(path, "rh.pdf")
+    texts = [b.text.strip() for b in doc.blocks if b.kind == "para"]
+    assert not [t for t in texts if t.isdigit()], texts
+    assert any("Body text of page 3" in t for t in texts)

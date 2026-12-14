@@ -390,7 +390,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 cap = f"<figcaption>{cap_h}{det}</figcaption>" if (b.caption or det) else ""
                 out.append(f'<figure><img src="{_b64(b.img_bytes)}" alt="{html.escape(alt)}"{desc_attr}>{cap}</figure>')
     h2s = [b for b in doc.blocks if b.kind == "heading" and b.level == 2]
-    if toc and len(h2s) >= 6:
+    # a printed contents (made into a linked list) already gives the second way through: no second list
+    if toc and len(h2s) >= 6 and not any(b.kind == "toc" for b in doc.blocks):
         items = "".join(f'<li><a href="#{b.anchor}">{html.escape(_sentence(re.sub("<[^>]+>", "", b.text)))}</a></li>' for b in h2s)
         nav = f'<nav class="contents" data-a11y="added" aria-labelledby="contents-h"><h2 id="contents-h">Contents</h2><ol>{items}</ol></nav>'
         i1 = next((k for k, x in enumerate(out) if x.startswith("<h1")), -1)
