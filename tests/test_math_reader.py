@@ -248,3 +248,47 @@ def test_list_item_starting_with_formula_keeps_number_allowance():
     r = content_check(lines, html)
     assert r["identical"], r["unexplained"]
     assert r["allowed_differences"]["list number → <ol> numbering"] == 2
+
+
+@needs_node
+def test_drawn_accents_scripts_on_the_line_and_lookalike_letters():
+    # a wide hat drawn as a line (not stored); a subscript the page keeps on the line; ν read as v
+    doc = doc_with("Let <em>𝑋</em><sub><em>𝑡</em></sub> and <em>𝑋</em>𝑡 with <em>𝜈</em><sub>0</sub> and <em>𝑦</em> here.")
+    counts = mr.apply(doc, {1: "Let $\\widehat{X}_t$ and $X_t$ with $v_0$ and $\\hat{y}$ here."})
+    assert counts["used"] == 3 and counts["not_matched"] == 1      # a small hat on y must be printed
+    used = {f["read_latex"]: f for f in doc.math.values()}
+    assert "layout" in used["\\widehat{X}_t"]["check"]
+    assert "scripts" in used["X_t"]["check"]
+    assert used["v_0"]["latex"] == "\\nu _0"                       # corrected to the page's letter
+    from pdfa11y import allowed_changes, render
+    out = render.render_html(doc, {}, {})
+    assert allowed_changes.check(out, [], [], False, None)["ok"]
+    # raised on the page but on the line in the formula: refused
+    doc2 = doc_with("so <em>𝑥</em><sup>2</sup> holds")
+    assert mr.apply(doc2, {1: "so $x2$ holds"})["used"] == 0
+
+
+@needs_node
+def test_display_allows_marks_drawn_not_stored():
+    cases = [
+        ("\\Omega_t = \\sum_{j=0}^k a_j", "Ω𝑡= 𝑘 𝑗=0 𝑎𝑗", True),               # ∑ drawn
+        ("f = \\begin{cases} a, & x>0 \\\\ b, & x\\le 0 \\end{cases}", "𝑓= ⎧⎨⎩ 𝑎, 𝑥> 0 𝑏, 𝑥≤0", True),
+        ("(x, y) \\mapsto x + y", "(𝑥, 𝑦) ↦→𝑥+ 𝑦", True),                       # ↦ printed as bar + arrow
+        ("\\lambda_2 = \\widetilde{O}(r^2)", "𝜆2 = 𝑂(𝑟2)", True),                  # wide tilde drawn
+        ("x = y + 1", "𝑥= 𝑦+ 2", False),                                          # a real difference
+        ("x = \\hat{y}", "𝑥= 𝑦", False),                                          # a small hat must be printed
+    ]
+    got = mr.convert([c[0] for c in cases])
+    for (latex, printed, want), c in zip(cases, got):
+        assert mr.display_matches(latex, c["mathml"], printed) == want, latex
+    # an equation without a number, printed as a paragraph of its own
+    doc = doc_with("Then we get", "𝐴𝑖12𝐴𝑗21 · 𝑦3 · (𝑦1𝑑𝑦2 −𝑦2𝑑𝑦1).")
+    counts = mr.apply_display(doc, {1: "Then we get $$A_{i12}A_{j21} \\cdot y_3 \\cdot (y_1 dy_2 - y_2 dy_1).$$"})
+    assert counts["used"] == 1 and counts["unnumbered"] == 1
+    f = next(iter(doc.math.values()))
+    assert f["block"] and doc.blocks[1].html == mr.PLACEHOLDER.format(0)
+    from pdfa11y import allowed_changes, render, verify
+    out = render.render_html(doc, {}, {})
+    assert 'display="block"' in out and allowed_changes.check(out, [], [], False, None)["ok"]
+    assert "𝐴𝑖12𝐴𝑗21 · 𝑦3 · (𝑦1𝑑𝑦2 −𝑦2𝑑𝑦1)." in verify.remediated_text(out)
+    assert mr.DISPLAY_NUM_RE.search("x \\quad (\\text{3.91})").group(1) == "3.91"
