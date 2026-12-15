@@ -2,12 +2,12 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 15, 2026 (Central time, evening of December 14). The tool's code is at commit 51fe826 (PR 76).
+**Last updated:** December 15, 2026, 9:30 AM Central time. The tool's code is at commit bf7f57c (PR 83).
 
 ## Summary
 
-- **Total the tool needs to run: about 19 GB.**
-  - The tool's folder (3.4 GB), including the math reader and its models (2.6 GB).
+- **Total the tool needs to run: about 19 GB** (about 20 GB with the optional pix2tex trial reader).
+  - The tool's folder (4.7 GB), including the math reader and its models (2.6 GB) and the optional pix2tex trial reader (1.3 GB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
   - Shared software: Homebrew and its packages (1.2 GB), Google Chrome (1.5 GB), and Tailscale (77 MB).
 - **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (286 MB). Back up that folder if you back up anything.
@@ -16,6 +16,8 @@
 ## Changes Log
 
 - **2026-12-15:**
+  - Installed pix2tex 0.1.4 in `math-reader/pix2tex-venv` (1.3 GB, its model inside) for a test as a second formula reader. The tool doesn't use it. It's optional and can be deleted.
+  - Updated the code to PR 83.
   - Deleted the old math model copies in `~/.cache` (1.45 GB). They are now only in `math-reader/models`.
   - Copied a 132-page math journal article (the "Calabi-Yau" test article) into OneDrive "PDF Samples" as a test sample.
   - Added the "Speed profile 2026-12-15" folder in OneDrive (test results).
@@ -28,7 +30,7 @@
   - Removed the temporary imgcheck test folders.
   - About 44 GB freed in all.
 
-## Inside the Tool's Folder: ~/pdfaccessibilitytool (3.4 GB)
+## Inside the Tool's Folder: ~/pdfaccessibilitytool (4.7 GB)
 
 ### Code and Programs
 
@@ -42,6 +44,7 @@
 | math-reader/models/surya-ocr-2.5 | 1.3 GB | The formula reading model | Required for math reading |
 | math-reader/models/indra-ocr-v1.2.0 | 109 MB | Marker's page layout and text reader | Required for math reading |
 | math-reader/models/fonts | 14 MB | The font the math reader uses | Required for math reading |
+| math-reader/pix2tex-venv | 1.3 GB | pix2tex 0.1.4, a second formula reader on trial (Python 3.12.16, torch); its model (116 MB) is inside, in `site-packages/pix2tex/model/checkpoints`; runs offline | Optional (test only; the tool doesn't use it) |
 | run-server.sh | 1 KB | The start-up script. It holds all the tool's settings: sign-in on, math reader and model locations, offline mode for the math reader, and keep-awake | Required |
 | mac | 1.7 MB | Source and build of the "PDF Accessibility" app icon and launcher | Required to rebuild the launcher |
 | mac/build/PDF Accessibility (old).app | 0.6 MB | The previous launcher, kept after an update | Optional (safe to delete) |

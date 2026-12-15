@@ -353,3 +353,108 @@ def test_wide_display_equation_starting_near_the_margin_is_one_equation():
     num = _line(13, 420, 101, 449, 111, ("(4.97)", 10, (420, 101, 449, 111)))
     bands = ed._one_column_bands(prose + eq + [num], [num], 10)
     assert [L["seq"] for L in bands[id(num)]] == [10, 11, 12]
+
+
+def test_a_letter_of_an_italic_word_is_not_a_formula():
+    doc = doc_with("the <em>nonlinear</em> case")
+    assert mr.apply(doc, {1: "the non$l$inear case"})["used"] == 0
+    # an italic letter set right against the next word (no space stored) is still a formula
+    doc2 = doc_with("parameters <em>t</em>and <em>T</em>here")
+    assert mr.apply(doc2, {1: "parameters $t$ and $T$ here"})["used"] == 2
+
+
+def test_a_second_reading_fills_only_the_gaps():
+    doc = doc_with("Let <em>𝑥</em><sub>1</sub> and <em>𝑦</em><sup>2</sup> be given.")
+    first = mr.apply(doc, {1: "Let $x_1$ and $y_2$ be given."}, prefix="a")
+    assert first["used"] == 1 and doc.math[0]["id"] == "a1.0"
+    second = mr.apply(doc, {1: "Let $x_1$ and $y^2$ be given."}, more=True)
+    # x_1 is already placed (nothing matches across it), so only y^2 is new
+    assert second["used"] == 1 and [f["id"] for f in doc.math.values()] == ["a1.0", "1.1"]
+    assert "\x00MATH:0\x00" in doc.blocks[0].html and "\x00MATH:1\x00" in doc.blocks[0].html
+
+
+def test_arxiv_source_is_read_and_numbered_like_latex():
+    from pdfa11y import arxiv_source as ax
+    tex = r"""\documentclass{amsart}
+\newcommand{\R}{\mathbb{R}}
+\DeclareMathOperator{\Ric}{Ric}
+\numberwithin{equation}{section}
+\begin{document}
+\section{Introduction}
+Let $x\in\R$ % a comment with $y$
+be fixed. Then
+\begin{equation}\label{e1} \Ric = 0 \end{equation}
+and \begin{align} a &= b \\ c &= d \nonumber \\ e &= f \end{align}
+\subsection{On $C^{2,\alpha}$ metrics}
+\begin{equation*} z \end{equation*}
+\appendix
+\section{More}
+Some more words before it,
+\begin{equation} w \end{equation}
+\end{document}"""
+    items = ax.build(tex)
+    assert [(k, n) for k, _, n, _ in items] == [("inline", None), ("display", "1.1"), ("display", "1.2"),
+                                                ("display", "1.3"), ("inline", None), ("display", None),
+                                                ("display", "A.1")]
+    assert items[0][1] == "x\\in{\\mathbb{R}}" and items[1][1] == "\\operatorname{Ric} = 0"
+    assert items[3][1].split() == ["c", "=", "d", "e", "=", "f"] and items[4][1] == "C^{2,\\alpha}"
+    # pages: each formula gets the page of the words just before it
+    W = "introduction let be fixed then and on metrics more some more words before it".split()
+    pages, stats = ax.assign_pages(items, W, [1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3])
+    assert pages[1].startswith("$x\\in") and "\\tag{A.1}" in pages[3]
+    # an archive with a main file and an \input file
+    import io, tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, body in (("main.tex", r"\documentclass{article}\begin{document}\input{sec1}\end{document}"),
+                           ("sec1.tex", r"Hello $q$.")):
+            data = body.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    assert "Hello $q$" in ax.main_tex(buf.getvalue())
+
+
+def test_arxiv_lookup_needs_title_author_and_abstract_to_agree():
+    from pdfa11y import arxiv_source as ax
+    page = "Complex structure degenerations of Calabi-Yau metrics. Song Sun. Abstract: we make progress on collapsing"
+    entry = {"title": "Complex structure degenerations of Calabi-Yau metrics", "authors": ["Song Sun"],
+             "summary": "We make progress on collapsing"}
+    assert ax._same_article(entry, "Complex structure degenerations of Calabi-Yau metrics", page)
+    assert not ax._same_article(entry | {"authors": ["A. Nother"]}, entry["title"], page)
+    assert not ax._same_article(entry | {"title": "Something else entirely here"}, entry["title"], page)
+    log = []
+    assert ax.find_id({"id": "1906.03368", "titles": [], "text": ""}, log) == "1906.03368"
+    assert ax.ID_RE.search("Preprint arXiv:1906.03368v3 [math.DG]").group(1) == "1906.03368"
+
+
+@needs_node
+def test_arxiv_reading_first_then_marker_for_the_gaps(tmp_path, fake_marker, monkeypatch):
+    from pdfa11y import arxiv_source, pipeline
+    monkeypatch.setenv("MATH_ARXIV", "1")
+    monkeypatch.setenv("MATH_CACHE_DIR", str(tmp_path / "cache"))
+    seen = {}
+
+    def fake_read(front, log):
+        seen["front"] = front                  # read from the PDF before the background work starts
+        log.append({"arxiv": "1234.5678", "used": True})
+        # the author's LaTeX has x_1 right (Marker misreads it as x_2), and no y
+        return {"id": "1234.5678", "pages": {"1": "$x_1$"}}
+    monkeypatch.setattr(arxiv_source, "read", fake_read)
+    pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
+    r = pipeline.remediate(pdf, str(tmp_path / "out"), name="n", ai=False)
+    c = r["math"]["counts"]
+    assert c["used"] == 2 and c["by_reading"] == {"arxiv": {"inline_used": 1, "display_used": 0},
+                                                  "marker": {"inline_used": 1, "display_used": 0}}
+    assert "words" in seen["front"] and r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
+    info = json.load(open(tmp_path / "out" / "n_math.json"))
+    assert sorted(f["id"] for f in info["formulas"]) == ["1.1", "a1.0"]
+    # only the last reading's misses are listed (Marker's x_2), not the first's
+    assert [u["id"] for u in info["unmatched"]] == ["1.0"] and info["arxiv"]["id"] == "1234.5678"
+    log = json.load(open(tmp_path / "out" / "n_ai_log.json"))["math_reading"]
+    assert log["arxiv_source"]["id"] == "1234.5678"
+    # saved with Marker's reading: a new upload of the same file asks neither again
+    monkeypatch.setattr(arxiv_source, "read", lambda front, log: 1 / 0)
+    fake_marker.write_text("#!/bin/sh\nexit 3\n")
+    r2 = pipeline.remediate(pdf, str(tmp_path / "out2"), name="n", ai=False)
+    assert r2["math"]["counts"]["used"] == 2 and not r2["math"].get("error")

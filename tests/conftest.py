@@ -4,6 +4,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("CHROME", "/usr/bin/google-chrome")
+# no arXiv lookups from tests (pdfa11y/arxiv_source.py is tested offline)
+os.environ["MATH_ARXIV"] = "0"
 
 
 def make_pdf(path, scanned=False):

@@ -207,12 +207,14 @@ def start_math_reading(src, outdir, math_json, scanned):
     alongside extraction, alt text, and the rest; read_math() waits for it before the formulas are placed.
     Returns a handle for read_math(), or None when there is nothing to read here. Which pages have math and the
     PDF's fingerprint are worked out first, in this thread (the PDF library isn't safe to share between threads);
-    the background thread only waits on the program. MATH_READER_PARALLEL=0 reads in turn instead."""
+    the background thread only waits on the program. MATH_READER_PARALLEL=0 reads in turn instead.
+    When the article is on arXiv (MATH_ARXIV, on by default), its own LaTeX is fetched alongside: it is the first
+    reading, and Marker's fills the gaps (pdfa11y/arxiv_source.py)."""
     import threading
-    from . import math_reader
+    from . import arxiv_source, math_reader
     if scanned or not math_reader.enabled() or (math_json and os.path.exists(math_json)):
         return None
-    h = {"log": [], "pages": {}, "fingerprint": "", "reused": False}
+    h = {"log": [], "pages": {}, "fingerprint": "", "reused": False, "arxiv": None}
     try:
         pages = math_reader.pages_with_math(src)
         if not pages:
@@ -220,21 +222,44 @@ def start_math_reading(src, outdir, math_json, scanned):
         h["fingerprint"] = key = math_reader.fingerprint(src, pages)
         saved = math_reader.cache_get(key)
         if saved:                                    # the same PDF was read before: no need to read it again
-            h.update(pages=saved["pages"], reused=True)
+            h.update(pages=saved["pages"], reused=True, arxiv=saved.get("arxiv"))
             h["log"].append({"program": os.path.basename(os.environ.get("MATH_READER_CMD", "")),
                              "pages": len(pages), "seconds": 0, "ok": True, "reused": True})
-            return h
+            if "arxiv" in saved or not arxiv_source.enabled():
+                return h
+        front = arxiv_source.prepare(src) if arxiv_source.enabled() else None
     except Exception as e:                           # noqa: BLE001 - reported, the document still goes on
         h["error"] = str(e)[:500]
         return h
 
+    def arxiv_work():
+        alog = []
+        # {"id": ""} when it isn't on arXiv: saved too, so the same PDF isn't looked up again
+        h["arxiv"] = arxiv_source.read(front, alog) or {"id": ""}
+        h["arxiv_log"] = alog
+
+    if h["reused"]:                                  # read by Marker before arXiv was looked at: only arXiv now
+        def work_arxiv_only():
+            arxiv_work()
+            math_reader.cache_put(key, h["pages"], saved.get("seconds", 0), h["arxiv"])
+        h["thread"] = threading.Thread(target=work_arxiv_only, name="arxiv-source", daemon=True)
+        h["thread"].start()
+        return h
+
     def work():
+        ax = threading.Thread(target=arxiv_work, name="arxiv-source", daemon=True) if front else None
+        if ax:
+            ax.start()
         try:
             md = math_reader.run_marker(src, pages, os.path.join(outdir, "math_reader"), h["log"])
             h["pages"] = {str(k): v for k, v in md.items()}
-            math_reader.cache_put(key, md, h["log"][-1].get("seconds", 0))
         except Exception as e:                       # noqa: BLE001
             h["error"] = str(e)[:500]
+        if ax:
+            ax.join()
+        if h["pages"]:
+            math_reader.cache_put(key, h["pages"], next((x.get("seconds", 0) for x in h["log"] if "program" in x), 0),
+                                  h["arxiv"])
 
     if os.environ.get("MATH_READER_PARALLEL", "1").strip() == "0":
         work()
@@ -243,6 +268,46 @@ def start_math_reading(src, outdir, math_json, scanned):
         h["thread"].start()
         h["parallel"] = True
     return h
+
+
+def place_readings(doc, info) -> dict:
+    """Put the formulas in: the article's own LaTeX from arXiv first (ids "a..."), when there is one, then Marker's
+    reading for what is still styled text. Both go through the same page check. Counts are the two together, with
+    each reading's own under "by_reading"."""
+    from . import math_reader
+    readings = []
+    if (info.get("arxiv") or {}).get("pages"):
+        readings.append(("arxiv", "a", {int(k): v for k, v in info["arxiv"]["pages"].items()}))
+    if info.get("pages"):
+        readings.append(("marker", "", {int(k): v for k, v in info["pages"].items()}))
+    total, by = None, {}
+    for n, (name, prefix, pages_md) in enumerate(readings):
+        c = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix, more=n > 0)
+        c["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix)
+        by[name] = {"inline_used": c["used"], "display_used": c["display"]["used"]}
+        if total is None:
+            total = c
+        else:
+            for k in ("used", "kept_as_text"):
+                total[k] = total.get(k, 0) + c.get(k, 0)
+            for k in ("used", "kept_as_text", "unnumbered"):
+                total["display"][k] = total["display"].get(k, 0) + c["display"].get(k, 0)
+    if len(readings) > 1:
+        # a formula the first reading couldn't place but the second did is not a miss: only the last reading's
+        # misses are listed (a person's own "leave as text" choices are always kept)
+        last = readings[-1][1]
+        keep = [u for u in doc.math_unmatched if u.get("kept") or _reading_of(u["id"]) == last]
+        total["not_matched"] = sum(1 for u in keep if not u.get("kept") and not u.get("display"))
+        total["display"]["not_matched"] = sum(1 for u in keep if not u.get("kept") and u.get("display")
+                                             and str(u["id"]).lstrip("a").startswith("d"))
+        doc.math_unmatched = keep
+    total["by_reading"] = by
+    total["style_fixed"] = math_reader.fix_styles(doc)
+    return total
+
+
+def _reading_of(fid) -> str:
+    return "a" if str(fid).startswith("a") else ""
 
 
 def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict | None:
@@ -256,9 +321,10 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
     # "fingerprint" first: the web app reads it from the top of the file when a document is deleted
     info = {"fingerprint": prev.get("fingerprint", ""),
             "engine": prev.get("engine", "marker"), "pages": prev.get("pages") or {}, "edits": prev.get("edits") or {},
-            "keep_text": prev.get("keep_text") or [], "log": prev.get("log") or []}
+            "keep_text": prev.get("keep_text") or [], "log": prev.get("log") or [], "arxiv": prev.get("arxiv"),
+            "arxiv_log": prev.get("arxiv_log") or []}
     ran_now = False
-    if not info["pages"]:
+    if not info["pages"] and not (info["arxiv"] or {}).get("pages"):
         h = started if started is not None else start_math_reading(src, outdir, None, scanned)
         if h is not None:
             t0 = time.time()
@@ -267,6 +333,8 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
             info["log"] += h["log"]
             info["fingerprint"] = h["fingerprint"]
             info["pages"] = h["pages"]
+            info["arxiv"] = h.get("arxiv")
+            info["arxiv_log"] = h.get("arxiv_log") or []
             ran_now = not h["reused"] and bool(h["pages"] or h.get("error"))
             if info["log"] and h.get("parallel"):
                 # how long the rest of the document waited for the reading (0 when it was done first)
@@ -274,12 +342,9 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
             if h.get("error"):
                 info["error"] = h["error"]
                 doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + h["error"][:200])
-    if info["pages"]:
+    if info["pages"] or (info["arxiv"] or {}).get("pages"):
         try:
-            pages_md = {int(k): v for k, v in info["pages"].items()}
-            counts = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"])
-            counts["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"])
-            counts["style_fixed"] = math_reader.fix_styles(doc)
+            counts = place_readings(doc, info)
         except Exception as e:                       # noqa: BLE001
             info["error"] = str(e)[:500]
             counts = None
@@ -301,6 +366,7 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
         json.dump(info, f, indent=1, ensure_ascii=False)
     out = {k: info.get(k) for k in ("counts", "error")}
     out["reading"] = (info["log"][-1] if info["log"] else {}) | {"this_run": ran_now}
+    out["arxiv"] = {"id": (info.get("arxiv") or {}).get("id"), "log": info.get("arxiv_log") or []}
     return out
 
 
@@ -367,6 +433,12 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                                "pages": r.get("pages"), "seconds": r.get("seconds"), "this_run": r.get("this_run"),
                                "reused_saved": bool(r.get("reused")) and not r.get("this_run"),
                                "counts": math_info.get("counts"), "error": math_info.get("error")}
+        ax = math_info.get("arxiv") or {}
+        if ax.get("log"):
+            # not AI, but sent outside: the arXiv number or the title (never the PDF or its text) went to arXiv
+            log["math_reading"]["arxiv_source"] = {
+                "what": "The article's own LaTeX source, looked up on arXiv (arxiv.org) by its title or arXiv number",
+                "id": ax.get("id"), "steps": ax["log"]}
         with open(p, "w") as f:
             json.dump(log, f, indent=1)
 

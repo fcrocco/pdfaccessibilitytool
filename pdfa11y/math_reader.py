@@ -189,7 +189,7 @@ def _cache_file(key: str) -> str | None:
 
 
 def cache_get(key: str) -> dict | None:
-    """An earlier reading of the same PDF: {"pages": {page: markdown}, "seconds": ...}, or None."""
+    """An earlier reading of the same PDF: {"pages": {page: markdown}, "seconds": ..., "arxiv": ...}, or None."""
     p = _cache_file(key)
     try:
         with open(p, encoding="utf-8") as f:
@@ -200,14 +200,18 @@ def cache_get(key: str) -> dict | None:
         return None
 
 
-def cache_put(key: str, pages_md: dict, seconds: float) -> None:
+def cache_put(key: str, pages_md: dict, seconds: float, arxiv: dict | None = None) -> None:
+    """arxiv: the article's own LaTeX reading from arXiv ({"id", "pages"}), kept with Marker's."""
     p = _cache_file(key)
     if not p or not pages_md:
         return
     os.makedirs(os.path.dirname(p), exist_ok=True)
     tmp = p + ".tmp"
+    entry = {"pages": {str(k): v for k, v in pages_md.items()}, "seconds": seconds}
+    if arxiv:
+        entry["arxiv"] = arxiv
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"pages": {str(k): v for k, v in pages_md.items()}, "seconds": seconds}, f, ensure_ascii=False)
+        json.dump(entry, f, ensure_ascii=False)
     os.replace(tmp, p)
 
 
@@ -357,6 +361,14 @@ class Stream:
                     pending_space = True
                 continue
             if t.startswith("\x00"):
+                # a formula already placed: nothing is matched across it (a second reading can't take
+                # characters from both sides of it)
+                self.chars.append("\x00")
+                self.raw.append("\x00")
+                self.tok.append(i)
+                self.level.append([])
+                self.mathy.append(False)
+                self.space_before.append(True)
                 pending_space = True
                 continue
             ch = _html.unescape(t)
@@ -472,12 +484,21 @@ def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool 
             if lv == "unmarked":
                 notes.append("scripts")
             ok = ok and bool(lv)
-        # don't take part of an ordinary word: a plain letter at either edge must not run on into another one
+        # don't take part of an ordinary word: a plain letter at either edge must not run on into another one.
+        # Italic counts as plain here when both letters are ordinary ASCII ones on the same line level (the
+        # "l" of an italic "nonlinear" is not the formula l)
+        def joined(a, b):
+            """Letters a and b run on into one word: both plain, or both ordinary ASCII letters in the same
+            italic piece of text (no tag between them: "<em>t</em>and" is a letter t, then a word)."""
+            if not stream.mathy[a] and not stream.mathy[b]:
+                return True
+            return all(stream.raw[k].isascii() and not stream.level[k] for k in (a, b)) and \
+                not any(t.startswith("<") for t in stream.tokens[stream.tok[a] + 1:stream.tok[b]])
         if ok and i > 0 and not stream.space_before[i] and WORD_RE.match(stream.chars[i]) and \
-                WORD_RE.match(stream.chars[i - 1]) and not stream.mathy[i] and not stream.mathy[i - 1]:
+                WORD_RE.match(stream.chars[i - 1]) and joined(i - 1, i):
             ok = False
         if ok and j < len(stream.chars) and not stream.space_before[j] and WORD_RE.match(stream.chars[j - 1]) and \
-                WORD_RE.match(stream.chars[j]) and not stream.mathy[j - 1] and not stream.mathy[j]:
+                WORD_RE.match(stream.chars[j]) and joined(j - 1, j):
             ok = False
         # every plain (unstyled) letter inside must belong to a short name (CP, log, Diam), not a word
         if ok:
@@ -647,12 +668,16 @@ def lookalike_variants(latex: str) -> list[str]:
     return [v for v in dict.fromkeys(out) if v != latex][:8]
 
 
-def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dict:
+def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "",
+          more: bool = False) -> dict:
     """Put proven formulas into the document's paragraphs, list items, and headings.
     pages_md: {page: markdown} from the program (page 0 = unknown page, matched across the whole document).
     edits: {formula id: LaTeX} typed by a reviewer (checked the same way).
     keep_text: formula ids a reviewer chose to leave as styled text (found, so later formulas stay in step,
     but not replaced).
+    prefix: put before each formula id (a second reading's ids stay apart from the first's: "a3.12").
+    more: a second reading after a first one: formulas already placed stay, and only what's still styled text
+    is looked at.
     Sets doc.math = {id: {...}}. Returns counts for the report."""
     edits = edits or {}
     keep_text = set(keep_text or ())
@@ -660,8 +685,8 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
     for page in sorted(pages_md):
         for n, latex in enumerate(inline_formulas(pages_md[page])):
             formulas.append((page, n, latex))
-    read_latex = {f"{p}.{n}": latex for p, n, latex in formulas}
-    latex_for = {f"{p}.{n}": edits.get(f"{p}.{n}", latex) for p, n, latex in formulas}
+    read_latex = {f"{prefix}{p}.{n}": latex for p, n, latex in formulas}
+    latex_for = {f"{prefix}{p}.{n}": edits.get(f"{prefix}{p}.{n}", latex) for p, n, latex in formulas}
     variants = {fid: lookalike_variants(latex) for fid, latex in latex_for.items() if fid not in edits}
     uniq = sorted(set(latex_for.values()) | {v for vs in variants.values() for v in vs})
     conv = dict(zip(uniq, convert(uniq)))
@@ -687,12 +712,13 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
         else:
             b.items[k] = v
 
-    doc.math = {}
+    if not more or getattr(doc, "math", None) is None:
+        doc.math = {}
     counts = {"read": len(formulas), "used": 0, "not_matched": 0, "not_converted": 0, "too_simple": 0}
-    unmatched = []
+    unmatched = list(getattr(doc, "math_unmatched", None) or []) if more else []
     cursor = {}                        # page -> (slot index, char position)
     streams = {}
-    mid = 0
+    mid = max([k for k in doc.math if isinstance(k, int)] + [-1]) + 1
 
     def later_takes(k, page, i, a, b, start):
         """A longer formula read just after this one whose own place holds these characters (the reader's
@@ -701,17 +727,17 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
         for page2, n2, _ in formulas[k + 1:k + 5]:
             if page2 != page:
                 break
-            c2 = conv.get(latex_for[f"{page2}.{n2}"]) or {}
+            c2 = conv.get(latex_for[f"{prefix}{page2}.{n2}"]) or {}
             if "mathml" not in c2:
                 continue
             for chs2, poss2 in mathml_chars(c2["mathml"]):
-                r2 = find(st, chs2, poss2, start, drawn=drawn_accents(latex_for[f"{page2}.{n2}"]))
+                r2 = find(st, chs2, poss2, start, drawn=drawn_accents(latex_for[f"{prefix}{page2}.{n2}"]))
                 if r2 and r2[0] <= a and r2[1] >= b and r2[1] - r2[0] > b - a:
-                    return f"{page2}.{n2}"
+                    return f"{prefix}{page2}.{n2}"
         return None
 
     for k_f, (page, n, _) in enumerate(formulas):
-        fid = f"{page}.{n}"
+        fid = f"{prefix}{page}.{n}"
         latex = latex_for[fid]
         c = conv.get(latex) or {}
         if "mathml" not in c:
@@ -876,23 +902,24 @@ def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
     return not extra and not (printed - shown)
 
 
-def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dict:
+def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "") -> dict:
     """Numbered display equations: the reader's version replaces the picture of the equation when it shows
     exactly the printed characters (the same marks, the same number of times; the page's text layer can't
     say where each one sits in a 2-D layout, so a person may still check it). Matched by equation number.
-    Adds the formulas to doc.math (ids "d<page>.<number>") and sets block.math for the renderer."""
+    Adds the formulas to doc.math (ids "d<page>.<number>", after prefix) and sets block.math for the renderer.
+    An equation a first reading already placed (or a person kept as a picture) is left alone."""
     edits, keep_text = edits or {}, set(keep_text or ())
     eqs = [b for b in doc.blocks if b.kind == "equation" and b.caption]
     found = []
     for page in sorted(pages_md):
         for num, latex in display_formulas(pages_md[page]):
-            fid = f"d{page}.{num}"
+            fid = f"{prefix}d{page}.{num}"
             found.append((fid, page, num, latex, edits.get(fid, latex)))
     counts = {"read": len(found), "used": 0, "not_matched": 0, "not_converted": 0}
     unnum = []
     for page in sorted(pages_md):
         for k, latex in enumerate(unnumbered_displays(pages_md[page])):
-            fid = f"u{page}.{k}"
+            fid = f"{prefix}u{page}.{k}"
             unnum.append((fid, page, latex, edits.get(fid, latex)))
     uniq = sorted({x[4] for x in found} | {x[3] for x in unnum})
     uniq = sorted(set(uniq) | {v for u in uniq for v in lookalike_variants(u)})
@@ -903,7 +930,8 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
         doc.math_unmatched = []
     taken = set()
     for fid, page, num, read, latex in found:
-        cands = [b for b in eqs if b.caption == num and id(b) not in taken]
+        cands = [b for b in eqs if b.caption == num and id(b) not in taken and not getattr(b, "math", None)
+                 and not getattr(b, "math_kept", False)]
         b = min(cands, key=lambda x: abs((x.page or 0) - page), default=None) if cands else None
         if b is None or (page and abs((b.page or 0) - page) > 1):
             continue                                  # no picture of this equation in the copy: nothing to replace
@@ -930,6 +958,7 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
             counts["kept_as_text"] = counts.get("kept_as_text", 0) + 1
             doc.math_unmatched.append(entry | {"why": "you chose to leave it as styled text", "kept": True,
                                                "orig_text": b.text})
+            b.math_kept = True
             continue
         f = entry | {"mathml": _compact(c["mathml"]), "speech": c.get("speech", ""), "orig_html": "",
                      "orig_text": b.text, "edited": fid in edits,

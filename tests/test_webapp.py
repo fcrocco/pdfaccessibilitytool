@@ -311,13 +311,15 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     tok = csrf(client)
     page = client.get("/settings").text
     assert "Math Reading" in page and "isn't installed" in page and ">off<" in page
+    assert ms.arxiv_on() and 'id="math_arxiv"' in page
     prog = tmp_path / "marker_single"
     prog.write_text(f"#!{__import__('sys').executable}\n" + FAKE_MARKER)
     prog.chmod(0o755)
     monkeypatch.setenv("MATH_READER_CMD", str(prog))
     monkeypatch.setenv("MATH_READER_PAGES", "all")       # the engine runs in its own process
     r = client.post("/settings/math", data={"csrf": tok, "math_reading": "on"}, follow_redirects=False)
-    assert r.status_code == 303 and ms.enabled() and ms.env_for_jobs() == {"MATH_READER": "marker"}
+    # the arXiv lookup is on until the admin unticks it (here it is unticked: tests make no lookups)
+    assert r.status_code == 303 and ms.enabled() and ms.env_for_jobs() == {"MATH_READER": "marker", "MATH_ARXIV": "0"}
     assert ">on<" in client.get("/settings").text
 
     # math reading is AI: with only math reading on, the document's AI switch can be turned on, and it says so
