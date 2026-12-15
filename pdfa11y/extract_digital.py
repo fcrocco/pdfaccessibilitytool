@@ -227,7 +227,8 @@ def build_document(path: str, source_name: str) -> Document:
                 icon_spans = [s for s in spans if ICON_FONTS.search(s["font"]) and not s["text"].strip()]
                 if not text.strip() and not icon_spans:
                     continue
-                lines.append({"bbox": pymupdf.Rect(l["bbox"]), "spans": spans, "text": text, "block": bi})
+                lines.append({"bbox": pymupdf.Rect(l["bbox"]), "spans": spans, "text": text, "block": bi,
+                              "seq": len(lines)})
                 for s in spans:
                     if s["text"].strip():
                         size_chars[round(s["size"], 1)] += len(s["text"])
@@ -612,8 +613,8 @@ def _attach_numerators(lines, body) -> int:
         nb = N["bbox"]
         best = None
         for M in lines:
-            if M is N or M["bbox"].width <= nb.width * 1.5:
-                continue
+            if M is N or M["bbox"].width <= nb.width * 1.5 or not re.search(r"[A-Za-z]{3,}", M["text"]):
+                continue                                # only in a sentence; a display formula keeps its order
             big = [sp for sp in M["spans"] if sp["text"].strip() and "origin" in sp]
             main = max(big, key=lambda sp: (sp["size"], len(sp["text"]))) if big else None
             if main is None or main["size"] < body * 0.95:
@@ -644,6 +645,8 @@ def _attach_numerators(lines, body) -> int:
         M, k = best
         num = [dict(sp, frac="num") for sp in N["spans"] if sp["text"].strip()]
         num[0]["frac"] = "num0"                    # first piece of the numerator: a word space before it
+        M.setdefault("stream", [(M.get("seq", 0), _clean(M["text"]))])
+        M["stream"] += N.get("stream", [(N.get("seq", 0), _clean(N["text"]))])   # for an equation's text
         M["spans"][k] = dict(M["spans"][k], frac="den")
         M["spans"] = M["spans"][:k] + num + M["spans"][k:]
         M["text"] = "".join(sp["text"] for sp in M["spans"])
@@ -1529,26 +1532,103 @@ def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(),
         c = pymupdf.Point((L["bbox"].x0 + L["bbox"].x1) / 2, (L["bbox"].y0 + L["bbox"].y1) / 2)
         return any(c in tr for tr in table_rects)
     keep = [L for L in lines if in_table(L) or (margin_mode and L["bbox"].x0 > 0.74 * W)]
-    free = sorted([L for L in lines if L not in keep],
-                  key=lambda L: (round((L["bbox"].y0 + L["bbox"].y1) / 2), L["bbox"].x0))
+    free = [L for L in lines if L not in keep]
+    mid = {id(L): (L["bbox"].y0 + L["bbox"].y1) / 2 for L in free}
+    body = Counter(round(s["size"], 1) for L in free for s in L["spans"] if s["text"].strip()).most_common(1)
+    body = body[0][0] if body else 10
+    xkey = {id(L): L["bbox"].x0 for L in free}
+    glued = set()
+    # A radical sign or a big operator (∫, ∑), or a tiny raised/lowered piece of a formula (the "n − 2" over "n" of an exponent, a
+    # subscript "j" under it), can be stored as a line of its own. When the PDF stores such pieces between
+    # two parts of one text line, they belong inside that line, in the PDF's own order, not before or
+    # after the whole line (which is where sorting by height puts them).
+    def tiny(L):
+        sp = [s_ for s_ in L["spans"] if s_["text"].strip()]
+        return bool(sp) and (re.fullmatch(r"\s*[√∛∜∫∬∭∮∑∏∐⋃⋂]+\s*", L["text"]) is not None
+                             or len(_clean(L["text"])) <= 4 and all(s_["size"] <= 0.86 * body for s_ in sp))
+    by_seq = sorted((L for L in free if "seq" in L), key=lambda L: L["seq"])
+    i = 0
+    while i < len(by_seq):
+        j = i + 1
+        while j < len(by_seq) and tiny(by_seq[j]):
+            j += 1
+        if j > i + 1 and j < len(by_seq):
+            A, B, run = by_seq[i], by_seq[j], by_seq[i + 1:j]
+            ab = A["bbox"]
+            bb = B["bbox"]
+            if B["seq"] - A["seq"] <= j - i + 2 and abs(mid[id(A)] - mid[id(B)]) < 3 and bb.x0 >= ab.x1 - 4 \
+                    and all(ab.x1 - 4 <= r["bbox"].x0 and r["bbox"].x1 <= bb.x0 + 2 * body for r in run) \
+                    and all(r["bbox"].y1 >= ab.y0 - 0.6 * body and r["bbox"].y0 <= ab.y1 + 0.6 * body for r in run):
+                for t, r in enumerate(run, 1):
+                    mid[id(r)] = mid[id(A)]
+                    xkey[id(r)] = ab.x1 + 0.01 * t
+                    glued.add(id(r))
+                xkey[id(B)] = max(xkey[id(B)], ab.x1 + 0.01 * (len(run) + 1))
+                mid[id(B)] = mid[id(A)]
+                glued.add(id(B))
+            elif B["seq"] - A["seq"] <= j - i + 2 and all(
+                    abs(r["bbox"].x0 - bb.x0) <= 2 * body and r["bbox"].y1 >= bb.y0 - 0.6 * body
+                    and r["bbox"].y0 <= bb.y1 for r in run):
+                # the pieces open the line (a "√" and a numerator at the start of a line): they go first
+                for t, r in enumerate(run):
+                    mid[id(r)] = mid[id(B)]
+                    xkey[id(r)] = min(r_["bbox"].x0 for r_ in run + [B]) - 0.01 * (len(run) - t)
+                    if t:
+                        glued.add(id(r))
+                glued.add(id(B))
+            i = j
+            continue
+        i += 1
+    # One row of a display formula with fractions (unnumbered, so not cut out as an equation) is stored as
+    # several overlapping pieces at different heights: "( 1" then "16 𝑦" then "𝛼𝛽 𝑑𝑟 − 3". Read top to bottom
+    # they come apart into separate lines; kept in the PDF's own order they read as printed.
+    def mathy(L):
+        t = _clean(L["text"])
+        return bool(t) and not re.search(r"[A-Za-z]{4,}", t) and re.search(r"[\U0001D400-\U0001D7FF\u0370-\u03FF\u2200-\u22FF]", t)
+    i = 0
+    while i < len(by_seq):
+        A = by_seq[i]
+        if id(A) in glued or not mathy(A):
+            i += 1
+            continue
+        band = pymupdf.Rect(A["bbox"])
+        j = i + 1
+        while j < len(by_seq) and by_seq[j]["seq"] == by_seq[j - 1]["seq"] + 1 and id(by_seq[j]) not in glued \
+                and mathy(by_seq[j]) and by_seq[j]["bbox"].y0 < band.y1 - 1 and by_seq[j]["bbox"].y1 > band.y0 + 1 \
+                and by_seq[j]["bbox"].x0 >= band.x0 - 2:
+            band |= by_seq[j]["bbox"]
+            j += 1
+        run = by_seq[i:j]
+        if len(run) >= 2 and max(abs(mid[id(r)] - mid[id(A)]) for r in run) >= 0.3 * body and band.height <= 3 * body:
+            row = sorted(mid[id(r)] for r in run)[len(run) // 2]
+            for t, r in enumerate(run):
+                mid[id(r)] = row
+                xkey[id(r)] = band.x0 + 0.01 * t
+                if t:
+                    glued.add(id(r))
+        i = max(j, i + 1)
+    free.sort(key=lambda L: (round(mid[id(L)]), xkey[id(L)]))
     out = []
     for L in free:
         if out:
             A = out[-1]
-            ya, yb = (A["bbox"].y0 + A["bbox"].y1) / 2, (L["bbox"].y0 + L["bbox"].y1) / 2
+            ya, yb = mid.get(id(A), (A["bbox"].y0 + A["bbox"].y1) / 2), mid[id(L)]
             gap = L["bbox"].x0 - A["bbox"].x1
             size = max((s["size"] for s in A["spans"]), default=10)
             icon_between = any(r.x0 >= A["bbox"].x1 - 2 and r.x1 <= L["bbox"].x0 + 2 and abs((r.y0 + r.y1) / 2 - ya) < size
                                for r in small_imgs)
             across = any(A["bbox"].x0 < c <= L["bbox"].x0 + 3 for c in cuts)    # neighbouring column, not a fragment
-            if abs(ya - yb) < 3 and -1 <= gap and not across and (gap < 1.3 * size or (icon_between and gap < 90)):
+            forced = id(L) in glued and abs(ya - yb) < 3
+            if forced or abs(ya - yb) < 3 and -1 <= gap and not across and (gap < 1.3 * size or (icon_between and gap < 90)):
                 A = dict(A)
                 last = dict(A["spans"][-1])
-                if not last["text"].endswith(" ") and not L["spans"][0]["text"].startswith(" ") and gap > 0.1 * size:
+                if not last["text"].endswith(" ") and not L["spans"][0]["text"].startswith(" ") \
+                        and (gap > 0.1 * size or forced):
                     last["text"] = last["text"] + " "
                 A["spans"] = A["spans"][:-1] + [last] + L["spans"]
                 A["text"] = A["text"] + " " + L["text"]
                 A["bbox"] = pymupdf.Rect(A["bbox"]) | L["bbox"]
+                mid[id(A)] = ya
                 out[-1] = A
                 continue
         out.append(L)
@@ -1625,16 +1705,57 @@ def _one_column_bands(lines, nums, body):
         0.5 * min(L["bbox"].height, M["bbox"].height)
     ok = {id(L) for L in cand} | num_ids
     cand = [L for L in cand if not any(id(M) not in ok and rowmate(L, M) for M in lines)]
+    # a raised piece stored right before or after a sentence's line and touching it (the ∫ of "the
+    # integral ∫_D ...") is part of that sentence
+    seq_line = {L.get("seq"): L for L in lines if "seq" in L}
+    def glued_to_prose(L):
+        for dq in (-1, 1):
+            M = seq_line.get(L.get("seq", -99) + dq)
+            if M is not None and id(M) not in ok and \
+                    min(L["bbox"].y1, M["bbox"].y1) - max(L["bbox"].y0, M["bbox"].y0) > -1.5 and \
+                    (abs(M["bbox"].x0 - L["bbox"].x1) < 6 or abs(L["bbox"].x0 - M["bbox"].x1) < 6):
+                return True
+        return False
+    cand = [L for L in cand if not glued_to_prose(L)]
     mid = lambda r: (r.y0 + r.y1) / 2
     bands = {id(N): [] for N in nums}
     rects = {id(N): pymupdf.Rect(N["bbox"]) for N in nums}
     left = []
-    for L in cand:
-        d, N = min(((abs(mid(L["bbox"]) - mid(N["bbox"])), N) for N in nums), key=lambda t: t[0])
-        if d <= 2.2 * body:
-            bands[id(N)].append(L); rects[id(N)] |= L["bbox"]
+    # pieces of one row (stored one after another in the PDF, overlapping in height: a fraction's numerator,
+    # denominator, and the rest of the row) go to the same equation, measured from the whole row
+    rows = []
+    for L in sorted(cand, key=lambda L: L.get("seq", 0)):
+        R = rows[-1] if rows else None
+        if R and L.get("seq", -9) == R[-1].get("seq", -99) + 1 and \
+                min(L["bbox"].y1, R[-1]["bbox"].y1) - max(L["bbox"].y0, R[-1]["bbox"].y0) > 1:
+            R.append(L)
         else:
-            left.append(L)
+            rows.append([L])
+    for R in rows:
+        rr = pymupdf.Rect(R[0]["bbox"])
+        for L in R:
+            rr |= L["bbox"]
+        d, N = min(((abs(mid(rr) - mid(N["bbox"])), N) for N in nums), key=lambda t: t[0])
+        if d <= 2.2 * body:
+            bands[id(N)] += R; rects[id(N)] |= rr
+        else:
+            left += R
+    # a piece stored right next to a band's piece in the PDF, on the same row, is part of that equation
+    # (a numerator at the far end of a tall equation is closer to the next number down)
+    band_of = {id(L): k for k, b in bands.items() for L in b}
+    seq_at = {L.get("seq"): L for L in lines if "seq" in L}
+    changed = True
+    while changed:
+        changed = False
+        for L in list(left):
+            for dq in (-1, 1, -2, 2):
+                M = seq_at.get(L.get("seq", -99) + dq)
+                if M is not None and id(M) in band_of and \
+                        min(L["bbox"].y1, M["bbox"].y1) - max(L["bbox"].y0, M["bbox"].y0) > 0:
+                    k = band_of[id(M)]
+                    bands[k].append(L); rects[k] |= L["bbox"]; band_of[id(L)] = k; left.remove(L)
+                    changed = True
+                    break
     for _ in range(3):
         for L in list(left):
             for N in nums:
@@ -1707,6 +1828,13 @@ def _preview(page, rect, img: bytes):
 EQNO = re.compile(r"\(\d{1,3}(?:\.\d{1,3}){0,2}[a-z]?\)")
 
 
+def _stream_text(band, N):
+    """An equation's text in the order the PDF itself stores its pieces (the order a screen reader reads the
+    original in), not top to bottom: stacked fractions and big brackets interleave line by line."""
+    pieces = [p for L in band if L is not N for p in L.get("stream", [(L.get("seq", 0), _clean(L["text"]))])]
+    return " ".join(t for _, t in sorted(pieces, key=lambda p: p[0]))
+
+
 def _find_equations(page, lines, body):
     """Numbered display equations: a "(n)" line at a column's right edge plus the indented/math lines
     around it. Returns (items, consumed line ids)."""
@@ -1745,7 +1873,7 @@ def _find_equations(page, lines, body):
             if body_rect.width < 10 or body_rect.height < 5:
                 continue
             png = equation_image(page, body_rect)
-            lin = " ".join(_clean(L["text"]) for L in band if L is not N)
+            lin = _stream_text(band, N)
             items.append(Item("equation", rect, 0, {"png": png, "num": _clean(N["text"]).strip("()"), "text": lin,
                                                     "size": (body_rect.width, body_rect.height),
                                                 "preview": _preview(page, body_rect, png)}))
@@ -1785,7 +1913,7 @@ def _find_equations(page, lines, body):
         if body_rect.width < 10 or body_rect.height < 5:
             continue
         png = equation_image(page, body_rect)
-        lin = " ".join(_clean(L["text"]) for L in band if L is not N)
+        lin = _stream_text(band, N)
         num = _clean(N["text"]).strip("()")
         items.append(Item("equation", rect, 0, {"png": png, "num": num, "text": lin,
                                                 "size": (body_rect.width, body_rect.height),

@@ -226,6 +226,23 @@ Equations use keys `eq:<number>`: `latex` becomes MathML in the HTML, and `alt` 
 Image ids appear in `*_result.json` under `alts` and `contexts`. The included `samples/*.alt.json` files
 are the drafts used for the three test files.
 
+## Formula pieces stored apart (math papers)
+
+Math typesetting stores pieces of one printed line as separate PDF lines at different heights: a radical
+sign or a big ∫/∑, the "n − 2" over "n" of an exponent, a fraction's numerator, a subscript under it. Read
+top to bottom, those pieces jump to the line above or below. The engine keeps them where the PDF stores them:
+
+- a tiny piece (or a radical/big operator) stored between two parts of one text line goes inside that
+  line, in the PDF's order (`_merge_baseline_fragments`); pieces stored just before a line open it;
+- the overlapping pieces of one row of an unnumbered display formula are joined in the PDF's order;
+- a small numerator is moved into its sentence only in a sentence (`_attach_numerators`), never in a
+  display formula;
+- a numbered equation's pieces of one row go to the same equation, and its text (used for the spoken
+  fallback and the content check) follows the PDF's order (`_stream_text`);
+- a raised piece glued to a sentence (the ∫ of "the integral ∫_D ...") stays in the sentence.
+
+With these, the Calabi-Yau sample matches the original word for word (it was 36 unexplained differences).
+
 ## Known limits
 
 - Output is reflowed (content and order preserved), not a pixel facsimile of the original page.
