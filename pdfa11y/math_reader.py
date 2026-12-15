@@ -43,7 +43,7 @@ MATH_RANGES = ((0x1D400, 0x1D7FF), (0x0370, 0x03FF), (0x2200, 0x22FF), (0x2190, 
 FOLD = {"ϵ": "ε", "ϕ": "φ", "ϑ": "θ", "ϱ": "ρ", "ϖ": "π", "ς": "σ", "−": "-", "–": "-", "∗": "*", "⋆": "*",
         "′": "'", "’": "'", "∶": ":", "∣": "|", "‖": "||", "∥": "||", "·": "⋅", "∙": "⋅", "…": "...", "⋯": "⋅⋅⋅", "―": "‾", "⁃": "-",
         "˜": "~", "̃": "~", "ˆ": "^", "̂": "^", "¯": "‾", "̄": "‾", "‾": "‾", "˙": "˙", "̇": "˙", "⟨": "〈", "⟩": "〉",
-        "∖": "\\", "√": "", "ı": "i", "ȷ": "j", "ℏ": "ħ", "∼": "~", "‐": "-", "＝": "="}
+        "∖": "\\", "◦": "∘", "√": "", "ı": "i", "ȷ": "j", "ℏ": "ħ", "∼": "~", "‐": "-", "＝": "="}
 # marks MathML writes that the page doesn't print as a character
 SILENT = set("⁡⁢⁣⁤​  \t\n")
 
@@ -365,30 +365,45 @@ class Stream:
 
 
 def _levels_agree(page_levels: list, formula_pos: list):
-    """Raised and lowered characters on the page must be raised and lowered in the formula, and the other way
-    round (the outermost level: the page's text doesn't show a script inside a script). Positions inside
-    fractions, roots, and accents ('?') can't be compared and are accepted. Returns True, False, or
-    "unmarked" when the page's text marks nothing as raised or lowered here (some PDFs store a subscript as
-    an ordinary character), so it can't say."""
+    """Raised and lowered characters on the page must be raised and lowered the same way in the formula (the
+    outermost level: the page's text doesn't show a script inside a script). Positions inside fractions, roots,
+    and accents ('?') can't be compared and are accepted. Returns True, False, or "unmarked" when the page's
+    text keeps a script of the formula on the line (some PDFs store a subscript as an ordinary character), so
+    it can't say; a person may check those ("scripts")."""
     if any(fp and "?" not in fp for fp in formula_pos) and not any(page_levels):
         return "unmarked"
+    partly = False
     for pl, fp in zip(page_levels, formula_pos):
         if "?" in fp:
             continue
-        if bool(pl) != bool(fp):
+        if pl and not fp:                            # raised or lowered on the page, on the line in the formula
             return False
+        if fp and not pl:                            # some PDFs store one script on the line: can't say
+            partly = True
+            continue
         if pl and fp and pl[0] != fp[0]:            # the page can't show a script inside a script
             return False
-    return True
+    return "unmarked" if partly else True
 
 
 WORD_RE = re.compile(r"[A-Za-z]")
 
 
-def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool = True):
+WIDE_ACCENT_RE = re.compile(r"\\wide(?:hat|tilde)(?![a-zA-Z])|\\(?:hat|tilde)\s*\{\s*(?:\\math[a-z]+\s*\{\s*)?"
+                            r"(?=[A-Z]|\\(?:Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega)(?![a-zA-Z]))")
+
+
+def drawn_accents(latex: str) -> int:
+    """Hats and tildes the page may draw as a line instead of storing a character: wide ones (\\widehat),
+    and those over a capital letter. A small hat over a small letter must be printed as a character."""
+    return len(WIDE_ACCENT_RE.findall(latex))
+
+
+def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool = True, drawn: int = 0):
     """First place at or after printed character `start` where the formula's characters are printed.
     Returns (begin, end, notes) in stream.chars, or None. notes lists what couldn't be compared ("scripts").
-    strict=False skips the raised/lowered and accent checks (only to explain a mismatch)."""
+    strict=False skips the raised/lowered and accent checks (only to explain a mismatch). drawn: how many of
+    the formula's hats and tildes the page may draw instead of storing (drawn_accents)."""
     keep = [k for k, c in enumerate(chars) if c not in ACCENTS]
     key = _dots("".join(chars[k] for k in keep))
     kposs = [poss[k] for k in keep]
@@ -409,7 +424,12 @@ def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool 
         notes = []
         ok = any(stream.mathy[i:j])
         if strict:
-            ok = ok and sorted(c for c in stream.chars[i:j] if c in ACCENTS and c not in BARS) == accents
+            page_acc = Counter(c for c in stream.chars[i:j] if c in ACCENTS and c not in BARS)
+            missing = Counter(accents) - page_acc
+            ok = ok and not (page_acc - Counter(accents)) and sum(missing.values()) <= drawn \
+                and set(missing) <= {"^", "~"}                 # a wide hat or tilde drawn, not stored
+            if ok and missing:
+                notes.append("layout")
             lv = _levels_agree([stream.level[k] for k in inner], kposs)
             if lv == "unmarked":
                 notes.append("scripts")
@@ -562,6 +582,33 @@ def style_fix(latex: str, printed: str) -> tuple[str, list[str]]:
     return new, changes
 
 
+# letters the reader confuses with a look-alike: (plain letter, LaTeX command). The page decides.
+LOOKALIKES = (("v", "nu"), ("Y", "Upsilon"))
+
+
+def lookalike_variants(latex: str) -> list[str]:
+    """The reader's LaTeX with look-alike letters swapped (v for \\nu, or the other way; Y and \\Upsilon),
+    one kind at a time and all together, outside words set in text (\\text{dvol}): tried only when the
+    reading as written doesn't match the page, and used only if a swapped version does."""
+    words = re.compile(r"(\\(?:text|mathrm|operatorname)\s*\{[^}]*\})")
+
+    def swap(t, letter, cmd):
+        plain = re.compile(r"(?<![\\a-zA-Z])" + letter + r"(?![a-zA-Z])")
+        named = re.compile(r"\\" + cmd + r"(?![a-zA-Z])")
+        parts = words.split(t)
+        one = "".join(p if k % 2 else plain.sub(lambda m: "\\" + cmd + " ", p) for k, p in enumerate(parts))
+        other = "".join(p if k % 2 else named.sub(letter, p) for k, p in enumerate(parts))
+        return [x for x in (one, other) if x != t]
+    out = []
+    for letter, cmd in LOOKALIKES:
+        out += swap(latex, letter, cmd)
+    both = [latex]
+    for letter, cmd in LOOKALIKES:
+        both = [y for x in both for y in ([x] + swap(x, letter, cmd))]
+    out += both
+    return [v for v in dict.fromkeys(out) if v != latex][:8]
+
+
 def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dict:
     """Put proven formulas into the document's paragraphs, list items, and headings.
     pages_md: {page: markdown} from the program (page 0 = unknown page, matched across the whole document).
@@ -577,7 +624,8 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
             formulas.append((page, n, latex))
     read_latex = {f"{p}.{n}": latex for p, n, latex in formulas}
     latex_for = {f"{p}.{n}": edits.get(f"{p}.{n}", latex) for p, n, latex in formulas}
-    uniq = sorted(set(latex_for.values()))
+    variants = {fid: lookalike_variants(latex) for fid, latex in latex_for.items() if fid not in edits}
+    uniq = sorted(set(latex_for.values()) | {v for vs in variants.values() for v in vs})
     conv = dict(zip(uniq, convert(uniq)))
 
     # where text lives: (block, field index) pairs, in reading order, per page
@@ -630,19 +678,27 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
         if page:
             # a paragraph that starts on the page before (or runs on to the next one) belongs to that page
             order += [i for i, (b, _) in enumerate(slots) if b.page in (page - 1, page + 1)]
-        hit = None
-        for k_try, i in enumerate(order):
-            if i not in streams:
-                streams[i] = Stream(get(slots[i]))
-            st = streams[i]
-            start = pos if i == si and k_try == 0 else 0
-            for chs, poss in readings:
-                r = find(st, chs, poss, start)
-                if r:
-                    hit = (i, r)
-                    break
-            if hit:
-                break
+        def search(readings, latex):
+            for k_try, i in enumerate(order):
+                if i not in streams:
+                    streams[i] = Stream(get(slots[i]))
+                st = streams[i]
+                start = pos if i == si and k_try == 0 else 0
+                for chs, poss in readings:
+                    r = find(st, chs, poss, start, drawn=drawn_accents(latex))
+                    if r:
+                        return i, r
+            return None
+        hit = search(readings, latex)
+        if not hit:
+            # a look-alike letter misread (v for ν): the page's letter is used when that makes it match
+            for v in variants.get(fid, ()):
+                cv = conv.get(v) or {}
+                if "mathml" in cv:
+                    hit = search(mathml_chars(cv["mathml"]), v)
+                    if hit:
+                        latex, c, readings = v, cv, mathml_chars(cv["mathml"])
+                        break
         if not hit:
             counts["not_matched"] += 1
             loose = any(find(streams[i], chs, poss, 0, strict=False) for i in order for chs, poss in readings)
@@ -689,8 +745,13 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
 
 
 DISPLAY_RE = re.compile(r"\$\$(.+?)\$\$", re.S)
-DISPLAY_NUM_RE = re.compile(r"(?:\\[qQ]?quad|\\[,;:!]|~|\s)*(?:\\tag\*?\{\s*\(?|\(\s*)"
-                            r"(\d{1,3}(?:\.\d{1,3}){0,2}[a-z]?)\s*\)?\s*\}?\s*\.?\s*$")
+DISPLAY_NUM_RE = re.compile(r"(?:\\[qQ]?quad|\\[,;:!]|~|\s)*(?:\\tag\*?\{\s*\(?|\(\s*(?:\\(?:text|mathrm)\s*\{)?)"
+                            r"([A-Z]?\.?\d{1,3}(?:\.\d{1,3}){0,2}[a-z]?)\s*\}?\s*\)?\s*\}?\s*\.?\s*$")
+
+
+def unnumbered_displays(md: str) -> list[str]:
+    """Display equations ($$...$$) of a page's markdown that carry no equation number."""
+    return [m.group(1).strip() for m in DISPLAY_RE.finditer(md) if not DISPLAY_NUM_RE.search(m.group(1).strip())]
 
 
 def display_formulas(md: str) -> list[tuple[str, str]]:
@@ -708,6 +769,52 @@ def _marks(text: str) -> Counter:
     return Counter(f for ch in text for f in fold(ch))
 
 
+BIG_OPS = {"∑": r"\\sum", "∏": r"\\prod", "∐": r"\\coprod", "∫": r"\\int", "∬": r"\\iint", "∭": r"\\iiint",
+           "∮": r"\\oint", "⋃": r"\\bigcup", "⋂": r"\\bigcap", "⨁": r"\\bigoplus", "⨂": r"\\bigotimes"}
+DRAWN_PIECES = {chr(c) for c in range(0x239B, 0x23B4)} | {"⎪"}     # pieces of tall brackets and braces
+QED = set("□∎")
+
+
+def _count(pattern: str, latex: str) -> int:
+    return len(re.findall(pattern + r"(?![a-zA-Z])", latex))
+
+
+def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
+    """A display equation's reading shows exactly the printed marks (the same marks, the same number of times),
+    allowing only for marks a PDF draws as lines or pictures instead of storing them as characters: over- and
+    underlines, wide hats and tildes, big operators (∑, ∫), and stretched brackets and braces (which the page
+    may store as pieces, or not at all). Every other printed character must be in the formula, and nothing else."""
+    shown = Counter(_dots("".join(mathml_chars(mathml)[0][0])))
+    printed = Counter(_dots("".join(fold(ch) for ch in printed_text)))
+    for ch in QED:
+        printed.pop(ch, None)
+    tall = re.search(r"\\left|\\[bB]igg?|\\begin\{[a-zA-Z]*(?:cases|matrix)\}", latex)
+    if tall:
+        for ch in DRAWN_PIECES:
+            printed.pop(ch, None)
+    for _ in range(_count(r"\\mapsto", latex)):          # ↦ printed as a bar and an arrow
+        if printed["→"]:
+            printed["→"] -= 1
+    printed = +printed
+    extra = shown - printed
+    if "‾" in extra and re.search(r"\\(underline|overline|bar|widehat|widetilde|hat)(?![a-zA-Z])", latex):
+        del extra["‾"]
+    wide = WIDE_ACCENT_RE.findall(latex)               # hats and tildes that may be drawn (see drawn_accents)
+    allow = {"^": sum(1 for w in wide if "hat" in w), "~": sum(1 for w in wide if "tilde" in w)}
+    allow.update({op: _count(cmd, latex) for op, cmd in BIG_OPS.items()})
+    for ch, n in allow.items():
+        if ch in extra and extra[ch] <= n:
+            del extra[ch]
+    stretch = 2 * _count(r"\\left", latex) + 2 * _count(r"\\[bB]igg?[lr]?", latex) \
+        + _count(r"\\begin\{[a-z]*cases\}", latex) + 2 * _count(r"\\begin\{[pbvBV]matrix\}", latex) \
+        + (_count(r"\\mid", latex) + _count(r"\\middle", latex) if "\\left" in latex else 0)
+    brackets = sum(n for ch, n in extra.items() if ch in "()[]{}|")
+    pairs = extra["("] == extra[")"] and extra["("] <= 2 and brackets == 2 * extra["("]   # plain ( ) drawn tall
+    if brackets and (brackets <= stretch or pairs):
+        extra = Counter({ch: n for ch, n in extra.items() if ch not in "()[]{}|"})
+    return not extra and not (printed - shown)
+
+
 def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dict:
     """Numbered display equations: the reader's version replaces the picture of the equation when it shows
     exactly the printed characters (the same marks, the same number of times; the page's text layer can't
@@ -721,7 +828,13 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
             fid = f"d{page}.{num}"
             found.append((fid, page, num, latex, edits.get(fid, latex)))
     counts = {"read": len(found), "used": 0, "not_matched": 0, "not_converted": 0}
-    uniq = sorted({x[4] for x in found})
+    unnum = []
+    for page in sorted(pages_md):
+        for k, latex in enumerate(unnumbered_displays(pages_md[page])):
+            fid = f"u{page}.{k}"
+            unnum.append((fid, page, latex, edits.get(fid, latex)))
+    uniq = sorted({x[4] for x in found} | {x[3] for x in unnum})
+    uniq = sorted(set(uniq) | {v for u in uniq for v in lookalike_variants(u)})
     conv = dict(zip(uniq, convert(uniq))) if uniq else {}
     if not hasattr(doc, "math") or doc.math is None:
         doc.math = {}
@@ -740,23 +853,15 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
             counts["not_converted"] += 1
             doc.math_unmatched.append(entry | {"why": "could not be read as LaTeX"})
             continue
-        shown = Counter()
-        for ch in mathml_chars(c["mathml"])[0][0]:
-            shown[ch] += 1
-        printed = _marks(b.text or "")
-        extra = shown - printed
-        # Marks a PDF draws as lines rather than letters: over- and underlines, wide hats, and stretched
-        # brackets (\left( ... \right), the brace of "cases"). The page's text can't show them; the person
-        # checking sees "layout". Every printed character must still be in the formula, and nothing else.
-        stretch = 2 * len(re.findall(r"\\left\b", latex)) + 2 * len(re.findall(r"\\[bB]igg?[lr]?\b", latex)) \
-            + len(re.findall(r"\\begin\{[a-z]*cases\}", latex)) + 2 * len(re.findall(r"\\begin\{[pbvBV]matrix\}", latex))
-        for ch in BARS | {"^"}:
-            if ch in extra and re.search(r"\\(underline|overline|bar|widehat|widetilde|hat)\b", latex):
-                del extra[ch]
-        brackets = sum(n for ch, n in extra.items() if ch in "()[]{}|")
-        if brackets and brackets <= stretch:
-            extra = Counter({ch: n for ch, n in extra.items() if ch not in "()[]{}|"})
-        if extra or (printed - shown):
+        ok = display_matches(latex, c["mathml"], b.text or "")
+        if not ok and fid not in edits:
+            # a look-alike letter misread (v for ν): the page's letter is used when that makes it match
+            for v in lookalike_variants(latex):
+                if "mathml" in (conv.get(v) or {}) and display_matches(v, conv[v]["mathml"], b.text or ""):
+                    latex, c, ok = v, conv[v], True
+                    entry["latex"] = v
+                    break
+        if not ok:
             counts["not_matched"] += 1
             doc.math_unmatched.append(entry | {"why": "its characters differ from the page"})
             continue
@@ -771,6 +876,47 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
         doc.math[fid] = f
         b.math = f
         counts["used"] += 1
+    # Display equations without a number: printed as a paragraph of their own (the tool doesn't cut them out).
+    # The reading is used when it shows exactly that paragraph's marks (same allowances as above); the
+    # paragraph's text is kept as the original for the word-for-word check.
+    paras = [b for b in doc.blocks if b.kind == "para" and b.html and not PLACEHOLDER_RE.search(b.html)]
+    next_mid = max([k for k in doc.math if isinstance(k, int)] + [-1]) + 1
+    for fid, page, read, latex in unnum:
+        c = conv.get(latex) or {}
+        if "mathml" not in c:
+            continue
+        tries = [(latex, c)] + ([(v, conv[v]) for v in lookalike_variants(latex) if "mathml" in (conv.get(v) or {})]
+                                if fid not in edits else [])
+        hit = None
+        for b in paras:
+            if page and abs((b.page or 0) - page) > 1:
+                continue
+            text = _html.unescape(re.sub(r"<[^>]+>", "", b.html)).strip()
+            if not text or sum(1 for ch in text if is_mathy(ch)) < 2:
+                continue
+            for lx, cv in tries:
+                if display_matches(lx, cv["mathml"], text):
+                    hit = (b, text, lx, cv)
+                    break
+            if hit:
+                break
+        if not hit:
+            continue
+        b, text, lx, cv = hit
+        paras.remove(b)
+        if fid in keep_text:
+            counts["kept_as_text"] = counts.get("kept_as_text", 0) + 1
+            doc.math_unmatched.append({"id": fid, "page": page, "latex": lx, "read_latex": read, "display": True,
+                                       "why": "you chose to leave it as styled text", "kept": True, "orig_text": text})
+            continue
+        doc.math[next_mid] = {"id": fid, "page": page, "latex": lx, "read_latex": read, "display": True,
+                              "block": True, "mathml": _compact(cv["mathml"]), "speech": cv.get("speech", ""),
+                              "orig_html": b.html, "orig_text": text, "edited": fid in edits,
+                              "check": sorted(set(unchecked(cv["mathml"]) + ["layout"]))}
+        b.html = PLACEHOLDER.format(next_mid)
+        next_mid += 1
+        counts["used"] += 1
+        counts["unnumbered"] = counts.get("unnumbered", 0) + 1
     return counts
 
 
@@ -820,8 +966,11 @@ def render_inline(h: str, math: dict, for_pdf: bool) -> str:
         f = math.get(int(m.group(1)))
         if not f:
             return ""
+        cls = "imath imath-block" if f.get("block") else "imath"
         if for_pdf:
-            return (f'<span class="imath" data-formula-alt="{_html.escape(f["speech"])}">{f["orig_html"]}</span>')
+            return (f'<span class="{cls}" data-formula-alt="{_html.escape(f["speech"])}">{f["orig_html"]}</span>')
         mm = f["mathml"].replace("<math ", f'<math alttext="{_html.escape(f["speech"])}" ', 1)
-        return f'<span class="imath" data-a11y-original="{_html.escape(f["orig_text"])}">{mm}</span>'
+        if f.get("block") and 'display="block"' not in mm:
+            mm = mm.replace("<math ", '<math display="block" ', 1)
+        return f'<span class="{cls}" data-a11y-original="{_html.escape(f["orig_text"])}">{mm}</span>'
     return PLACEHOLDER_RE.sub(sub, h)

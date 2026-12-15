@@ -137,6 +137,35 @@ def _same_marks(a: str, b: str) -> bool:
     return fa == fb
 
 
+def _math_shows_printed(math_el, original: str) -> bool:
+    """A formula read as math shows the printed characters: the same marks, except marks a PDF draws instead
+    of storing as characters (an accent over a letter, a big ∑ or ∫, a stretched bracket), which may be in
+    the math and not in the printed text, and the pieces of a tall brace or a proof box, which may be printed
+    and not in the math."""
+    from collections import Counter
+    from .math_reader import BARS, BIG_OPS, DRAWN_PIECES, QED, fold
+
+    def marks(t):
+        f = "".join(c for ch in t for c in fold(ch) if c not in BARS and not c.isspace())
+        return Counter(f.replace("⋅⋅⋅", "…").replace("...", "…"))
+    shown, printed = marks(math_el.get_text("")), marks(original)
+    if shown == printed:
+        return True
+    for ch in DRAWN_PIECES | QED:
+        printed.pop(ch, None)
+    drawn = Counter()
+    for mo in math_el.find_all("mo"):
+        t = mo.get_text("")
+        par = mo.parent
+        is_accent = par is not None and par.name in ("mover", "munder") and mo is not par.find(True)
+        if is_accent or t in BIG_OPS or (t and all(c in "()[]{}|⟨⟩" for c in t)):
+            drawn.update(marks(t))
+    arrows = Counter()
+    if "↦" in shown:                                   # ↦ printed as a bar and an arrow
+        arrows["→"] = shown["↦"]
+    return not (printed - shown - arrows) and not ((shown - printed) - drawn)
+
+
 def check(html_str, dispositions: list | None = None, corrections: list | None = None,
           scanned: bool = False, content: dict | None = None,
           notice: list | None = None) -> dict:
@@ -237,7 +266,7 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
                 counts["link_text"] += 1
             elif "imath" in (el.get("class") or []) and el.find("math"):
                 # an inline formula read as math: its MathML must show exactly the printed characters
-                if _same_marks(el.find("math").get_text(""), el["data-a11y-original"]):
+                if _math_shows_printed(el.find("math"), el["data-a11y-original"]):
                     counts["inline_math"] += 1
                 else:
                     violation("inline formula whose math doesn't show the printed characters", el)
