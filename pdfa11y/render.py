@@ -184,6 +184,14 @@ def _numericish(t):
     return bool(t) and re.fullmatch(r"[\d.,\u2013\u2212\-+\u00d7%()\s]+", t) is not None
 
 
+# Every MathML equation is reachable by Tab, so a wide one can be scrolled sideways (also where scripts are
+# removed, as some course sites do). Where scripts run, only the equations that really overflow keep that stop.
+TAB_STOPS_JS = ("(function(){function f(){document.querySelectorAll('.equation[tabindex],.imath-block[tabindex],"
+                "[data-tab-stop]').forEach(function(e){e.setAttribute('data-tab-stop','');"
+                "if(e.scrollWidth>e.clientWidth+1)e.setAttribute('tabindex','0');else e.removeAttribute('tabindex');});}"
+                "f();window.addEventListener('resize',f);})();")
+
+
 def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False, toc: bool = True) -> str:
     """alt_map: image/icon key -> {"alt": str, "decorative": bool}"""
     out = []
@@ -439,6 +447,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
     body = "\n".join(_nest_headings(out))
     # provenance goes in a comment, not in the reader's text (no content is added that accessibility does not need)
     footer = f'<!-- Accessible version of "{html.escape(doc.source_name)}", remediated {date.today():%Y-%m-%d}. -->'
+    if not for_pdf and 'tabindex="0"' in body:
+        footer += "\n<script>" + TAB_STOPS_JS + "</script>"
     return (f'<!DOCTYPE html>\n<html lang="{doc.lang}">\n<head>\n<meta charset="utf-8">\n'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             f"<title>{html.escape(doc.title)}</title>\n{_meta_tags(doc)}<style>{CSS}</style>\n</head>\n<body>\n<main>\n{body}\n</main>\n"
