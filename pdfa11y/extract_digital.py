@@ -1600,6 +1600,54 @@ def _label_value_groups(blocks):
     return out
 
 
+def _one_column_bands(lines, nums, body):
+    """Display equations on a one-column page (math papers): the math lines are set in from the left margin
+    (centred), prose and lead-in lines ("By definition,", "where") start at the margin or a paragraph indent.
+    Each set-in line goes to the nearest equation number above or below it, so one number never takes
+    another equation's lines; stacked parts beyond reach (limits, numerators) join the band they touch."""
+    wide = [L for L in lines if L["bbox"].width > 0.6 * max(1, max(M["bbox"].x1 for M in lines) - min(M["bbox"].x0 for M in lines))]
+    if not wide or not nums:
+        return {}
+    margin = min(L["bbox"].x0 for L in wide)
+    cw = max(L["bbox"].x1 for L in wide) - margin
+    num_ids = {id(N) for N in nums}
+
+    def setin(L):
+        return id(L) not in num_ids and L["bbox"].width < 0.8 * cw and L["bbox"].x0 > margin + 2.5 * body \
+            and not EQNO.fullmatch(_clean(L["text"])) \
+            and len(re.findall(r"\b[a-z]{2,}\b", L["text"])) < 4      # an indented line of words is prose
+    cand = [L for L in lines if setin(L)]
+    # a piece of a prose line (math inside a sentence) shares its row with words: not a display line
+    rowmate = lambda L, M: min(L["bbox"].y1, M["bbox"].y1) - max(L["bbox"].y0, M["bbox"].y0) > \
+        0.5 * min(L["bbox"].height, M["bbox"].height)
+    ok = {id(L) for L in cand} | num_ids
+    cand = [L for L in cand if not any(id(M) not in ok and rowmate(L, M) for M in lines)]
+    mid = lambda r: (r.y0 + r.y1) / 2
+    bands = {id(N): [] for N in nums}
+    rects = {id(N): pymupdf.Rect(N["bbox"]) for N in nums}
+    left = []
+    for L in cand:
+        d, N = min(((abs(mid(L["bbox"]) - mid(N["bbox"])), N) for N in nums), key=lambda t: t[0])
+        if d <= 2.2 * body:
+            bands[id(N)].append(L); rects[id(N)] |= L["bbox"]
+        else:
+            left.append(L)
+    for _ in range(3):
+        for L in list(left):
+            for N in nums:
+                r = rects[id(N)]
+                if bands[id(N)] and L["bbox"].intersects(pymupdf.Rect(r.x0 - 2, r.y0 - 1.2 * body, r.x1 + 2, r.y1 + 1.2 * body)):
+                    bands[id(N)].append(L); rects[id(N)] |= L["bbox"]; left.remove(L)
+                    break
+    for k in bands:                                     # keep the page's reading order
+        bands[k].sort(key=lambda L: lines.index(L))
+    return bands
+
+
+# an equation number: "(12)", "(3a)", or by section "(2.5)", "(3.291)"
+EQNO = re.compile(r"\(\d{1,3}(?:\.\d{1,3}){0,2}[a-z]?\)")
+
+
 def _find_equations(page, lines, body):
     """Numbered display equations: a "(n)" line at a column's right edge plus the indented/math lines
     around it. Returns (items, consumed line ids)."""
@@ -1609,7 +1657,7 @@ def _find_equations(page, lines, body):
     extra = []
     for L in lines:
         sp = [s for s in L["spans"] if s["text"].strip()]
-        if len(sp) >= 2 and re.fullmatch(r"\(\d{1,3}[a-z]?\)", sp[-1]["text"].strip()) \
+        if len(sp) >= 2 and EQNO.fullmatch(sp[-1]["text"].strip()) \
                 and sp[-1]["bbox"][0] - sp[-2]["bbox"][2] > 3 * body:
             N = {"bbox": pymupdf.Rect(sp[-1]["bbox"]), "spans": [sp[-1]], "text": sp[-1]["text"].strip(), "block": L["block"]}
             L["spans"] = [s for s in L["spans"] if s is not sp[-1]]
@@ -1619,11 +1667,33 @@ def _find_equations(page, lines, body):
                 L["bbox"] |= s["bbox"]
             extra.append(N)
     lines = lines + extra
-    nums = [L for L in lines if re.fullmatch(r"\(\d{1,3}[a-z]?\)", _clean(L["text"]))]
+    nums = [L for L in lines if EQNO.fullmatch(_clean(L["text"]))]
+    # one text column (a full-width page): every line is in the number's column
+    crossing = sum(1 for L in lines if L["bbox"].x0 < W / 2 - 20 and L["bbox"].x1 > W / 2 + 20)
+    in_half = sum(1 for L in lines if L["bbox"].width > 0.3 * W and (L["bbox"].x1 <= W / 2 + 20 or L["bbox"].x0 >= W / 2 - 20))
+    one_col = crossing >= 3 and crossing > in_half      # a two-column page with a wide table or caption is not
+    bands = _one_column_bands(lines, nums, body) if one_col else {}
     for N in nums:
+        if one_col:
+            band = bands.get(id(N))
+            if not band:
+                continue
+            rect = pymupdf.Rect(N["bbox"])
+            for L in band:
+                rect |= L["bbox"]
+            band = band + [N]
+            body_rect = pymupdf.Rect(rect.x0 - 2, rect.y0 - 2, N["bbox"].x0 - 4, rect.y1 + 2)
+            if body_rect.width < 10 or body_rect.height < 5:
+                continue
+            png = page.get_pixmap(clip=body_rect, dpi=220, alpha=False).tobytes("png")
+            lin = " ".join(_clean(L["text"]) for L in band if L is not N)
+            items.append(Item("equation", rect, 0, {"png": png, "num": _clean(N["text"]).strip("()"), "text": lin}))
+            used |= {id(L) for L in band}
+            continue
         right_col = (N["bbox"].x0 + N["bbox"].x1) / 2 > W / 2
-        col_lines = [L for L in lines if ((L["bbox"].x0 + L["bbox"].x1) / 2 > W / 2) == right_col
-                     and (L["bbox"].x1 < W / 2 + 12 if not right_col else L["bbox"].x0 > W / 2 - 12)]
+        col_lines = lines if one_col else [
+            L for L in lines if ((L["bbox"].x0 + L["bbox"].x1) / 2 > W / 2) == right_col
+            and (L["bbox"].x1 < W / 2 + 12 if not right_col else L["bbox"].x0 > W / 2 - 12)]
         if not col_lines:
             continue
         cx0 = min(L["bbox"].x0 for L in col_lines)
@@ -1634,7 +1704,7 @@ def _find_equations(page, lines, body):
 
         def mathy(L):
             return L is not N and L["bbox"].width < 0.7 * cw and L["block"] not in prose_blocks \
-                and not re.fullmatch(r"\(\d{1,3}[a-z]?\)", _clean(L["text"]))
+                and not EQNO.fullmatch(_clean(L["text"]))
 
         seq = col_lines
         band = [L for L in col_lines if mathy(L) and L["bbox"].y1 > N["bbox"].y0 - 2.5 * body
