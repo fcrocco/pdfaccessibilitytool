@@ -30,7 +30,14 @@ SAMPLES = {
     "modest": ("A Modest Proposal*.pdf", None, "modest.fixes.json", "scanned"),
     # Microsoft Publisher layout: two justified columns ~4 pt apart, tables touching each other, Symbol bullets
     "ez6": ("5.0-ez6*.pdf", None, None, "born-digital"),
+    # math article (132 pages): thousands of inline formulas in math fonts; math reading isn't run here
+    "calabi_yau": ("complex_structure_degenerations_and_collapsing_of_calabi_yau*.pdf", None, None, "born-digital"),
 }
+
+# Samples whose text doesn't yet match word for word. The count of unexplained differences is kept in the
+# baseline and may not grow. Calabi-Yau: words that sit inside or next to inline formulas (math reading, which
+# fixes most of these, needs the math-reading program and isn't run here).
+KNOWN_TEXT_DIFFERENCES = {"calabi_yau"}
 
 # "Needs a person" review items a sample keeps by design (a person signs them off in the app)
 REVIEW_ITEMS = {
@@ -75,7 +82,13 @@ def test_sample(name, tmp_path):
     # 1. the right extractor ran
     assert r["kind"] == kind
     # 2. content fidelity: the text is unchanged, apart from allowed accessibility changes
-    assert r["content_check"]["identical"], r["content_check"]["unexplained"][:10]
+    if name in KNOWN_TEXT_DIFFERENCES:
+        n_unexplained = len(r["content_check"]["unexplained"])
+        limit = _load_baseline().get(name, {}).get("unexplained")
+        assert os.environ.get("UPDATE_BASELINE") or (limit is not None and n_unexplained <= limit), \
+            (n_unexplained, limit, r["content_check"]["unexplained"][:10])
+    else:
+        assert r["content_check"]["identical"], r["content_check"]["unexplained"][:10]
     assert r["pdf_text_check"]["identical"], r["pdf_text_check"]["differences"][:10]
     # 2b. every change is on the itemized list of allowed accessibility changes
     assert r["allowed_changes_check"]["ok"], r["allowed_changes_check"]["violations"][:10]
@@ -105,6 +118,8 @@ def test_sample(name, tmp_path):
 
     # 7. structure hasn't drifted from the accepted baseline
     got = metrics(r)
+    if name in KNOWN_TEXT_DIFFERENCES:
+        got["unexplained"] = len(r["content_check"]["unexplained"])
     base = _load_baseline()
     if os.environ.get("UPDATE_BASELINE"):
         base[name] = got

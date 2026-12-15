@@ -1,6 +1,7 @@
 # Remediation engine
 pymupdf>=1.24
 pdfplumber>=0.11
+cydifflib>=1.2  # compiled difflib (MIT): same results as difflib, faster text checks
 pikepdf>=9
 pytesseract>=0.3.10
 pyspellchecker>=0.8

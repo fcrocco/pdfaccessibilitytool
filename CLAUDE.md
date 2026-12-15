@@ -9,3 +9,8 @@
 - The app's own pages must pass WCAG 2.1 AA (`tests/a11y/check_app_pages.js`).
 - App wording uses the Oxford comma ("A, B, and C"), per the owner. Apply it to every new or changed user-facing text.
 - Headings and page titles use title case ("What the Tool Found and Fixed"), per the owner: `webapp/wording.py` `title_case`, or the `titlecase` template filter for headings built from labels. Never title-case file or folder names.
+- Files on the owner's Mac (owner's rule): everything the tool uses lives inside its folder (`~/pdfaccessibilitytool`) unless
+  it must live elsewhere (Ollama's models, Homebrew programs, Chrome, Tailscale, the app in /Applications). Whenever the
+  tool's files are added, moved, or removed, update the inventory in both places: `docs/FILE-INVENTORY.md` (no secrets,
+  names, emails, or document titles; paths with `~`) and the copy in the owner's OneDrive Claude folder. It must list
+  everything the tool needs to run, inside and outside its folder, each marked Required or Optional.

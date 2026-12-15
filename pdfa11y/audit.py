@@ -5,6 +5,7 @@ Each check maps to a WCAG success criterion. Checks that need human judgment
 listed in the report's manual-review checklist instead.
 """
 from __future__ import annotations
+import os
 import re
 from collections import Counter
 
@@ -458,11 +459,47 @@ def audit_pdf(path: str) -> dict:
     return {"issues": [i.to_dict() for i in issues], "info": info}
 
 
+def page_workers(n_pages: int) -> int:
+    """How many processes read a long PDF's pages at once (PDF_PAGE_WORKERS, default up to 4).
+    Short documents are read in this process: starting workers would cost more than it saves."""
+    try:
+        want = int(os.environ.get("PDF_PAGE_WORKERS", "4"))
+    except ValueError:
+        want = 4
+    return max(1, min(want, os.cpu_count() or 1, n_pages // 15))
+
+
+def map_page_ranges(path: str, fn, n_pages: int) -> list:
+    """fn(path, first, last) -> list, run over page ranges [first, last) in parallel processes when the PDF is long.
+    The results are joined in page order, so they are exactly what one pass over all pages gives."""
+    workers = page_workers(n_pages)
+    if workers <= 1:
+        return fn(path, 0, n_pages)
+    from concurrent.futures import ProcessPoolExecutor
+    import multiprocessing
+    step = -(-n_pages // workers)
+    ranges = [(a, min(a + step, n_pages)) for a in range(0, n_pages, step)]
+    # "spawn": safe while other threads run in this process (the math reader's background thread)
+    try:
+        with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as ex:
+            parts = list(ex.map(fn, [path] * len(ranges), [a for a, _ in ranges], [b for _, b in ranges]))
+    except Exception:                    # noqa: BLE001 - a worker that can't start: read the pages here instead
+        return fn(path, 0, n_pages)
+    return [x for part in parts for x in part]
+
+
 def _visual_table_pages(path):
     import pdfplumber
-    pages = []
     with pdfplumber.open(path) as pl:
-        for i, p in enumerate(pl.pages):
+        n = len(pl.pages)
+    return map_page_ranges(path, _visual_table_range, n)
+
+
+def _visual_table_range(path, first, last):
+    import pdfplumber
+    pages = []
+    with pdfplumber.open(path, pages=list(range(first + 1, last + 1))) as pl:
+        for i, p in zip(range(first, last), pl.pages):
             try:
                 ts = p.find_tables({"vertical_strategy": "text", "horizontal_strategy": "text",
                                     "min_words_vertical": 4, "min_words_horizontal": 3})
