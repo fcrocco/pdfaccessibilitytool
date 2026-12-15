@@ -76,6 +76,14 @@ same printed characters, each the same number of times, as the picture's text. O
 stretched brackets (`\left(`, the brace of `cases`) are drawn as lines in the PDF, so they may be missing from the
 page's text; such formulas are flagged "layout" for the person checking. Test pages: 24 of 34 used.
 
+**Equation pictures** (`extract_digital.equation_image`, `EQUATION_IMAGES`): the PDF gets a vector copy of the
+printed equation (the page with everything outside the equation's box removed, as SVG with the letters drawn as
+shapes), sharp at any zoom. WeasyPrint draws each one as a single Form XObject (`render._svg_as_one_drawing`), so the
+tag clean-up doesn't read thousands of drawing commands. The web page and the review screen use a 150 dpi picture in
+16 shades of gray (32 colors if the equation has color). `light` uses that picture in the PDF too; `sharp` is the old
+220 dpi color picture. Calabi-Yau (891 equations): PDF 10.1 MB -> 5.6 MB, HTML 10.5 MB -> 3.2 MB, build 139 s ->
+176 s (light: 128 s).
+
 **Letter style** (`fix_styles`): when the reader wrote a letter in one style (`\mathbb{g}`) and the page prints that
 letter only in another (𝔤, a Unicode fraktur letter), the page wins and the LaTeX is rewritten. Plain page letters
 (double-struck letters are often stored plain) can't say their style: those keep the "style" flag. MathML styled

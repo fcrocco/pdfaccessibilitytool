@@ -388,12 +388,18 @@ def audit_pdf(path: str) -> dict:
                             "Pages with links don't specify structure-based tab order.", len(bad_tabs), bad_tabs))
 
     # --- Fonts without Unicode mapping (1.3.1 / 4.1.1)
+    # every font object in the file, read once (page.get_fonts() lists a font again for every drawing that
+    # uses it: millions of entries in a PDF with many vector equations)
     bad_fonts = set()
-    for p in doc:
-        for f in p.get_fonts():
-            xref, ext, ftype, name, *_ = f
-            if ftype in ("Type3",) or (ftype == "Type0" and "ToUnicode" not in doc.xref_object(xref)):
-                bad_fonts.add(name)
+    for xref in range(1, doc.xref_length()):
+        try:
+            if doc.xref_get_key(xref, "Type")[1] != "/Font":
+                continue
+        except Exception:                               # noqa: BLE001 - a free or broken entry in the file
+            continue
+        ftype = doc.xref_get_key(xref, "Subtype")[1].lstrip("/")
+        if ftype == "Type3" or (ftype == "Type0" and doc.xref_get_key(xref, "ToUnicode")[0] == "null"):
+            bad_fonts.add(doc.xref_get_key(xref, "BaseFont")[1].lstrip("/") or f"font {xref}")
     if bad_fonts:
         issues.append(Issue("font-unicode", "1.3.1 Info and Relationships (A)", "moderate",
                             "Some fonts lack a Unicode map; characters may be read incorrectly.", len(bad_fonts),

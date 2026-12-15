@@ -58,7 +58,7 @@ ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
 .imath { white-space: nowrap; }
 .equation { display: flex; align-items: center; gap: 1rem; margin: 1rem 0 1.2rem; overflow-x: auto; }
 .equation math { flex: 1; font-size: 1.15em; }
-.equation .eq-img { max-width: 100%; height: auto; max-height: 4.2rem; }
+.equation .eq-img { max-width: 100%; height: auto; }
 .equation .eqno { margin-left: auto; color: var(--muted); }
 figcaption { font-size: .92rem; color: var(--muted); margin-top: .4rem; }
 details.imgdesc { margin-top: .35rem; font-size: .92rem; color: var(--ink); }
@@ -88,7 +88,8 @@ dl.meta dd { margin: 0; grid-column: 2; }
 
 
 def _b64(png: bytes) -> str:
-    return "data:image/png;base64," + base64.b64encode(png).decode()
+    mime = "image/svg+xml" if png.lstrip()[:1] == b"<" else "image/png"
+    return f"data:{mime};base64," + base64.b64encode(png).decode()
 
 
 def _slug(t):
@@ -379,15 +380,19 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             else:
                 # PDF (and fallback): the original typeset equation as an image with spoken alt text
                 alt = label + ": " + speech
+                img = b.img_bytes if for_pdf else (getattr(b, "preview_png", None) or b.img_bytes)
+                # printed size (points) -> CSS pixels, so the equation reads at the size of the text around it
+                es = getattr(b, "eq_size", None)
+                size = f' style="width:{es[0] * 4 / 3:.0f}px"' if es else ""
                 if len(alt) > 120 and not for_pdf:
                     # LMS checkers allow 120 characters of alt text: the image is named, the spoken text
                     # describes it (read right after the name). The PDF's Formula tag keeps it all as Alt.
                     eq_n[0] += 1
                     did = f"eqdesc-{eq_n[0]}"
-                    body = (f'<img class="eq-img" src="{_b64(b.img_bytes)}" alt="{html.escape(label)}" aria-describedby="{did}">'
+                    body = (f'<img class="eq-img" src="{_b64(img)}"{size} alt="{html.escape(label)}" aria-describedby="{did}">'
                             f'<span class="sr-only" id="{did}">{html.escape(speech)}</span>')
                 else:
-                    body = f'<img class="eq-img" src="{_b64(b.img_bytes)}" alt="{html.escape(alt)}">'
+                    body = f'<img class="eq-img" src="{_b64(img)}"{size} alt="{html.escape(alt)}">'
             body = f'<span data-a11y-original="{html.escape(b.text or "")}">{body}</span>'
             out.append(f'<div class="equation" role="group" aria-label="{label}">{body}'
                        f'<span class="eqno" aria-hidden="true">({html.escape(num)})</span></div>')
@@ -520,10 +525,30 @@ def _tag_inline_formulas():
     tags._pdfa11y_formulas = True
 
 
+def _svg_as_one_drawing():
+    """WeasyPrint draws an SVG picture straight into the page, command by command. A vector equation is
+    thousands of commands, and the tag clean-up after it (_fix_tags) reads every one, page by page. Drawn as
+    one self-contained drawing (a Form XObject) instead, the page holds a single command for it; it looks
+    exactly the same."""
+    from weasyprint import images
+    if getattr(images.SVGImage, "_pdfa11y_group", False):
+        return
+    draw = images.SVGImage.draw
+
+    def draw_grouped(self, stream, concrete_width, concrete_height, style):
+        group = stream.add_group(0, 0, concrete_width, concrete_height)
+        draw(self, group, concrete_width, concrete_height, style)
+        stream.draw_x_object(group.id)
+    images.SVGImage.draw = draw_grouped
+    images.SVGImage._pdfa11y_group = True
+
+
 def render_pdf(html_str: str, out_path: str, title: str):
     import weasyprint
     if "data-formula-alt" in html_str:
         _tag_inline_formulas()
+    if "image/svg+xml" in html_str:
+        _svg_as_one_drawing()
     weasyprint.HTML(string=html_str).write_pdf(out_path, pdf_variant="pdf/ua-1")
     _fix_tags(out_path)
 

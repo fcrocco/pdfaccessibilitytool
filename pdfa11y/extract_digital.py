@@ -7,6 +7,7 @@ and running headers/footers (dropped as artifacts).
 """
 from __future__ import annotations
 import hashlib
+import os
 import html
 import re
 import unicodedata
@@ -462,6 +463,8 @@ def build_document(path: str, source_name: str) -> Document:
                 blocks.append(Block("equation", img_bytes=it.data["png"], img_id=f"eq:{it.data['num']}",
                                     text=it.data["text"], page=pno + 1, caption=it.data["num"]))
                 blocks[-1].y = it.bbox.y0
+                blocks[-1].eq_size = it.data.get("size")
+                blocks[-1].preview_png = it.data.get("preview")
                 prev_line = None
                 continue
             if it.kind == "figure":
@@ -1644,6 +1647,62 @@ def _one_column_bands(lines, nums, body):
     return bands
 
 
+def equation_image(page, rect) -> bytes:
+    """The printed equation, cut from the page. EQUATION_IMAGES:
+    "vector" (default): an SVG copy of the page's own drawing, for the PDF: sharp at any zoom (the web page
+    shows the light picture, an SVG data address being several times larger than the picture);
+    "light": a 150 dpi picture, in 16 shades of gray unless the equation has color;
+    "sharp": the old 220 dpi color picture."""
+    mode = os.environ.get("EQUATION_IMAGES", "vector").strip().lower()
+    if mode == "vector":
+        try:
+            one = pymupdf.open()
+            one.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+            p = one[0]
+            box = rect * page.derotation_matrix & p.mediabox
+            # keep only what is drawn inside the equation's box: everything around it is removed, then cropped
+            R = p.mediabox
+            for r in (pymupdf.Rect(R.x0, R.y0, R.x1, box.y0), pymupdf.Rect(R.x0, box.y1, R.x1, R.y1),
+                      pymupdf.Rect(R.x0, box.y0, box.x0, box.y1), pymupdf.Rect(box.x1, box.y0, R.x1, box.y1)):
+                if not r.is_empty:
+                    p.add_redact_annot(r)
+            p.apply_redactions(images=2, graphics=2, text=0)
+            p.set_cropbox(box)
+            svg = p.get_svg_image(text_as_path=True)
+            if svg.lstrip().startswith("<"):
+                # glyph outlines come with 8 decimals: 4 are a thousandth of a point at text size, and the PDF
+                # builder has far less to read
+                svg = re.sub(r"(\d\.\d{4})\d+", r"\1", svg)
+                return svg.encode()
+        except Exception:                                 # noqa: BLE001 - fall back to a picture
+            pass
+        mode = "light"
+    if mode == "sharp":
+        return page.get_pixmap(clip=rect, dpi=220, alpha=False).tobytes("png")
+    return _light_png(page, rect)
+
+
+def _light_png(page, rect) -> bytes:
+    pm = page.get_pixmap(clip=rect, dpi=150, alpha=False)
+    from PIL import Image
+    import io
+    im = Image.frombytes("RGB", (pm.width, pm.height), pm.samples)
+    r, g, b = im.split()
+    from PIL import ImageChops
+    colorful = max(ImageChops.difference(r, g).getextrema()[1], ImageChops.difference(g, b).getextrema()[1]) > 40
+    im = im.quantize(32) if colorful else im.convert("L").quantize(16)
+    bio = io.BytesIO()
+    im.save(bio, "PNG")
+    return bio.getvalue()
+
+
+def _preview(page, rect, img: bytes):
+    """A picture for the review screen and the optional AI draft, which can't take SVG."""
+    if not img.lstrip().startswith(b"<"):
+        return None
+    return _light_png(page, rect)
+
+
 # an equation number: "(12)", "(3a)", or by section "(2.5)", "(3.291)"
 EQNO = re.compile(r"\(\d{1,3}(?:\.\d{1,3}){0,2}[a-z]?\)")
 
@@ -1685,9 +1744,11 @@ def _find_equations(page, lines, body):
             body_rect = pymupdf.Rect(rect.x0 - 2, rect.y0 - 2, N["bbox"].x0 - 4, rect.y1 + 2)
             if body_rect.width < 10 or body_rect.height < 5:
                 continue
-            png = page.get_pixmap(clip=body_rect, dpi=220, alpha=False).tobytes("png")
+            png = equation_image(page, body_rect)
             lin = " ".join(_clean(L["text"]) for L in band if L is not N)
-            items.append(Item("equation", rect, 0, {"png": png, "num": _clean(N["text"]).strip("()"), "text": lin}))
+            items.append(Item("equation", rect, 0, {"png": png, "num": _clean(N["text"]).strip("()"), "text": lin,
+                                                    "size": (body_rect.width, body_rect.height),
+                                                "preview": _preview(page, body_rect, png)}))
             used |= {id(L) for L in band}
             continue
         right_col = (N["bbox"].x0 + N["bbox"].x1) / 2 > W / 2
@@ -1723,10 +1784,12 @@ def _find_equations(page, lines, body):
         body_rect = pymupdf.Rect(rect.x0 - 2, rect.y0 - 2, N["bbox"].x0 - 4, rect.y1 + 2)
         if body_rect.width < 10 or body_rect.height < 5:
             continue
-        png = page.get_pixmap(clip=body_rect, dpi=220, alpha=False).tobytes("png")
+        png = equation_image(page, body_rect)
         lin = " ".join(_clean(L["text"]) for L in band if L is not N)
         num = _clean(N["text"]).strip("()")
-        items.append(Item("equation", rect, 0, {"png": png, "num": num, "text": lin}))
+        items.append(Item("equation", rect, 0, {"png": png, "num": num, "text": lin,
+                                                "size": (body_rect.width, body_rect.height),
+                                                "preview": _preview(page, body_rect, png)}))
         used |= {id(L) for L in band}
     return items, used, extra
 
