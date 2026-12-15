@@ -781,3 +781,32 @@ def test_run_in_titles_with_bold_math_and_broken_outline_codes():
     assert [(b.kind, b.level) for b in out] == [("heading", 3), ("para", 0), ("heading", 2), ("para", 0)]
     assert out[1].html == "We will divide a neighborhood" and out[3].html == "We are <em>now</em>"
     assert render._toc_key("4.1.1 Kähler metrics on 𝑆1-bundles") == render._toc_key("4.1.1. Kähler metrics on 𝑺1-bundles")
+
+
+def test_download_stamp_up_the_page_edge_is_page_furniture(tmp_path):
+    """A publisher's "Downloaded from ... by <institution> on <date>" stamp up the side of every page is an
+    artifact, like a running footer (even when it mentions a Creative Commons licence); a sideways table in the
+    middle of a page is not; keywords "a,b" equal "a, b"."""
+    import pymupdf
+    from pdfa11y import verify
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    stamp = ("Downloaded from https://example.org/doi/10.1000/xyz.123 by A University, Wiley Online Library on "
+             "[15/12/2026]. OA articles are governed by the applicable Creative Commons License")
+    for k in range(3):
+        p = d.new_page()
+        p.insert_text((72, 90), f"Section {k + 1}", fontsize=15)
+        p.insert_text((72, 120), f"This is the body text of page {k + 1}, which says something useful.", fontsize=11)
+        p.insert_text((585, 760), stamp, fontsize=5, rotate=90)
+    d.set_metadata({"title": "Stamped Article", "keywords": "Faculty learning,Extended reality,STEM"})
+    path = str(tmp_path / "s.pdf")
+    d.save(path)
+    lines = verify.original_pdf_lines(path)
+    stamps = verify.download_stamps(lines)
+    assert len(stamps) == 3 and all(lines[i][5] for i in stamps)
+    assert not verify.attribution_notices(lines)
+    r = remediate(path, str(tmp_path / "out"), name="s", ai=False)
+    assert r["content_check"]["identical"], r["content_check"]["unexplained"][:5]
+    assert r["attribution_check"]["ok"], r["attribution_check"]
+    # the same words in the middle of one page, sideways, are content
+    assert not verify.download_stamps([(1, 100, 400, 800, "Table 2: results by state", True)])

@@ -331,14 +331,17 @@ def attribution_check(src: str, doc, html_str: str, pdf_path: str | None, notice
         with pymupdf.open(pdf_path) as p:
             pdf_meta = p.metadata or {}
             pdf_text = _norm(" ".join(pg.get_text() for pg in p))
+    # keywords are a list: "a,b" and "a, b" are the same keywords (the PDF writer puts a space after each comma)
+    same = lambda key, a, b: (re.sub(r"\s*([,;])\s*", r"\1", a) == re.sub(r"\s*([,;])\s*", r"\1", b)
+                              if key == "keywords" else a == b)
     for key, name in (("author", "author"), ("subject", "description"), ("keywords", "keywords")):
         want = _norm(meta.get(key, ""))
         if not want:
             continue
         el = soup.find("meta", attrs={"name": name})
-        if not el or _norm(el.get("content", "")) != want:
+        if not el or not same(key, _norm(el.get("content", "")), want):
             bad.append({"what": f"{key} missing or changed in the HTML", "text": want})
-        if pdf_path and _norm(pdf_meta.get(key, "")) != want:
+        if pdf_path and not same(key, _norm(pdf_meta.get(key, "")), want):
             bad.append({"what": f"{key} missing or changed in the PDF's metadata", "text": want})
     title = _norm(meta.get("title", ""))
     meaningful = meaningful_title(title)
