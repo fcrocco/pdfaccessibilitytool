@@ -236,3 +236,15 @@ def test_styled_letters_and_page_style_wins():
     m = mr._compact('<math><mi data-mjx-variant="-tex-calligraphic" mathvariant="script">F</mi>'
                     '<mi mathvariant="double-struck">CP</mi></math>')
     assert m == '<math><mi>ℱ</mi><mi mathvariant="normal">ℂℙ</mi></math>'
+
+
+def test_list_item_starting_with_formula_keeps_number_allowance():
+    # a numbered line that became an <ol> item whose first words are a formula (MathML letters differ
+    # from the printed math letters): the number is still the list's own, not "missing from copy"
+    from pdfa11y.verify import content_check
+    lines = [(1, 10, 20, 800, "1. 𝐺𝑃 is of the form given."), (1, 30, 40, 800, "2. Nothing else holds.")]
+    html = ('<html><body><ol><li><span class="imath" data-a11y-original="𝐺𝑃"><math><mi>G</mi><mi>P</mi></math>'
+            '</span> is of the form given.</li><li>Nothing else holds.</li></ol></body></html>')
+    r = content_check(lines, html)
+    assert r["identical"], r["unexplained"]
+    assert r["allowed_differences"]["list number → <ol> numbering"] == 2
