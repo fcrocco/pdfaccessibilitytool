@@ -1033,5 +1033,6 @@ def render_inline(h: str, math: dict, for_pdf: bool) -> str:
         mm = f["mathml"].replace("<math ", f'<math alttext="{_html.escape(f["speech"])}" ', 1)
         if f.get("block") and 'display="block"' not in mm:
             mm = mm.replace("<math ", '<math display="block" ', 1)
-        return f'<span class="{cls}" data-a11y-original="{_html.escape(f["orig_text"])}">{mm}</span>'
+        focus = ' tabindex="0"' if f.get("block") else ""     # a wide one scrolls sideways: reachable by Tab
+        return f'<span class="{cls}"{focus} data-a11y-original="{_html.escape(f["orig_text"])}">{mm}</span>'
     return PLACEHOLDER_RE.sub(sub, h)

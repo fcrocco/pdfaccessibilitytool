@@ -36,6 +36,7 @@ img.icon { height: 1.3em; width: auto; vertical-align: -0.3em; margin: 0 0.15em;
 span.decorative-icon { display: inline-block; height: 1.3em; vertical-align: -0.3em; margin: 0 0.15em; }
 .table-wrap { overflow-x: auto; margin: 1rem 0 1.5rem; position: relative; }
 .table-wrap:focus { outline: 3px solid #ffbf47; outline-offset: 2px; }
+.equation:focus, .imath-block:focus { outline: 3px solid #ffbf47; outline-offset: 2px; }
 table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
 main { overflow-wrap: break-word; }
 caption { text-align: left; font-weight: 600; padding-bottom: .3rem; }
@@ -395,7 +396,9 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 else:
                     body = f'<img class="eq-img" src="{_b64(img)}"{size} alt="{html.escape(alt)}">'
             body = f'<span data-a11y-original="{html.escape(b.text or "")}">{body}</span>'
-            out.append(f'<div class="equation" role="group" aria-label="{label}">{body}'
+            # a wide formula scrolls sideways inside its box: keyboard users reach it with Tab (WCAG 2.1.1)
+            focus = ' tabindex="0"' if mm else ""
+            out.append(f'<div class="equation" role="group" aria-label="{label}"{focus}>{body}'
                        f'<span class="eqno" aria-hidden="true">({html.escape(num)})</span></div>')
         elif k == "figure":
             meta = alt_map.get(b.img_id, {})
