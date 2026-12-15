@@ -292,3 +292,17 @@ def test_display_allows_marks_drawn_not_stored():
     assert 'display="block"' in out and allowed_changes.check(out, [], [], False, None)["ok"]
     assert "𝐴𝑖12𝐴𝑗21 · 𝑦3 · (𝑦1𝑑𝑦2 −𝑦2𝑑𝑦1)." in verify.remediated_text(out)
     assert mr.DISPLAY_NUM_RE.search("x \\quad (\\text{3.91})").group(1) == "3.91"
+
+
+@needs_node
+def test_long_unnumbered_equation_wraps_in_the_pdf(tmp_path):
+    from pdfa11y import render, verify
+    line = " = ".join(f"𝐴𝑖{k}𝑦𝛽𝑦𝛾 ∧𝑑𝑥𝑖∧𝑑𝑥𝑗" for k in range(1, 9)) + "."
+    latex = " = ".join(f"A_{{i{k}}} y_\\beta y_\\gamma \\wedge dx_i \\wedge dx_j" for k in range(1, 9)) + "."
+    doc = doc_with("Then we get", line)
+    assert mr.apply_display(doc, {1: f"Then we get $$ {latex} $$"})["unnumbered"] == 1
+    pdf_html = render.render_html(doc, {}, {}, for_pdf=True)
+    pdf = str(tmp_path / "o.pdf")
+    render.render_pdf(pdf_html, pdf, "t")
+    r = verify.pdf_matches_html(pdf, pdf_html)
+    assert r["identical"], r["differences"][:5]

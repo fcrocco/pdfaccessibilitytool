@@ -56,6 +56,7 @@ nav.contents ol { margin: 0 0 .4rem; list-style: none; padding-left: 0; }
 ol.refs { list-style: none; padding-left: 0; font-size: .95rem; }
 ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
 .imath { white-space: nowrap; }
+.imath-block { display: block; white-space: normal; overflow-x: auto; max-width: 100%; }
 .equation { display: flex; align-items: center; gap: 1rem; margin: 1rem 0 1.2rem; overflow-x: auto; }
 .equation math { flex: 1; font-size: 1.15em; }
 .equation .eq-img { max-width: 100%; height: auto; }

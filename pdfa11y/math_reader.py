@@ -43,7 +43,7 @@ MATH_RANGES = ((0x1D400, 0x1D7FF), (0x0370, 0x03FF), (0x2200, 0x22FF), (0x2190, 
 FOLD = {"ϵ": "ε", "ϕ": "φ", "ϑ": "θ", "ϱ": "ρ", "ϖ": "π", "ς": "σ", "−": "-", "–": "-", "∗": "*", "⋆": "*",
         "′": "'", "’": "'", "∶": ":", "∣": "|", "‖": "||", "∥": "||", "·": "⋅", "∙": "⋅", "…": "...", "⋯": "⋅⋅⋅", "―": "‾", "⁃": "-",
         "˜": "~", "̃": "~", "ˆ": "^", "̂": "^", "¯": "‾", "̄": "‾", "‾": "‾", "˙": "˙", "̇": "˙", "⟨": "〈", "⟩": "〉",
-        "∖": "\\", "√": "", "ı": "i", "ȷ": "j", "ℏ": "ħ", "∼": "~", "‐": "-", "＝": "="}
+        "∖": "\\", "◦": "∘", "√": "", "ı": "i", "ȷ": "j", "ℏ": "ħ", "∼": "~", "‐": "-", "＝": "="}
 # marks MathML writes that the page doesn't print as a character
 SILENT = set("⁡⁢⁣⁤​  \t\n")
 
@@ -587,17 +587,26 @@ LOOKALIKES = (("v", "nu"), ("Y", "Upsilon"))
 
 
 def lookalike_variants(latex: str) -> list[str]:
-    """The reader's LaTeX with one kind of look-alike letter swapped everywhere (v for \\nu, or the other way):
-    tried only when the reading as written doesn't match the page, and used only if the swapped version does."""
-    out = []
-    for letter, cmd in LOOKALIKES:
+    """The reader's LaTeX with look-alike letters swapped (v for \\nu, or the other way; Y and \\Upsilon),
+    one kind at a time and all together, outside words set in text (\\text{dvol}): tried only when the
+    reading as written doesn't match the page, and used only if a swapped version does."""
+    words = re.compile(r"(\\(?:text|mathrm|operatorname)\s*\{[^}]*\})")
+
+    def swap(t, letter, cmd):
         plain = re.compile(r"(?<![\\a-zA-Z])" + letter + r"(?![a-zA-Z])")
         named = re.compile(r"\\" + cmd + r"(?![a-zA-Z])")
-        if plain.search(latex) and not re.search(r"\\(?:text|mathrm|operatorname)\s*\{[^}]*" + letter, latex):
-            out.append(plain.sub(lambda m: "\\" + cmd + " ", latex))
-        if named.search(latex):
-            out.append(named.sub(letter, latex))
-    return [v for v in dict.fromkeys(out) if v != latex]
+        parts = words.split(t)
+        one = "".join(p if k % 2 else plain.sub(lambda m: "\\" + cmd + " ", p) for k, p in enumerate(parts))
+        other = "".join(p if k % 2 else named.sub(letter, p) for k, p in enumerate(parts))
+        return [x for x in (one, other) if x != t]
+    out = []
+    for letter, cmd in LOOKALIKES:
+        out += swap(latex, letter, cmd)
+    both = [latex]
+    for letter, cmd in LOOKALIKES:
+        both = [y for x in both for y in ([x] + swap(x, letter, cmd))]
+    out += both
+    return [v for v in dict.fromkeys(out) if v != latex][:8]
 
 
 def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dict:
@@ -957,10 +966,11 @@ def render_inline(h: str, math: dict, for_pdf: bool) -> str:
         f = math.get(int(m.group(1)))
         if not f:
             return ""
+        cls = "imath imath-block" if f.get("block") else "imath"
         if for_pdf:
-            return (f'<span class="imath" data-formula-alt="{_html.escape(f["speech"])}">{f["orig_html"]}</span>')
+            return (f'<span class="{cls}" data-formula-alt="{_html.escape(f["speech"])}">{f["orig_html"]}</span>')
         mm = f["mathml"].replace("<math ", f'<math alttext="{_html.escape(f["speech"])}" ', 1)
         if f.get("block") and 'display="block"' not in mm:
             mm = mm.replace("<math ", '<math display="block" ', 1)
-        return f'<span class="imath" data-a11y-original="{_html.escape(f["orig_text"])}">{mm}</span>'
+        return f'<span class="{cls}" data-a11y-original="{_html.escape(f["orig_text"])}">{mm}</span>'
     return PLACEHOLDER_RE.sub(sub, h)
