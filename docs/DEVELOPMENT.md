@@ -23,12 +23,14 @@ images that already have an entry. Approvals alone don't trigger a rebuild.
 ```bash
 pip install -r requirements-dev.txt && (cd tools && npm install)
 python -m pytest                                   # unit + end-to-end web app tests (generated PDF, ~10 s)
-SAMPLES_DIR=/path/to/samples python -m pytest tests/regression -v   # the six pilot samples + 5.0-ez6.pdf (~10 min)
+SAMPLES_DIR=/path/to/samples python -m pytest tests/regression -v   # pilot samples, 5.0-ez6.pdf, and the Calabi-Yau math article (~12 min)
 ```
 
 The regression suite asserts, for each sample: content check identical (HTML page and PDF), zero axe
 violations, 320 px reflow, clean PDF re-audit with PDF/UA marker/title/language and alt on every figure, only
-advisory LMS findings, no AI requests, and no drift from `tests/regression/baseline.json`. After an intended
+advisory LMS findings, no AI requests, and no drift from `tests/regression/baseline.json`. The Calabi-Yau math
+article (132 pages) doesn't match word for word yet (words beside inline formulas): its count of unexplained
+differences is kept in the baseline and may not grow. After an intended
 change, re-run with `UPDATE_BASELINE=1` and review the baseline diff.
 
 The app's own accessibility check (needs the app running and one processed job):

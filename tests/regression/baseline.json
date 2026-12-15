@@ -1,4 +1,26 @@
 {
+ "calabi_yau": {
+  "blocks": {
+   "aside": 0,
+   "figure": 0,
+   "heading": 47,
+   "list": 77,
+   "para": 3916,
+   "table": 0,
+   "toc": 1
+  },
+  "images": 0,
+  "issues_before": [
+   "contrast",
+   "doc-title",
+   "figure-alt",
+   "tab-order",
+   "untagged"
+  ],
+  "kind": "born-digital",
+  "original_tokens": 95399,
+  "unexplained": 98
+ },
  "castells": {
   "blocks": {
    "aside": 0,

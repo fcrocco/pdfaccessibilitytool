@@ -928,6 +928,7 @@ def _renumber_mcids_in_tag_order(pdf) -> int:
     order = tag_order_mcids(pdf)
     tree = pikepdf.NumberTree(root.ParentTree) if "/ParentTree" in root else None
     pages_done = 0
+    news = {}                            # page -> {old MCID: new}: the tags are updated in one pass at the end
     for page in pdf.pages:
         seq = order.get(page.objgen, [])
         if seq == sorted(seq) or len(set(seq)) != len(seq):
@@ -947,7 +948,7 @@ def _renumber_mcids_in_tag_order(pdf) -> int:
                     and "/MCID" in operands[1]:
                 operands[1].MCID = new[int(operands[1].MCID)]
         page.Contents = pdf.make_stream(pikepdf.unparse_content_stream(ops))
-        _renumber_tags(pdf, page, new)
+        news[page.objgen] = new
         if tree is not None and "/StructParents" in page and int(page.StructParents) in tree:
             sp = int(page.StructParents)
             arr = tree[sp]
@@ -958,14 +959,21 @@ def _renumber_mcids_in_tag_order(pdf) -> int:
                         fresh[nw] = arr[old]
                 tree[sp] = pdf.make_indirect(pikepdf.Array(fresh)) if arr.is_indirect else pikepdf.Array(fresh)
         pages_done += 1
+    if news:
+        _renumber_tags_all(pdf, news)
     return pages_done
 
 
 def _renumber_tags(pdf, page, new):
     """Point the tags of one page at their marked content's new numbers."""
+    _renumber_tags_all(pdf, {page.objgen: new})
+
+
+def _renumber_tags_all(pdf, news):
+    """Point the tags at their marked content's new numbers, for every renumbered page in one walk of the tag
+    tree. news: {page objgen: {old MCID: new MCID}}."""
     import pikepdf
     seen = set()
-    og = page.objgen
 
     def walk(e, pg):
         if not isinstance(e, pikepdf.Dictionary) or "/S" not in e:
@@ -982,13 +990,15 @@ def _renumber_tags(pdf, page, new):
         k = e.K
         kids = list(k) if isinstance(k, pikepdf.Array) else [k]
         out = []
+        new = news.get(pg.objgen) if pg is not None else None
         for x in kids:
-            if isinstance(x, int) and pg is not None and pg.objgen == og:
+            if isinstance(x, int) and new is not None:
                 out.append(new.get(int(x), int(x)))
             elif isinstance(x, pikepdf.Dictionary) and "/S" not in x and str(x.get("/Type", "")) == "/MCR":
                 mpg = x.get("/Pg", pg)
-                if mpg is not None and mpg.objgen == og:
-                    x.MCID = new.get(int(x.MCID), int(x.MCID))
+                mnew = news.get(mpg.objgen) if mpg is not None else None
+                if mnew is not None:
+                    x.MCID = mnew.get(int(x.MCID), int(x.MCID))
                 out.append(x)
             else:
                 walk(x, pg)

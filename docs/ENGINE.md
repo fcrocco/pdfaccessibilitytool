@@ -213,3 +213,13 @@ are the drafts used for the three test files.
   meaningful sequence still need human sign-off.
 - Run veraPDF and PAC on output PDFs as a second opinion (they couldn't be downloaded in the build environment).
 - Display equations become MathML; inline math stays text with sub/superscripts. The symbol-font table covers Elsevier's fonts so far.
+
+## Speed on long documents
+
+The text checks use `cydifflib` (the same algorithm as Python's `difflib`, compiled; identical results, about 6x
+faster), falling back to `difflib` if it isn't installed. Long PDFs (15+ pages per worker) have their pages read by
+up to `PDF_PAGE_WORKERS` processes (default 4) for the table scan in the audit and the reading-order check; the
+results are joined in page order, so they are the same as one pass. The tags of renumbered pages are updated in
+one walk of the tag tree. On the 132-page Calabi-Yau article these cut the build after math reading from about
+278 s to about 140 s (cloud workspace), with byte-identical HTML and identical PDF content and tags.
+

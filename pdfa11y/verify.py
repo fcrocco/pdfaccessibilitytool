@@ -5,7 +5,11 @@ import os
 import re
 import subprocess
 from collections import Counter
-from difflib import SequenceMatcher
+try:
+    # the same algorithm as Python's difflib, compiled (MIT): identical results, about 6x faster on long texts
+    from cydifflib import SequenceMatcher
+except ImportError:                          # pragma: no cover - plain difflib still works, only slower
+    from difflib import SequenceMatcher
 
 import pymupdf
 
@@ -179,15 +183,9 @@ def reading_order_jumps(pdf_path: str) -> list:
 
     walk(root.K, None, False, None)
     boxes, text = {}, {}
-    with pdfplumber.open(pdf_path) as pl:
-        for i, p in enumerate(pl.pages):
-            for c in p.chars:
-                m = c.get("mcid")
-                if m is None or not c["text"].strip():
-                    continue
-                b = boxes.get((i, m))
-                boxes[(i, m)] = [c["top"], c["bottom"]] if b is None else [min(b[0], c["top"]), max(b[1], c["bottom"])]
-                text[(i, m)] = text.get((i, m), "") + c["text"]
+    from .audit import map_page_ranges
+    for key, box, t in map_page_ranges(pdf_path, _mcid_boxes, len(pdf.pages)):
+        boxes[key], text[key] = box, t
     jumps, prev = [], None
     for pg, m, th, row in order:
         b = boxes.get((pg, m))
@@ -198,6 +196,22 @@ def reading_order_jumps(pdf_path: str) -> list:
                           "in_table": row is not None and row == prev[3]})
         prev = (pg, b, (pg, m), row)
     return jumps
+
+
+def _mcid_boxes(pdf_path, first, last):
+    """For pages [first, last): [((page index, mcid), [top, bottom], text)] of each piece of marked content."""
+    import pdfplumber
+    boxes, text = {}, {}
+    with pdfplumber.open(pdf_path, pages=list(range(first + 1, last + 1))) as pl:
+        for i, p in zip(range(first, last), pl.pages):
+            for c in p.chars:
+                m = c.get("mcid")
+                if m is None or not c["text"].strip():
+                    continue
+                b = boxes.get((i, m))
+                boxes[(i, m)] = [c["top"], c["bottom"]] if b is None else [min(b[0], c["top"]), max(b[1], c["bottom"])]
+                text[(i, m)] = text.get((i, m), "") + c["text"]
+    return [(k, boxes[k], text[k]) for k in boxes]
 
 
 def _words(t):
