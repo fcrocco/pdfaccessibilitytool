@@ -81,14 +81,34 @@ def pages_with_math(pdf_path: str) -> list[int]:
     if os.environ.get("MATH_READER_PAGES", "").strip().lower() == "all":
         with pymupdf.open(pdf_path) as d:
             return list(range(1, len(d) + 1))
-    font_re = re.compile(r"CMMI|CMSY|CMEX|MSBM|MSAM|Math|STIX|Cambria|Symbol|rsfs|eufm|LMMono|MnSymbol|TXMI|PXMI", re.I)
+    # a math font, or math letters and symbols in the text. Word's Symbol font (SymbolMT) alone doesn't count: it
+    # mostly draws list bullets; and arrows alone (a "⇑" beside an author's name) aren't math
+    font_re = re.compile(r"CMMI|CMSY|CMEX|MSBM|MSAM|Math|STIX|Cambria|rsfs|eufm|LMMono|MnSymbol|TXMI|PXMI", re.I)
     with pymupdf.open(pdf_path) as d:
         for i, page in enumerate(d):
             fonts = " ".join(f[3] for f in page.get_fonts())
             text = page.get_text()
-            if font_re.search(fonts) or sum(1 for c in text if is_mathy(c)) >= 3:
+            signs = sum(1 for c in text if is_mathy(c) and not 0x2190 <= ord(c) <= 0x21FF)
+            if font_re.search(fonts) or signs >= 3 or (re.search(r"Symbol", fonts, re.I) and _symbol_math(page)):
                 out.append(i + 1)
     return out
+
+
+# list bullets and arrows Word draws with its Symbol font (private-use codes F0xx), and common bullet characters
+BULLETS = set("\uf0b7\uf0a7\uf0d8\uf076\uf0fc\uf0e0\u2022\u00b7\u25aa\u25cf\u25e6\u2013\u2014-o ") | \
+    {chr(c) for c in list(range(0xF0AB, 0xF0B0)) + list(range(0xF0DB, 0xF0E0))}
+
+
+def _symbol_math(page) -> bool:
+    """Word's Symbol font used for more than list bullets (its Greek letters and math signs), on at least 3
+    characters."""
+    n = 0
+    for b in page.get_text("dict")["blocks"]:
+        for ln in b.get("lines", []):
+            for sp in ln["spans"]:
+                if "symbol" in sp["font"].lower():
+                    n += sum(1 for c in sp["text"] if c not in BULLETS and not c.isspace())
+    return n >= 3
 
 
 def _ranges(pages: list[int]) -> str:
