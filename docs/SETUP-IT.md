@@ -195,6 +195,9 @@ server; nothing is sent anywhere.
 1. Install Marker in its own Python environment (it brings PyTorch and its own models, about 3 GB):
    `python3 -m venv /opt/marker && /opt/marker/bin/pip install marker-pdf`. On an Apple-chip Mac, also
    `pip install mlx-vlm` and use Surya's MLX engine (put its settings in `MATH_READER_ARGS`).
+   Speed: `SURYA_INFERENCE_PARALLEL=16` (pages sent to the model at once; default 4) read the 132-page test
+   article in 442 s instead of about 600 s on an M4 Pro (24 GB), with the same formulas and 6.2 GB peak memory.
+   Above 16 there was no further gain.
 2. In `.env`: `MATH_READER_CMD=/opt/marker/bin/marker_single` (and `MATH_READER_ARGS=...` if needed). Raise
    `JOB_TIMEOUT_SECONDS` to 5400: a 130-page math article takes about 20 minutes to read on an M4 Pro.
 3. An administrator turns it on at the end of the **AI settings** page. It is AI, so it then runs only for documents
