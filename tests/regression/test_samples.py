@@ -35,9 +35,9 @@ SAMPLES = {
 }
 
 # Samples whose text doesn't yet match word for word. The count of unexplained differences is kept in the
-# baseline and may not grow. Calabi-Yau: words that sit inside or next to inline formulas (math reading, which
-# fixes most of these, needs the math-reading program and isn't run here).
-KNOWN_TEXT_DIFFERENCES = {"calabi_yau"}
+# baseline and may not grow. (None now: Calabi-Yau matches word for word since its stacked formula pieces
+# are read in the PDF's own order.)
+KNOWN_TEXT_DIFFERENCES = set()
 
 # "Needs a person" review items a sample keeps by design (a person signs them off in the app)
 REVIEW_ITEMS = {
