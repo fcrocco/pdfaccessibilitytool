@@ -757,10 +757,12 @@ def _keep_hyphen(a, b):
 
 
 def _merge_continued(blocks):
-    """Rejoin paragraphs split by a column or page break (no terminal punctuation, next starts lowercase)."""
+    """Rejoin paragraphs split by a column or page break (no terminal punctuation, next starts lowercase).
+    A display equation between the two parts is part of the sentence, read where it is printed: the parts
+    stay apart around it rather than the equation moving after the whole paragraph."""
     out = []
     for b in blocks:
-        prev = next((x for x in reversed(out) if x.kind not in ("figure", "aside", "equation")), None)
+        prev = next((x for x in reversed(out) if x.kind not in ("figure", "aside")), None)
         if (b.kind == "para" and prev is not None and prev.kind == "para" and b.text[:1].islower()
                 and not re.search(r"[.!?:;]$", prev.text.rstrip()) and b.page - prev.page <= 1
                 and not getattr(prev, "allbold", False)):
@@ -1607,6 +1609,38 @@ def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(),
                 if t:
                     glued.add(id(r))
         i = max(j, i + 1)
+    # Stacked scripts split a text line: the PDF ends one line with a raised piece (the prime of w′, the 2 of
+    # C²) and starts the next, stored right after it, with the lowered piece printed under it (the 2 of w′₂,
+    # the TN of C²_TN). The next line goes on the same row, right after the first.
+    def stacked(A, L):
+        sa = [s_ for s_ in A["spans"] if s_["text"].strip()]
+        sl = [s_ for s_ in L["spans"] if s_["text"].strip()]
+        if not (sa and sl) or sa[-1]["size"] > 0.86 * body or sl[0]["size"] > 0.86 * body:
+            return False
+        k = len(sa) - 1                                  # the raised piece may be several spans ("𝑛", "−", "2")
+        while k > 0 and sa[k - 1]["size"] <= 0.86 * body:
+            k -= 1
+        return L["bbox"].y0 < A["bbox"].y1 - 1 and L["bbox"].y1 > A["bbox"].y0 + 1 \
+            and sa[k]["bbox"][0] - 1 <= L["bbox"].x0 < sa[-1]["bbox"][2] + 1 \
+            and sl[0]["bbox"][1] > min(s_["bbox"][1] for s_ in sa[k:]) + 1
+    # The line stored next that carries on to the right of such a row stays on it too (rounded heights
+    # would otherwise put it before the row's start).
+    row_x1 = {}
+    for A, L in zip(by_seq, by_seq[1:]):
+        if L["seq"] != A["seq"] + 1:
+            continue
+        ax1 = row_x1.get(id(A), A["bbox"].x1)
+        if stacked(A, L):
+            glued.add(id(L))
+        elif id(A) in row_x1 and ax1 - 4 <= L["bbox"].x0 <= ax1 + 1.3 * body \
+                and abs(mid[id(A)] - (L["bbox"].y0 + L["bbox"].y1) / 2) < 3:
+            pass
+        else:
+            continue
+        mid[id(L)] = mid[id(A)]
+        xkey[id(L)] = max(xkey[id(L)], xkey[id(A)] + 0.01)
+        row_x1[id(L)] = max(ax1, L["bbox"].x1)
+        row_x1.setdefault(id(A), ax1)
     free.sort(key=lambda L: (round(mid[id(L)]), xkey[id(L)]))
     out = []
     for L in free:
@@ -1703,6 +1737,20 @@ def _one_column_bands(lines, nums, body):
     # a piece of a prose line (math inside a sentence) shares its row with words: not a display line
     rowmate = lambda L, M: min(L["bbox"].y1, M["bbox"].y1) - max(L["bbox"].y0, M["bbox"].y0) > \
         0.5 * min(L["bbox"].height, M["bbox"].height)
+    # a wide equation can start closer to the margin than a centred one: a line of math only (no words), set
+    # in at least a little, on the row of an equation number or of a set-in math line, is part of the display
+    def near_margin_math(L):
+        return id(L) not in num_ids and L["bbox"].width < 0.8 * cw and L["bbox"].x0 > margin + 0.5 * body \
+            and not re.search(r"[A-Za-z]{2,}", MATH_WORDS.sub(" ", L["text"])) \
+            and not EQNO.fullmatch(_clean(L["text"]))
+    cids = {id(L) for L in cand}
+    extra_math = [L for L in lines if id(L) not in cids and near_margin_math(L)]
+    grew = True
+    while grew and extra_math:
+        grew = False
+        for L in list(extra_math):
+            if any(rowmate(L, M) for M in nums) or any(rowmate(L, M) for M in cand):
+                cand.append(L); extra_math.remove(L); grew = True
     ok = {id(L) for L in cand} | num_ids
     cand = [L for L in cand if not any(id(M) not in ok and rowmate(L, M) for M in lines)]
     # a raised piece stored right before or after a sentence's line and touching it (the ∫ of "the
@@ -1824,6 +1872,9 @@ def _preview(page, rect, img: bytes):
     return _light_png(page, rect)
 
 
+# operator names printed upright inside formulas: not words of a sentence
+MATH_WORDS = re.compile(r"(?<![A-Za-z])(?:log|ln|exp|sin|cos|tan|sinh|cosh|tanh|mod|min|max|sup|inf|lim|det|dim|"
+                        r"Tr|tr|dvol|vol|Re|Im|deg|ker|id|Hom|End|Ric|diag|span|rank|sgn|arg)(?![A-Za-z])")
 # an equation number: "(12)", "(3a)", or by section "(2.5)", "(3.291)"
 EQNO = re.compile(r"\(\d{1,3}(?:\.\d{1,3}){0,2}[a-z]?\)")
 

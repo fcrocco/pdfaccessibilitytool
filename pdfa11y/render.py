@@ -36,6 +36,7 @@ img.icon { height: 1.3em; width: auto; vertical-align: -0.3em; margin: 0 0.15em;
 span.decorative-icon { display: inline-block; height: 1.3em; vertical-align: -0.3em; margin: 0 0.15em; }
 .table-wrap { overflow-x: auto; margin: 1rem 0 1.5rem; position: relative; }
 .table-wrap:focus { outline: 3px solid #ffbf47; outline-offset: 2px; }
+.equation:focus, .imath-block:focus { outline: 3px solid #ffbf47; outline-offset: 2px; }
 table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
 main { overflow-wrap: break-word; }
 caption { text-align: left; font-weight: 600; padding-bottom: .3rem; }
@@ -181,6 +182,14 @@ def _toc_key(t):
 def _numericish(t):
     t = re.sub("<[^>]+>", "", t or "").strip()
     return bool(t) and re.fullmatch(r"[\d.,\u2013\u2212\-+\u00d7%()\s]+", t) is not None
+
+
+# Every MathML equation is reachable by Tab, so a wide one can be scrolled sideways (also where scripts are
+# removed, as some course sites do). Where scripts run, only the equations that really overflow keep that stop.
+TAB_STOPS_JS = ("(function(){function f(){document.querySelectorAll('.equation[tabindex],.imath-block[tabindex],"
+                "[data-tab-stop]').forEach(function(e){e.setAttribute('data-tab-stop','');"
+                "if(e.scrollWidth>e.clientWidth+1)e.setAttribute('tabindex','0');else e.removeAttribute('tabindex');});}"
+                "f();window.addEventListener('resize',f);})();")
 
 
 def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False, toc: bool = True) -> str:
@@ -395,7 +404,9 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 else:
                     body = f'<img class="eq-img" src="{_b64(img)}"{size} alt="{html.escape(alt)}">'
             body = f'<span data-a11y-original="{html.escape(b.text or "")}">{body}</span>'
-            out.append(f'<div class="equation" role="group" aria-label="{label}">{body}'
+            # a wide formula scrolls sideways inside its box: keyboard users reach it with Tab (WCAG 2.1.1)
+            focus = ' tabindex="0"' if mm else ""
+            out.append(f'<div class="equation" role="group" aria-label="{label}"{focus}>{body}'
                        f'<span class="eqno" aria-hidden="true">({html.escape(num)})</span></div>')
         elif k == "figure":
             meta = alt_map.get(b.img_id, {})
@@ -436,6 +447,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
     body = "\n".join(_nest_headings(out))
     # provenance goes in a comment, not in the reader's text (no content is added that accessibility does not need)
     footer = f'<!-- Accessible version of "{html.escape(doc.source_name)}", remediated {date.today():%Y-%m-%d}. -->'
+    if not for_pdf and 'tabindex="0"' in body:
+        footer += "\n<script>" + TAB_STOPS_JS + "</script>"
     return (f'<!DOCTYPE html>\n<html lang="{doc.lang}">\n<head>\n<meta charset="utf-8">\n'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             f"<title>{html.escape(doc.title)}</title>\n{_meta_tags(doc)}<style>{CSS}</style>\n</head>\n<body>\n<main>\n{body}\n</main>\n"
