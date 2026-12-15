@@ -88,6 +88,12 @@ tag clean-up doesn't read thousands of drawing commands. The web page and the re
 letter only in another (𝔤, a Unicode fraktur letter), the page wins and the LaTeX is rewritten. Plain page letters
 (double-struck letters are often stored plain) can't say their style: those keep the "style" flag. MathML styled
 letters are written as Unicode letters (`_compact`), because browsers draw `mathvariant` as plain letters.
+A double-struck letter (`\mathbb{L}`) may match a plain capital the page stores from its blackboard font, but never
+the math italic 𝐿 of an ordinary variable, so it doesn't take another formula's letter.
+
+**Longer formula first**: when the reader gives a short formula (`\frac{1}{2r}`) and, within the next four on the
+page, a longer one whose own place holds those characters (`G_\lambda \equiv \frac{1}{2r} + \lambda`), the place
+is the longer formula's: the short one is reported as not matched instead of taking part of it.
 
 ## LMS checker rules (added after a Panorama run)
 
@@ -239,7 +245,15 @@ top to bottom, those pieces jump to the line above or below. The engine keeps th
   display formula;
 - a numbered equation's pieces of one row go to the same equation, and its text (used for the spoken
   fallback and the content check) follows the PDF's order (`_stream_text`);
-- a raised piece glued to a sentence (the ∫ of "the integral ∫_D ...") stays in the sentence.
+- a raised piece glued to a sentence (the ∫ of "the integral ∫_D ...") stays in the sentence;
+- stacked scripts (the prime of w′ and the 2 printed under it, the ² and TN of C²_TN) often end one PDF line
+  and start the next: the two lines stay one line of text, and the line stored next that carries on to the
+  right stays on that row;
+- a wide display equation may start close to the margin: a line of math only (no words except operator
+  names such as log, Tr, dvol), set in a little, on the row of an equation number or of another display
+  line, belongs to the equation, so multi-line equations come out whole;
+- a paragraph that goes on after a display equation is not joined to its start across the equation: each
+  part is read where it is printed, with the equation between them.
 
 With these, the Calabi-Yau sample matches the original word for word (it was 36 unexplained differences).
 

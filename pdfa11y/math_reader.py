@@ -247,7 +247,8 @@ def mathml_chars(mathml: str) -> list[tuple[list[str], list[str]]]:
         tag = local(e.tag)
         kids = [k for k in e if isinstance(k.tag, str)]
         if tag in ("mi", "mn", "mo", "mtext", "ms"):
-            return [(c, pos) for c in (e.text or "") for c in [c]]
+            mv = e.get("mathvariant") if tag == "mi" else None
+            return [(c, pos, mv) for c in (e.text or "")]
         if tag in ("msqrt", "mroot"):
             out = []
             if tag == "mroot" and len(kids) == 2:
@@ -289,12 +290,41 @@ def mathml_chars(mathml: str) -> list[tuple[list[str], list[str]]]:
     res = []
     for r in readings:
         chars, poss = [], []
-        for c, p in r:
+        for c, p, mv in r:
             for f in fold(c):
                 chars.append(f)
-                poss.append(p)
+                poss.append(Pos(p, mv or letter_style(c)))
         res.append((chars, poss))
     return res
+
+
+class Pos(list):
+    """A character's position in a formula (its 'sub'/'sup'/'?' steps), plus the style of a letter
+    ("double-struck", "fraktur", ...) when the formula sets one."""
+
+    def __init__(self, steps=(), style=None):
+        super().__init__(steps)
+        self.style = style
+
+
+def letter_style(ch: str):
+    """The alphabet of a styled Unicode letter (𝕃 -> "double-struck"), or None."""
+    try:
+        name = unicodedata.name(ch)
+    except ValueError:
+        return None
+    for key, style in (("DOUBLE-STRUCK", "double-struck"), ("FRAKTUR", "fraktur"), ("SCRIPT", "script")):
+        if key in name:
+            return style
+    return None
+
+
+def math_italic(ch: str) -> bool:
+    """A letter the page prints in the italic of ordinary variables (𝐿, ℎ)."""
+    try:
+        return ch == "ℎ" or unicodedata.name(ch).startswith("MATHEMATICAL ITALIC")
+    except ValueError:
+        return False
 
 
 # ---------------------------------------------------------------- the page's text
@@ -308,6 +338,7 @@ class Stream:
     def __init__(self, h: str):
         self.tokens = TOKEN_RE.findall(h)
         self.chars, self.tok, self.level, self.mathy = [], [], [], []
+        self.raw = []                      # the printed character each folded one comes from
         self.space_before = []
         stack = []
         pending_space = False
@@ -336,6 +367,7 @@ class Stream:
             styled = any(s in ("em", "i") for s in stack)
             for f in fold(ch):
                 self.chars.append(f)
+                self.raw.append(ch)
                 self.tok.append(i)
                 self.level.append(levels)
                 self.mathy.append(is_mathy(ch) or styled or bool(levels))
@@ -387,6 +419,7 @@ def _levels_agree(page_levels: list, formula_pos: list):
 
 
 WORD_RE = re.compile(r"[A-Za-z]")
+BOARD_STYLES = {"double-struck"}
 
 
 WIDE_ACCENT_RE = re.compile(r"\\wide(?:hat|tilde)(?![a-zA-Z])|\\(?:hat|tilde)\s*\{\s*(?:\\math[a-z]+\s*\{\s*)?"
@@ -422,7 +455,12 @@ def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool 
             j += 1
         inner = [k for k in range(i, j) if stream.chars[k] not in ACCENTS]
         notes = []
-        ok = any(stream.mathy[i:j])
+        styled = [(k, getattr(kp, "style", None)) for k, kp in zip(inner, kposs)]
+        # a double-struck letter (the page's blackboard font stores a plain "L") is math even without other
+        # signs; the italic 𝐿 of an ordinary variable is a different letter than 𝕃
+        ok = (any(stream.mathy[i:j]) or any(st_ in BOARD_STYLES and stream.raw[k].isascii()
+                                              and stream.raw[k].isupper() for k, st_ in styled)) \
+            and not any(st_ == "double-struck" and math_italic(stream.raw[k]) for k, st_ in styled)
         if strict:
             page_acc = Counter(c for c in stream.chars[i:j] if c in ACCENTS and c not in BARS)
             missing = Counter(accents) - page_acc
@@ -655,7 +693,24 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
     cursor = {}                        # page -> (slot index, char position)
     streams = {}
     mid = 0
-    for page, n, _ in formulas:
+
+    def later_takes(k, page, i, a, b, start):
+        """A longer formula read just after this one whose own place holds these characters (the reader's
+        "1/2r", then "G = 1/2r + λ"): the place is the longer formula's, so this one isn't put there."""
+        st = streams[i]
+        for page2, n2, _ in formulas[k + 1:k + 5]:
+            if page2 != page:
+                break
+            c2 = conv.get(latex_for[f"{page2}.{n2}"]) or {}
+            if "mathml" not in c2:
+                continue
+            for chs2, poss2 in mathml_chars(c2["mathml"]):
+                r2 = find(st, chs2, poss2, start, drawn=drawn_accents(latex_for[f"{page2}.{n2}"]))
+                if r2 and r2[0] <= a and r2[1] >= b and r2[1] - r2[0] > b - a:
+                    return f"{page2}.{n2}"
+        return None
+
+    for k_f, (page, n, _) in enumerate(formulas):
         fid = f"{page}.{n}"
         latex = latex_for[fid]
         c = conv.get(latex) or {}
@@ -708,6 +763,12 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
             continue
         i, (a, bnd, notes) = hit
         st = streams[i]
+        longer = later_takes(k_f, page, i, a, bnd, pos if i == si else 0)
+        if longer:
+            counts["not_matched"] += 1
+            unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
+                              "why": f"its characters are part of a longer formula read after it ({longer})"})
+            continue
         res = cut(st, a, bnd, mid)
         if fid in keep_text:
             ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si else 0

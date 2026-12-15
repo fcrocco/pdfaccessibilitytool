@@ -306,3 +306,50 @@ def test_long_unnumbered_equation_wraps_in_the_pdf(tmp_path):
     render.render_pdf(pdf_html, pdf, "t")
     r = verify.pdf_matches_html(pdf, pdf_html)
     assert r["identical"], r["differences"][:5]
+
+
+@needs_node
+def test_double_struck_letters_and_longer_formulas_keep_their_place():
+    # the blackboard font stores a plain "L"; the italic 𝐿 nearby is another letter
+    doc = doc_with("on <em>𝐿</em>, and the bundle L ⊗ <em>𝐿</em><sup>′</sup> here.")
+    counts = mr.apply(doc, {1: "on $L$, and the bundle $\\mathbb{L}$ $\\otimes L'$ here."})
+    assert counts["used"] == 3
+    assert [f["orig_text"] for f in doc.math.values()] == ["𝐿", "L", "⊗ 𝐿′"]
+    doc2 = doc_with("only <em>𝐿</em> here")
+    assert mr.apply(doc2, {1: "only $\\mathbb{L}$ here"})["used"] == 0
+    # a short formula read just before a longer one that holds its characters: the place is the longer one's
+    doc3 = doc_with("with <em>𝐺</em><sub><em>𝜆</em></sub>≡ <em>𝑥</em><sup>2</sup> + <em>𝜆</em> for all")
+    counts = mr.apply(doc3, {1: "with $x^2$ $G_\\lambda \\equiv x^2 + \\lambda$ for all"})
+    assert counts["used"] == 1 and doc3.math[0]["read_latex"] == "G_\\lambda \\equiv x^2 + \\lambda"
+    assert "longer formula" in doc3.math_unmatched[0]["why"]
+
+
+def _line(seq, x0, y0, x1, y1, *spans, block=0):
+    import pymupdf
+    sp = [{"text": t, "size": size, "bbox": (a, b, c, d), "font": "F", "flags": 0, "color": 0}
+          for t, size, (a, b, c, d) in spans]
+    return {"seq": seq, "bbox": pymupdf.Rect(x0, y0, x1, y1), "spans": sp, "text": "".join(s["text"] for s in sp),
+            "block": block}
+
+
+def test_stacked_scripts_keep_a_text_line_together():
+    from pdfa11y import extract_digital as ed
+    # "coordinates {w′₂, ...}": the PDF ends a line with the prime and starts the next with the 2 under it
+    body = [_line(0, 40, 100, 300, 110, ("Some words of a sentence to set the body size", 10, (40, 100, 300, 110)))]
+    A = _line(1, 40, 120, 266, 132, ("we obtain local coordinates {𝑤", 10, (40, 122, 262, 132)), ("′", 7.3, (262, 120, 266, 127)))
+    B = _line(2, 262, 124, 300, 135, ("2", 7.3, (262, 128, 266, 135)), (", in a neighborhood", 10, (266, 124, 300, 134)))
+    out = ed._merge_baseline_fragments(body + [A, B], [], 600, False)
+    texts = [L["text"] for L in out]
+    assert any("{𝑤′" in t and "2, in a neighborhood" in t for t in texts), texts
+
+
+def test_wide_display_equation_starting_near_the_margin_is_one_equation():
+    from pdfa11y import extract_digital as ed
+    prose = [_line(k, 40, 20 + 12 * k, 450, 30 + 12 * k, ("Words of an ordinary sentence in the paragraph here", 10,
+                                                           (40, 20 + 12 * k, 450, 30 + 12 * k))) for k in range(4)]
+    eq = [_line(10, 47, 100, 114, 112, ("−log 𝐶= 1", 10, (47, 100, 114, 112))),
+          _line(11, 115, 100, 250, 112, ("𝑛( 1 𝑘− )(𝑇2 −1) +", 10, (115, 100, 250, 112))),
+          _line(12, 252, 100, 330, 112, ("log ∥𝑆𝐻∥ + 𝑇−1𝐵𝑇.", 10, (252, 100, 330, 112)))]
+    num = _line(13, 420, 101, 449, 111, ("(4.97)", 10, (420, 101, 449, 111)))
+    bands = ed._one_column_bands(prose + eq + [num], [num], 10)
+    assert [L["seq"] for L in bands[id(num)]] == [10, 11, 12]

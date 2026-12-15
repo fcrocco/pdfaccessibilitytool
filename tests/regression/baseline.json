@@ -4,12 +4,12 @@
    "aside": 0,
    "figure": 0,
    "heading": 47,
-   "list": 71,
-   "para": 1206,
+   "list": 64,
+   "para": 1195,
    "table": 0,
    "toc": 1
   },
-  "images": 890,
+  "images": 898,
   "issues_before": [
    "contrast",
    "doc-title",
@@ -18,7 +18,7 @@
    "untagged"
   ],
   "kind": "born-digital",
-  "original_tokens": 96047
+  "original_tokens": 96055
  },
  "castells": {
   "blocks": {
