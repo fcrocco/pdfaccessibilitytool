@@ -322,7 +322,8 @@ def audit_pdf(path: str) -> dict:
             issues.append(Issue("figure-alt", "1.1.1 Non-text Content (A)", "critical",
                                 "Tagged images have no alternative text.", fig_no_alt))
         imgs_placed = sum(len(p.get_image_info()) for p in doc)
-        if imgs_placed and counts.get("/Figure", 0) == 0 and not scanned_pages:
+        # a picture of an equation is tagged Formula (with its spoken text), which is as good as Figure
+        if imgs_placed and counts.get("/Figure", 0) + counts.get("/Formula", 0) == 0 and not scanned_pages:
             issues.append(Issue("image-untagged", "1.1.1 Non-text Content (A)", "serious",
                                 "Images are not tagged as figures (no text alternative possible).", imgs_placed))
         if not headings and n > 2:

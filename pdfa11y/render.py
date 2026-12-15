@@ -224,6 +224,7 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
     last_heading = ""
     last_para = ""
     fig_n = [0]
+    eq_n = [0]
     for b in doc.blocks:
         k = b.kind
         if k == "heading":
@@ -367,11 +368,26 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             # of an equation could differ from the author's. Until then the original typeset equation is shown.
             reviewed = meta.get("source") != "ai-draft"
             mm = None if for_pdf or not reviewed else (_mathml(meta["latex"], speech) if meta.get("latex") else None)
+            dm = getattr(b, "math", None)                # read by the formula reader and proven against the page
+            if dm and dm.get("speech"):
+                speech = dm["speech"]
+                if not for_pdf:
+                    mm = re.sub(r'\s(display|alttext)="[^"]*"', "", dm["mathml"], count=2)
+                    mm = re.sub(r"<math\b", f'<math display="block" alttext="{html.escape(speech)}"', mm, count=1)
             if mm:
                 body = mm
             else:
                 # PDF (and fallback): the original typeset equation as an image with spoken alt text
-                body = f'<img class="eq-img" src="{_b64(b.img_bytes)}" alt="{html.escape(label + ": " + speech)}">'
+                alt = label + ": " + speech
+                if len(alt) > 120 and not for_pdf:
+                    # LMS checkers allow 120 characters of alt text: the image is named, the spoken text
+                    # describes it (read right after the name). The PDF's Formula tag keeps it all as Alt.
+                    eq_n[0] += 1
+                    did = f"eqdesc-{eq_n[0]}"
+                    body = (f'<img class="eq-img" src="{_b64(b.img_bytes)}" alt="{html.escape(label)}" aria-describedby="{did}">'
+                            f'<span class="sr-only" id="{did}">{html.escape(speech)}</span>')
+                else:
+                    body = f'<img class="eq-img" src="{_b64(b.img_bytes)}" alt="{html.escape(alt)}">'
             body = f'<span data-a11y-original="{html.escape(b.text or "")}">{body}</span>'
             out.append(f'<div class="equation" role="group" aria-label="{label}">{body}'
                        f'<span class="eqno" aria-hidden="true">({html.escape(num)})</span></div>')

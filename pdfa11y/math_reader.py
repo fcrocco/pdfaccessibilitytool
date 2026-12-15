@@ -24,6 +24,7 @@ import shlex
 import subprocess
 import time
 import unicodedata
+from collections import Counter
 
 TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
 PLACEHOLDER = "\x00MATH:{}\x00"
@@ -473,9 +474,92 @@ def cut(stream: Stream, a: int, b: int, mid: int):
 
 def _compact(mathml: str) -> str:
     """One line, and only presentation: no links, styles, classes, or event attributes (LaTeX can be typed
-    by a reviewer)."""
+    by a reviewer). Styled letters become the matching Unicode letters, because browsers draw a
+    mathvariant such as "script" or "double-struck" as plain letters."""
     m = re.sub(r">\s+<", "><", mathml).strip()
-    return re.sub(r'\s(?:href|style|class|id|on\w+|xlink:href|src)="[^"]*"', "", m)
+    m = re.sub(r'\s(?:href|style|class|id|on\w+|xlink:href|src|data-mjx-[\w-]+)="[^"]*"', "", m)
+    return re.sub(r'<mi mathvariant="([a-z-]+)">([^<]+)</mi>', _styled_mi, m)
+
+
+# mathvariant -> the words Unicode uses in the names of styled letters
+VARIANT_NAME = {"bold": "BOLD", "double-struck": "DOUBLE-STRUCK", "script": "SCRIPT", "bold-script": "BOLD SCRIPT",
+                "fraktur": "FRAKTUR", "bold-fraktur": "BOLD FRAKTUR", "sans-serif": "SANS-SERIF",
+                "bold-sans-serif": "SANS-SERIF BOLD", "monospace": "MONOSPACE"}
+# letters that Unicode had before the math block, under other names
+LETTERLIKE = {"SCRIPT": "SCRIPT", "FRAKTUR": "BLACK-LETTER", "DOUBLE-STRUCK": "DOUBLE-STRUCK"}
+
+
+def styled_letter(ch: str, variant: str) -> str | None:
+    """'V', 'script' -> '𝒱' (None when Unicode has no such letter)."""
+    v = VARIANT_NAME.get(variant)
+    if not v:
+        return None
+    try:
+        n = unicodedata.name(ch)
+    except ValueError:
+        return None
+    m = re.fullmatch(r"(?:LATIN|GREEK) (CAPITAL|SMALL) LETTER (\w+)|DIGIT (\w+)", n)
+    if not m:
+        return None
+    tail = f"DIGIT {m.group(3)}" if m.group(3) else f"{m.group(1)} {m.group(2)}"
+    for name in (f"MATHEMATICAL {v} {tail}", f"{LETTERLIKE.get(v, '-')} {tail}"):
+        try:
+            return unicodedata.lookup(name)
+        except KeyError:
+            pass
+    return None
+
+
+def _styled_mi(m) -> str:
+    variant, text = m.group(1), _html.unescape(m.group(2))
+    if variant in ("normal", "italic"):
+        return m.group(0)
+    out = [styled_letter(c, variant) for c in text]
+    if not all(out):
+        return m.group(0)
+    return f'<mi mathvariant="normal">{"".join(out)}</mi>' if len(text) > 1 else f"<mi>{''.join(out)}</mi>"
+
+
+def char_style(ch: str) -> str | None:
+    """The letter style a page character shows: 'script', 'fraktur', 'double-struck', 'bold', ... or None
+    (a plain or italic letter, whose style the text can't tell: double-struck letters are often stored plain)."""
+    try:
+        n = unicodedata.name(ch)
+    except ValueError:
+        return None
+    for variant, v in sorted(VARIANT_NAME.items(), key=lambda kv: -len(kv[1])):
+        if n.startswith(f"MATHEMATICAL {v} ") or n.startswith(f"{LETTERLIKE.get(v, '-')} "):
+            return variant
+    return None
+
+
+STYLE_CMD = {"double-struck": "mathbb", "fraktur": "mathfrak", "script": "mathcal", "bold": "mathbf"}
+CMD_STYLE = {"mathbb": "double-struck", "mathfrak": "fraktur", "mathcal": "script", "mathscr": "script",
+             "mathbf": "bold", "boldsymbol": "bold", "bm": "bold"}
+
+
+def style_fix(latex: str, printed: str) -> tuple[str, list[str]]:
+    """Where the reader wrote a letter in one style (\\mathbb{g}) and the page prints that letter only in another
+    (𝔤, fraktur), the page wins: the LaTeX is rewritten. Returns (LaTeX, what changed)."""
+    page = {}
+    for ch in printed:
+        st = char_style(ch)
+        base = unicodedata.normalize("NFKC", ch)
+        if st and len(base) == 1:
+            page.setdefault(base, set()).add(st)
+    changes = []
+
+    def sub(m):
+        cmd, letters = m.group(1), m.group(2)
+        have = CMD_STYLE[cmd]
+        want = {next(iter(page[c])) for c in letters if len(page.get(c, ())) == 1}
+        if len(want) == 1 and (w := want.pop()) != have and w in STYLE_CMD and \
+                all(page.get(c) == {w} for c in letters):
+            changes.append(f"{letters}: {have} -> {w}")
+            return f"\\{STYLE_CMD[w]}{{{letters}}}"
+        return m.group(0)
+    new = re.sub(r"\\(mathbb|mathfrak|mathcal|mathscr|mathbf|boldsymbol|bm)\s*\{\s*([A-Za-z0-9]+)\s*\}", sub, latex)
+    return new, changes
 
 
 def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dict:
@@ -602,6 +686,118 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
         mid += 1
     doc.math_unmatched = unmatched
     return counts
+
+
+DISPLAY_RE = re.compile(r"\$\$(.+?)\$\$", re.S)
+DISPLAY_NUM_RE = re.compile(r"(?:\\[qQ]?quad|\\[,;:!]|~|\s)*(?:\\tag\*?\{\s*\(?|\(\s*)"
+                            r"(\d{1,3}(?:\.\d{1,3}){0,2}[a-z]?)\s*\)?\s*\}?\s*\.?\s*$")
+
+
+def display_formulas(md: str) -> list[tuple[str, str]]:
+    """The numbered display equations ($$...$$) of a page's markdown: (equation number, LaTeX without it)."""
+    out = []
+    for m in DISPLAY_RE.finditer(md):
+        latex = m.group(1).strip()
+        n = DISPLAY_NUM_RE.search(latex)
+        if n:
+            out.append((n.group(1), latex[:n.start()].strip()))
+    return out
+
+
+def _marks(text: str) -> Counter:
+    return Counter(f for ch in text for f in fold(ch))
+
+
+def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dict:
+    """Numbered display equations: the reader's version replaces the picture of the equation when it shows
+    exactly the printed characters (the same marks, the same number of times; the page's text layer can't
+    say where each one sits in a 2-D layout, so a person may still check it). Matched by equation number.
+    Adds the formulas to doc.math (ids "d<page>.<number>") and sets block.math for the renderer."""
+    edits, keep_text = edits or {}, set(keep_text or ())
+    eqs = [b for b in doc.blocks if b.kind == "equation" and b.caption]
+    found = []
+    for page in sorted(pages_md):
+        for num, latex in display_formulas(pages_md[page]):
+            fid = f"d{page}.{num}"
+            found.append((fid, page, num, latex, edits.get(fid, latex)))
+    counts = {"read": len(found), "used": 0, "not_matched": 0, "not_converted": 0}
+    uniq = sorted({x[4] for x in found})
+    conv = dict(zip(uniq, convert(uniq))) if uniq else {}
+    if not hasattr(doc, "math") or doc.math is None:
+        doc.math = {}
+    if not hasattr(doc, "math_unmatched") or doc.math_unmatched is None:
+        doc.math_unmatched = []
+    taken = set()
+    for fid, page, num, read, latex in found:
+        cands = [b for b in eqs if b.caption == num and id(b) not in taken]
+        b = min(cands, key=lambda x: abs((x.page or 0) - page), default=None) if cands else None
+        if b is None or (page and abs((b.page or 0) - page) > 1):
+            continue                                  # no picture of this equation in the copy: nothing to replace
+        taken.add(id(b))
+        entry = {"id": fid, "page": page, "latex": latex, "read_latex": read, "display": True}
+        c = conv.get(latex) or {}
+        if "mathml" not in c:
+            counts["not_converted"] += 1
+            doc.math_unmatched.append(entry | {"why": "could not be read as LaTeX"})
+            continue
+        shown = Counter()
+        for ch in mathml_chars(c["mathml"])[0][0]:
+            shown[ch] += 1
+        printed = _marks(b.text or "")
+        extra = shown - printed
+        # Marks a PDF draws as lines rather than letters: over- and underlines, wide hats, and stretched
+        # brackets (\left( ... \right), the brace of "cases"). The page's text can't show them; the person
+        # checking sees "layout". Every printed character must still be in the formula, and nothing else.
+        stretch = 2 * len(re.findall(r"\\left\b", latex)) + 2 * len(re.findall(r"\\[bB]igg?[lr]?\b", latex)) \
+            + len(re.findall(r"\\begin\{[a-z]*cases\}", latex)) + 2 * len(re.findall(r"\\begin\{[pbvBV]matrix\}", latex))
+        for ch in BARS | {"^"}:
+            if ch in extra and re.search(r"\\(underline|overline|bar|widehat|widetilde|hat)\b", latex):
+                del extra[ch]
+        brackets = sum(n for ch, n in extra.items() if ch in "()[]{}|")
+        if brackets and brackets <= stretch:
+            extra = Counter({ch: n for ch, n in extra.items() if ch not in "()[]{}|"})
+        if extra or (printed - shown):
+            counts["not_matched"] += 1
+            doc.math_unmatched.append(entry | {"why": "its characters differ from the page"})
+            continue
+        if fid in keep_text:
+            counts["kept_as_text"] = counts.get("kept_as_text", 0) + 1
+            doc.math_unmatched.append(entry | {"why": "you chose to leave it as styled text", "kept": True,
+                                               "orig_text": b.text})
+            continue
+        f = entry | {"mathml": _compact(c["mathml"]), "speech": c.get("speech", ""), "orig_html": "",
+                     "orig_text": b.text, "edited": fid in edits,
+                     "check": sorted(set(unchecked(c["mathml"]) + ["layout"]))}
+        doc.math[fid] = f
+        b.math = f
+        counts["used"] += 1
+    return counts
+
+
+def fix_styles(doc) -> int:
+    """After both readings: letters the reader set in the wrong style (double-struck for a fraktur letter that
+    the page prints as 𝔤) are corrected from the page. A person's own edit is left alone. Returns how many
+    formulas changed."""
+    todo = {}
+    for f in (getattr(doc, "math", None) or {}).values():
+        if f.get("edited"):
+            continue
+        new, changes = style_fix(f["latex"], f.get("orig_text", ""))
+        if changes:
+            todo[id(f)] = (f, new, changes)
+    if not todo:
+        return 0
+    uniq = sorted({new for _, new, _ in todo.values()})
+    conv = dict(zip(uniq, convert(uniq)))
+    n = 0
+    for f, new, changes in todo.values():
+        c = conv.get(new) or {}
+        if "mathml" not in c or Counter(mathml_chars(c["mathml"])[0][0]) != Counter(mathml_chars(f["mathml"])[0][0]):
+            continue                                   # the same characters, only their style may change
+        f.update(latex=new, mathml=_compact(c["mathml"]), speech=c.get("speech", f.get("speech", "")),
+                 style_fixed=changes)
+        n += 1
+    return n
 
 
 def unchecked(mathml: str) -> list[str]:

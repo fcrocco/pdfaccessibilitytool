@@ -429,14 +429,17 @@ def _page_artifacts(lines):
         zone.update({norm(l[4]) for l in lines if l[0] == p and inz(l) and not isnum(l[4])})
     for p in pages:
         numy.update({round(l[1] / 4) for l in lines if l[0] == p and inz(l) and isnum(l[4])})
-    rep = {k for k, v in zone.items() if v >= max(2, 0.4 * npages)}
+    eqnum = lambda k: re.fullmatch(r"\(#+(\.#+)*[a-z]?\)", k) is not None      # "(4.227)": an equation number
+    rep = {k for k, v in zone.items() if v >= max(2, 0.4 * npages) and not eqnum(k)}
     folio = {y for y, c in numy.items() if c >= max(2, 0.4 * npages)}
     art = set()
+    # pages whose number sits in the usual place: a second lone number there is a digit of a formula, not a folio
+    foliopages = {l[0] for l in lines if inz(l) and isnum(l[4]) and round(l[1] / 4) in folio}
     for i, l in enumerate(lines):
         if not inz(l):
             continue
         if isnum(l[4]):
-            if round(l[1] / 4) in folio or (edge(l) and alone(i, l)):
+            if round(l[1] / 4) in folio or (l[0] not in foliopages and edge(l) and alone(i, l)):
                 art.add(i)
         elif norm(l[4]) in rep:
             art.add(i)
@@ -638,14 +641,25 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
     # numbered lines that became an <ol>: the browser prints the numbers
     from bs4 import BeautifulSoup
     htmls = html_str if isinstance(html_str, list) else [html_str]
-    n_ol = sum(len(ol.find_all("li", recursive=False)) for h_ in htmls for ol in BeautifulSoup(h_, "lxml").find_all("ol")
-               if not ol.find_parent(attrs={"data-a11y": "added"}) and "refs" not in (ol.get("class") or []))
+    # Only lines whose words start one of those list items lose their number, so a numbered heading
+    # ("5. Perturbation ...") keeps its printed number.
+    key = lambda t: re.sub(r"\s+", "", t)[:12]
+    li_keys = []
+    for h_ in htmls:
+        for ol in BeautifulSoup(h_, "lxml").find_all("ol"):
+            if ol.find_parent(attrs={"data-a11y": "added"}) or "refs" in (ol.get("class") or []) \
+                    or ol.find_parent("nav", class_="toc"):      # a printed contents list keeps its own numbers
+                continue
+            li_keys += [key(li.get_text("")) for li in ol.find_all("li", recursive=False)]
     for k, t in enumerate(kept):
-        if n_ol <= 0:
-            break
         m = re.match(r"^\s*\d{1,2}[.)]\s+", t)
-        if m:
-            kept[k] = t[m.end():]; n_ol -= 1
+        lk = key(t[m.end():]) if m else ""
+        # the original line may end before the list item's first words do (a line break): compare the shorter
+        hit = next((j for j, x in enumerate(li_keys) if len(lk) >= 2 and len(x) >= 2
+                    and (x.startswith(lk) or lk.startswith(x))), None) if lk else None
+        if hit is not None:
+            li_keys.pop(hit)
+            kept[k] = t[m.end():]
             cats["list number → <ol> numbering"] += 1
     out_text = "\n".join(remediated_text(h_) for h_ in htmls)
     out_tok = tokens(out_text)

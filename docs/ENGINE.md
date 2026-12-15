@@ -69,6 +69,18 @@ main thread) and runs alongside extraction, alt text, and the rest; `read_math` 
 formulas. `MATH_READER_PARALLEL=0` runs it in turn instead. The web app starts each job in its own process group,
 so a stopped job also ends the math reader. Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
 
+**Numbered display equations** (`apply_display`): Marker's `$$...$$` formulas carry their number ("(2.8)" or
+`\tag{2.8}`), which finds the equation picture of the same number. The formula replaces the picture (MathML in
+the HTML, the picture with the formula's spoken text as the Formula tag's Alt in the PDF) only when it shows the
+same printed characters, each the same number of times, as the picture's text. Over/underlines, wide hats, and
+stretched brackets (`\left(`, the brace of `cases`) are drawn as lines in the PDF, so they may be missing from the
+page's text; such formulas are flagged "layout" for the person checking. Test pages: 24 of 34 used.
+
+**Letter style** (`fix_styles`): when the reader wrote a letter in one style (`\mathbb{g}`) and the page prints that
+letter only in another (𝔤, a Unicode fraktur letter), the page wins and the LaTeX is rewritten. Plain page letters
+(double-struck letters are often stored plain) can't say their style: those keep the "style" flag. MathML styled
+letters are written as Unicode letters (`_compact`), because browsers draw `mathvariant` as plain letters.
+
 ## LMS checker rules (added after a Panorama run)
 
 The renderer now prevents what YuJa Panorama flagged on the syllabus and SAP outputs:

@@ -276,20 +276,27 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
                 doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + h["error"][:200])
     if info["pages"]:
         try:
-            counts = math_reader.apply(doc, {int(k): v for k, v in info["pages"].items()}, info["edits"],
-                                         info["keep_text"])
+            pages_md = {int(k): v for k, v in info["pages"].items()}
+            counts = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"])
+            counts["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"])
+            counts["style_fixed"] = math_reader.fix_styles(doc)
         except Exception as e:                       # noqa: BLE001
             info["error"] = str(e)[:500]
             counts = None
         if counts:
             info["counts"] = counts
-            info["formulas"] = [{k: f[k] for k in ("id", "page", "latex", "read_latex", "speech", "orig_text",
-                                                   "mathml", "edited", "check")} for f in doc.math.values()]
+            info["formulas"] = [{k: f.get(k) for k in ("id", "page", "latex", "read_latex", "speech", "orig_text",
+                                                       "mathml", "edited", "check", "display", "style_fixed")}
+                                for f in doc.math.values()]
             info["unmatched"] = doc.math_unmatched
             if counts["used"]:
                 doc.notes.append(f"Read {counts['used']} inline formulas as math (MathML in the HTML, Formula tags "
                                  f"with spoken text in the PDF). {counts['not_matched']} didn't match the printed "
                                  "characters exactly and stay as styled text.")
+            dsp = counts["display"]
+            if dsp["used"]:
+                doc.notes.append(f"Read {dsp['used']} numbered display equations as math. {dsp['not_matched']} didn't "
+                                 "match the printed characters exactly and stay as a picture with spoken text.")
     with open(os.path.join(outdir, f"{name}_math.json"), "w") as f:
         json.dump(info, f, indent=1, ensure_ascii=False)
     out = {k: info.get(k) for k in ("counts", "error")}

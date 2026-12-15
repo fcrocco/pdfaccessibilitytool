@@ -248,7 +248,9 @@ def build_document(path: str, source_name: str) -> Document:
             if L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H:
                 seen.add(norm(L["text"]))
         zone_count.update(seen)
-    repeated = {k for k, v in zone_count.items() if v >= max(2, 0.4 * npages)}
+    # an equation number such as "(4.227)" can sit in the bottom margin on many pages: it is content, not a footer
+    repeated = {k for k, v in zone_count.items() if v >= max(2, 0.4 * npages)
+                and not re.fullmatch(r"\(#+(\.#+)*[a-z]?\)", k)}
     # bare page numbers: alone on their baseline (or beside only the running header, as in
     # "2   S. Sun and R. Zhang"), at the same height on many pages
     def _alone_but_header(L, lines):
@@ -265,6 +267,10 @@ def build_document(path: str, source_name: str) -> Document:
     artifacts = 0
     for pno, lines in enumerate(page_lines):
         H = doc[pno].rect.height
+        # when this page's number sits in the usual place, another lone number near the edge is part of a formula
+        has_folio = any(re.fullmatch(r"(page\s*)?\d+(\s*of\s*\d+)?", _clean(L["text"]), re.I)
+                        and (L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H)
+                        and round(L["bbox"].y0 / 4) in folio_y and _alone_but_header(L, lines) for L in lines)
         keep = []
         for L in lines:
             inzone = L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H
@@ -274,7 +280,7 @@ def build_document(path: str, source_name: str) -> Document:
             is_num = re.fullmatch(r"(page\s*)?[#\s]+(\s*of\s*#+)?", nl) is not None
             if inzone and is_num:
                 # a bare number is a page number only when it stands alone on its line
-                if alone and (round(L["bbox"].y0 / 4) in folio_y or edge):
+                if alone and (round(L["bbox"].y0 / 4) in folio_y or (edge and not has_folio)):
                     artifacts += 1
                     continue
             elif inzone and nl in repeated:
@@ -282,6 +288,9 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             keep.append(L)
         page_lines[pno] = keep
+    fracs = sum(_attach_numerators(lines, body) for lines in page_lines)
+    if fracs:
+        notes.append(f"Kept {fracs} small stacked fractions in sentences together (numerator before denominator).")
     if artifacts:
         notes.append(f"Marked {artifacts} repeated running headers/footers and page numbers as artifacts "
                      "(no longer read aloud on every page).")
@@ -585,6 +594,61 @@ def build_document(path: str, source_name: str) -> Document:
 
 
 # ------------------------------------------------------------------ line -> html
+def _attach_numerators(lines, body) -> int:
+    """A small fraction in a sentence (k over 2π, as in "dual to k/2π") is stored as two pieces: the numerator
+    on a tiny line of its own just above, and the denominator low in the sentence's line. Read by height, the
+    numerator lands at the end of the line above and the denominator sticks to the word before it ("to2π").
+    The numerator is moved into the sentence, just before its denominator, so the text reads "to k 2π" as
+    printed. Changes lines in place; returns how many fractions were joined."""
+    joined = 0
+    small = lambda sp: sp["text"].strip() and sp["size"] <= 0.86 * body
+    for N in list(lines):
+        nsp = [sp for sp in N["spans"] if sp["text"].strip()]
+        if not nsp or len(_clean(N["text"])) > 6 or not all(small(sp) for sp in nsp):
+            continue
+        nb = N["bbox"]
+        best = None
+        for M in lines:
+            if M is N or M["bbox"].width <= nb.width * 1.5:
+                continue
+            big = [sp for sp in M["spans"] if sp["text"].strip() and "origin" in sp]
+            main = max(big, key=lambda sp: (sp["size"], len(sp["text"]))) if big else None
+            if main is None or main["size"] < body * 0.95:
+                continue
+            spans = M["spans"]
+            touch = lambda i, j: pymupdf.Rect(spans[i]["bbox"]).x1 >= pymupdf.Rect(spans[j]["bbox"]).x0 - 1.5
+            for k, sp in enumerate(spans):
+                if not small(sp) or "origin" not in sp or _script_kind(sp, main) != "sub":
+                    continue
+                # the denominator may be several pieces (2 then π, or d1 + d2): measure the whole small run
+                s0, s1 = k, k
+                while s0 > 0 and small(spans[s0 - 1]) and touch(s0 - 1, s0):
+                    s0 -= 1
+                while s1 + 1 < len(spans) and small(spans[s1 + 1]) and touch(s1, s1 + 1):
+                    s1 += 1
+                r = pymupdf.Rect(spans[s0]["bbox"])
+                for j in range(s0 + 1, s1 + 1):
+                    r |= pymupdf.Rect(spans[j]["bbox"])
+                overlap = min(r.x1, nb.x1) - max(r.x0, nb.x0)
+                gap = r.y0 - nb.y1
+                if overlap >= 0.5 * min(r.width, nb.width) and -0.35 * body <= gap <= 0.5 * body:
+                    best = (M, s0)
+                    break
+            if best:
+                break
+        if not best:
+            continue
+        M, k = best
+        num = [dict(sp, frac="num") for sp in N["spans"] if sp["text"].strip()]
+        num[0]["frac"] = "num0"                    # first piece of the numerator: a word space before it
+        M["spans"][k] = dict(M["spans"][k], frac="den")
+        M["spans"] = M["spans"][:k] + num + M["spans"][k:]
+        M["text"] = "".join(sp["text"] for sp in M["spans"])
+        lines.remove(N)
+        joined += 1
+    return joined
+
+
 def _script_kind(s, main):
     """'sup' / 'sub' / None from a span's size and baseline relative to the line's main text."""
     if main is None or s["size"] > 0.86 * main["size"] or not s["text"].strip():
@@ -647,10 +711,20 @@ def _line_html(L, links, hl_rects):
             continue
         h1 = _span_html(s, mark=mark)
         k = _script_kind(s, main) if "origin" in s else None
-        if k:
+        if s.get("frac"):
+            # a stacked fraction joined by _attach_numerators: numerator raised, denominator lowered, each a word
+            k = "sub" if s["frac"] == "den" else "sup"
+            trail = " " if h1.endswith(" ") else ""
+            lead = "" if s["frac"] == "num" else " "
+            h1 = f"{lead}<{k}>{h1.strip()}</{k}>{trail if k == 'sub' else ''}"
+        elif k:
             trail = " " if h1.endswith(" ") else ""        # the word space after a script run is text
             h1 = f"<{k}>{h1.strip()}</{k}>{trail}"
-            if html_parts and html_parts[-1].endswith(" "):
+            prev = out[i - 1] if i else None
+            spaced = (prev and prev[0] == "span" and not prev[1]["text"].strip()
+                      and prev[1]["size"] <= 0.86 * main["size"])
+            # a space typed at script size just before a raised fraction ("notation ds/s") is a real word space
+            if html_parts and html_parts[-1].endswith(" ") and not spaced:
                 html_parts[-1] = html_parts[-1].rstrip()
         html_parts.append(h1)
         text_parts.append(s["text"])
@@ -1526,6 +1600,54 @@ def _label_value_groups(blocks):
     return out
 
 
+def _one_column_bands(lines, nums, body):
+    """Display equations on a one-column page (math papers): the math lines are set in from the left margin
+    (centred), prose and lead-in lines ("By definition,", "where") start at the margin or a paragraph indent.
+    Each set-in line goes to the nearest equation number above or below it, so one number never takes
+    another equation's lines; stacked parts beyond reach (limits, numerators) join the band they touch."""
+    wide = [L for L in lines if L["bbox"].width > 0.6 * max(1, max(M["bbox"].x1 for M in lines) - min(M["bbox"].x0 for M in lines))]
+    if not wide or not nums:
+        return {}
+    margin = min(L["bbox"].x0 for L in wide)
+    cw = max(L["bbox"].x1 for L in wide) - margin
+    num_ids = {id(N) for N in nums}
+
+    def setin(L):
+        return id(L) not in num_ids and L["bbox"].width < 0.8 * cw and L["bbox"].x0 > margin + 2.5 * body \
+            and not EQNO.fullmatch(_clean(L["text"])) \
+            and len(re.findall(r"\b[a-z]{2,}\b", L["text"])) < 4      # an indented line of words is prose
+    cand = [L for L in lines if setin(L)]
+    # a piece of a prose line (math inside a sentence) shares its row with words: not a display line
+    rowmate = lambda L, M: min(L["bbox"].y1, M["bbox"].y1) - max(L["bbox"].y0, M["bbox"].y0) > \
+        0.5 * min(L["bbox"].height, M["bbox"].height)
+    ok = {id(L) for L in cand} | num_ids
+    cand = [L for L in cand if not any(id(M) not in ok and rowmate(L, M) for M in lines)]
+    mid = lambda r: (r.y0 + r.y1) / 2
+    bands = {id(N): [] for N in nums}
+    rects = {id(N): pymupdf.Rect(N["bbox"]) for N in nums}
+    left = []
+    for L in cand:
+        d, N = min(((abs(mid(L["bbox"]) - mid(N["bbox"])), N) for N in nums), key=lambda t: t[0])
+        if d <= 2.2 * body:
+            bands[id(N)].append(L); rects[id(N)] |= L["bbox"]
+        else:
+            left.append(L)
+    for _ in range(3):
+        for L in list(left):
+            for N in nums:
+                r = rects[id(N)]
+                if bands[id(N)] and L["bbox"].intersects(pymupdf.Rect(r.x0 - 2, r.y0 - 1.2 * body, r.x1 + 2, r.y1 + 1.2 * body)):
+                    bands[id(N)].append(L); rects[id(N)] |= L["bbox"]; left.remove(L)
+                    break
+    for k in bands:                                     # keep the page's reading order
+        bands[k].sort(key=lambda L: lines.index(L))
+    return bands
+
+
+# an equation number: "(12)", "(3a)", or by section "(2.5)", "(3.291)"
+EQNO = re.compile(r"\(\d{1,3}(?:\.\d{1,3}){0,2}[a-z]?\)")
+
+
 def _find_equations(page, lines, body):
     """Numbered display equations: a "(n)" line at a column's right edge plus the indented/math lines
     around it. Returns (items, consumed line ids)."""
@@ -1535,7 +1657,7 @@ def _find_equations(page, lines, body):
     extra = []
     for L in lines:
         sp = [s for s in L["spans"] if s["text"].strip()]
-        if len(sp) >= 2 and re.fullmatch(r"\(\d{1,3}[a-z]?\)", sp[-1]["text"].strip()) \
+        if len(sp) >= 2 and EQNO.fullmatch(sp[-1]["text"].strip()) \
                 and sp[-1]["bbox"][0] - sp[-2]["bbox"][2] > 3 * body:
             N = {"bbox": pymupdf.Rect(sp[-1]["bbox"]), "spans": [sp[-1]], "text": sp[-1]["text"].strip(), "block": L["block"]}
             L["spans"] = [s for s in L["spans"] if s is not sp[-1]]
@@ -1545,11 +1667,33 @@ def _find_equations(page, lines, body):
                 L["bbox"] |= s["bbox"]
             extra.append(N)
     lines = lines + extra
-    nums = [L for L in lines if re.fullmatch(r"\(\d{1,3}[a-z]?\)", _clean(L["text"]))]
+    nums = [L for L in lines if EQNO.fullmatch(_clean(L["text"]))]
+    # one text column (a full-width page): every line is in the number's column
+    crossing = sum(1 for L in lines if L["bbox"].x0 < W / 2 - 20 and L["bbox"].x1 > W / 2 + 20)
+    in_half = sum(1 for L in lines if L["bbox"].width > 0.3 * W and (L["bbox"].x1 <= W / 2 + 20 or L["bbox"].x0 >= W / 2 - 20))
+    one_col = crossing >= 3 and crossing > in_half      # a two-column page with a wide table or caption is not
+    bands = _one_column_bands(lines, nums, body) if one_col else {}
     for N in nums:
+        if one_col:
+            band = bands.get(id(N))
+            if not band:
+                continue
+            rect = pymupdf.Rect(N["bbox"])
+            for L in band:
+                rect |= L["bbox"]
+            band = band + [N]
+            body_rect = pymupdf.Rect(rect.x0 - 2, rect.y0 - 2, N["bbox"].x0 - 4, rect.y1 + 2)
+            if body_rect.width < 10 or body_rect.height < 5:
+                continue
+            png = page.get_pixmap(clip=body_rect, dpi=220, alpha=False).tobytes("png")
+            lin = " ".join(_clean(L["text"]) for L in band if L is not N)
+            items.append(Item("equation", rect, 0, {"png": png, "num": _clean(N["text"]).strip("()"), "text": lin}))
+            used |= {id(L) for L in band}
+            continue
         right_col = (N["bbox"].x0 + N["bbox"].x1) / 2 > W / 2
-        col_lines = [L for L in lines if ((L["bbox"].x0 + L["bbox"].x1) / 2 > W / 2) == right_col
-                     and (L["bbox"].x1 < W / 2 + 12 if not right_col else L["bbox"].x0 > W / 2 - 12)]
+        col_lines = lines if one_col else [
+            L for L in lines if ((L["bbox"].x0 + L["bbox"].x1) / 2 > W / 2) == right_col
+            and (L["bbox"].x1 < W / 2 + 12 if not right_col else L["bbox"].x0 > W / 2 - 12)]
         if not col_lines:
             continue
         cx0 = min(L["bbox"].x0 for L in col_lines)
@@ -1560,7 +1704,7 @@ def _find_equations(page, lines, body):
 
         def mathy(L):
             return L is not N and L["bbox"].width < 0.7 * cw and L["block"] not in prose_blocks \
-                and not re.fullmatch(r"\(\d{1,3}[a-z]?\)", _clean(L["text"]))
+                and not EQNO.fullmatch(_clean(L["text"]))
 
         seq = col_lines
         band = [L for L in col_lines if mathy(L) and L["bbox"].y1 > N["bbox"].y0 - 2.5 * body
