@@ -355,18 +355,12 @@ def test_wide_display_equation_starting_near_the_margin_is_one_equation():
     assert [L["seq"] for L in bands[id(num)]] == [10, 11, 12]
 
 
-def test_pieces_stored_out_of_order_and_italic_words():
-    # the PDF stores the fraction's denominator before its numerator: same characters, other order
-    doc = doc_with("so the period is <em>2𝜋 𝑘</em>, as claimed")
-    counts = mr.apply(doc, {1: "so the period is $\\frac{k}{2\\pi}$, as claimed"})
-    assert counts["used"] == 1 and counts.get("layout_order") == 1
-    assert {"layout", "scripts"} <= set(doc.math[0]["check"])
-    # without a fraction, root, or stacked limits, characters out of order are a different formula
-    doc2 = doc_with("then <em>𝑏𝑎</em> holds")
-    assert mr.apply(doc2, {1: "then $ab$ holds"})["used"] == 0
-    # one letter of an italic word is not the formula l
-    doc3 = doc_with("the <em>nonlinear</em> case")
-    assert mr.apply(doc3, {1: "the non$l$inear case"})["used"] == 0
+def test_a_letter_of_an_italic_word_is_not_a_formula():
+    doc = doc_with("the <em>nonlinear</em> case")
+    assert mr.apply(doc, {1: "the non$l$inear case"})["used"] == 0
+    # an italic letter set right against the next word (no space stored) is still a formula
+    doc2 = doc_with("parameters <em>t</em>and <em>T</em>here")
+    assert mr.apply(doc2, {1: "parameters $t$ and $T$ here"})["used"] == 2
 
 
 def test_a_second_reading_fills_only_the_gaps():

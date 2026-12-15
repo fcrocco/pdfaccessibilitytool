@@ -95,11 +95,9 @@ the math italic 𝐿 of an ordinary variable, so it doesn't take another formula
 page, a longer one whose own place holds those characters (`G_\lambda \equiv \frac{1}{2r} + \lambda`), the place
 is the longer formula's: the short one is reported as not matched instead of taking part of it.
 
-**Pieces stored out of order** (`needs_layout`, `find_layout`): a formula with a root, a fraction, big-operator
-limits, or scripts stacked on one letter may be stored in drawing order (`2π 𝑘` for k/2π). When the in-order
-search fails, the same characters side by side in another order are accepted, near the reading's place only (the
-current paragraph and the next two), with the edges of the math as edges; it gets the "layout" and "scripts"
-flags. Other formulas still need the printed order. A letter of an italic word ("non*l*inear") is never a formula.
+**Italic words**: a letter of an italic word ("non*l*inear") is never a formula: two ASCII letters in the same
+italic piece of text, with nothing stored between them, are one word. (A rule accepting the same characters in
+another order for roots and fractions was tried and dropped: on Calabi-Yau both of its matches had wrong scripts.)
 
 **The article's own LaTeX first** (`pdfa11y/arxiv_source.py`, admin tick box, on by default with math reading):
 when the article is on arXiv, its LaTeX source is the first reading and Marker's fills the gaps
@@ -113,7 +111,9 @@ headings are included. Pages come from one alignment of the LaTeX prose words wi
 formulas after the arXiv version: those simply don't match the page, and Marker's reading is used there. A second
 reading never matches across a formula already placed. Only the arXiv number or the title is sent to arXiv; each
 lookup is in the AI use log. The arXiv reading is saved with Marker's in `math_cache`. Calabi-Yau (132 pages):
-arXiv alone places 4,504 inline formulas and 578 of 902 numbered equations, with every check passing.
+arXiv alone places 4,504 inline formulas and 578 of 902 numbered equations; with Marker for the gaps, 4,876
+inline and 862 of 898 numbered equations (Marker alone: 4,641 and 837), every check passing, in 150 s with a saved
+Marker reading (the arXiv step takes about 6 s, alongside the rest).
 
 ## LMS checker rules (added after a Panorama run)
 

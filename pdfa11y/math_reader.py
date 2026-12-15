@@ -487,13 +487,18 @@ def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool 
         # don't take part of an ordinary word: a plain letter at either edge must not run on into another one.
         # Italic counts as plain here when both letters are ordinary ASCII ones on the same line level (the
         # "l" of an italic "nonlinear" is not the formula l)
-        def wordish(k):
-            return not stream.mathy[k] or (stream.raw[k].isascii() and not stream.level[k])
+        def joined(a, b):
+            """Letters a and b run on into one word: both plain, or both ordinary ASCII letters in the same
+            italic piece of text (no tag between them: "<em>t</em>and" is a letter t, then a word)."""
+            if not stream.mathy[a] and not stream.mathy[b]:
+                return True
+            return all(stream.raw[k].isascii() and not stream.level[k] for k in (a, b)) and \
+                not any(t.startswith("<") for t in stream.tokens[stream.tok[a] + 1:stream.tok[b]])
         if ok and i > 0 and not stream.space_before[i] and WORD_RE.match(stream.chars[i]) and \
-                WORD_RE.match(stream.chars[i - 1]) and wordish(i) and wordish(i - 1):
+                WORD_RE.match(stream.chars[i - 1]) and joined(i - 1, i):
             ok = False
         if ok and j < len(stream.chars) and not stream.space_before[j] and WORD_RE.match(stream.chars[j - 1]) and \
-                WORD_RE.match(stream.chars[j]) and wordish(j - 1) and wordish(j):
+                WORD_RE.match(stream.chars[j]) and joined(j - 1, j):
             ok = False
         # every plain (unstyled) letter inside must belong to a short name (CP, log, Diam), not a word
         if ok:
@@ -510,65 +515,6 @@ def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool 
         if ok:
             return i, j, notes
         n = plain.find(key, n + 1)
-    return None
-
-
-LAYOUT_RE = re.compile(r"\\(?:sqrt|d?t?frac|binom|sum|int|i+nt|oint|prod|coprod|bigcup|bigcap|bigoplus|bigotimes|lim|"
-                       r"limsup|liminf|max|min|sup|inf|underset|overset|stackrel|substack)(?![a-zA-Z])")
-
-
-def needs_layout(latex: str) -> bool:
-    """A formula whose printed pieces a PDF may store out of reading order: a root's bar and contents, a
-    fraction's numerator and denominator, the limits under and over ∑ or lim, scripts stacked on one letter."""
-    return bool(LAYOUT_RE.search(latex)) or bool(re.search(r"(?:_\{[^{}]*\}|_.)\^|\^(?:\{[^{}]*\}|.)_", latex))
-
-
-def find_layout(stream: Stream, chars: list[str], start: int):
-    """For a formula that needs_layout: the first place at or after `start` where exactly the formula's
-    characters are printed next to each other, in any order (the PDF stores the pieces of a root, a fraction,
-    or stacked limits in drawing order). The edges must be the edges of the math: nothing mathy runs on at
-    either side. Returns (begin, end, notes) like find, with "layout" and "scripts" (a person may check it)."""
-    keep = [c for c in chars if c not in ACCENTS]
-    key = Counter(_dots("".join(keep)))
-    size = sum(key.values())
-    if size < 3:
-        return None
-    plain = _dots(stream.plain)
-    p0 = next((n for n, i in enumerate(stream.idx) if i >= start), len(stream.idx))
-    if len(plain) - p0 < size:
-        return None
-    win = Counter(plain[p0:p0 + size])
-    for n in range(p0, len(plain) - size + 1):
-        if n > p0:
-            win[plain[n - 1]] -= 1
-            win[plain[n + size - 1]] += 1
-        if +win != key:
-            continue
-        i, j = stream.idx[n], stream.idx[n + size - 1] + 1
-        if "\x00" in stream.chars[i:j] or not any(stream.mathy[i:j]):
-            continue
-        if i > 0 and not stream.space_before[i] and stream.mathy[i - 1] and stream.chars[i - 1] not in "([{,;":
-            continue
-        if j < len(stream.chars) and not stream.space_before[j] and stream.mathy[j] and \
-                stream.chars[j] not in ")]},.;:":
-            continue
-        if i > 0 and not stream.space_before[i] and WORD_RE.match(stream.chars[i]) and WORD_RE.match(stream.chars[i - 1]):
-            continue
-        if j < len(stream.chars) and not stream.space_before[j] and WORD_RE.match(stream.chars[j - 1]) and \
-                WORD_RE.match(stream.chars[j]):
-            continue
-        run, bad = 0, False
-        for k in range(i, j):
-            if WORD_RE.match(stream.chars[k]) and not stream.mathy[k]:
-                run = (0 if stream.space_before[k] else run) + 1
-                if run > 4:
-                    bad = True
-                    break
-            else:
-                run = 0
-        if bad:
-            continue
-        return i, j, ["layout", "scripts"]
     return None
 
 
@@ -834,17 +780,6 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
                     if hit:
                         latex, c, readings = v, cv, mathml_chars(cv["mathml"])
                         break
-        if not hit and needs_layout(latex):
-            # pieces stored out of reading order (a root, a fraction, stacked limits): the same characters,
-            # side by side, in another order
-            for k_try, i in enumerate(order[:3]):          # only near where the reading is: any order is loose
-                if i not in streams:
-                    streams[i] = Stream(get(slots[i]))
-                r = find_layout(streams[i], chars, pos if i == si and k_try == 0 else 0)
-                if r:
-                    hit = (i, r)
-                    counts["layout_order"] = counts.get("layout_order", 0) + 1
-                    break
         if not hit:
             counts["not_matched"] += 1
             loose = any(find(streams[i], chs, poss, 0, strict=False) for i in order for chs, poss in readings)
