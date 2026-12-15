@@ -74,21 +74,53 @@ def is_mathy(ch: str) -> bool:
 # ---------------------------------------------------------------- the program's reading
 
 def pages_with_math(pdf_path: str) -> list[int]:
-    """1-based pages that print math: math fonts, or math letters and symbols in the text.
-    MATH_READER_PAGES=all reads every page (for fonts this test doesn't know)."""
+    """1-based pages that print math. MATH_READER_PAGES=all reads every page (for fonts this test doesn't know).
+    A page counts when it has any of:
+      - 2 or more characters in a font made only for math (TeX's CMMI/CMSY, MathTime's MTMI, STIX Two Math, ...);
+        a publisher's text font that shares a name (STIX Two Text) doesn't count
+      - 2 or more characters other than everyday signs (= + − × ± < > brackets, bullets, quotes) in a general
+        symbol font (TeX_CM_Maths_Symbols, STIXGeneral, Word's Symbol): those fonts also draw bullets and the
+        "=" of "n = 9"
+      - a Greek letter (other than μ, which is usually "micro") or a math letter (𝑥), in any font
+      - 3 or more math signs in the text (arrows alone, such as a "⇑" beside an author's name, aren't math)"""
     import pymupdf
-    out = []
     if os.environ.get("MATH_READER_PAGES", "").strip().lower() == "all":
         with pymupdf.open(pdf_path) as d:
             return list(range(1, len(d) + 1))
-    font_re = re.compile(r"CMMI|CMSY|CMEX|MSBM|MSAM|Math|STIX|Cambria|Symbol|rsfs|eufm|LMMono|MnSymbol|TXMI|PXMI", re.I)
+    out = []
     with pymupdf.open(pdf_path) as d:
         for i, page in enumerate(d):
-            fonts = " ".join(f[3] for f in page.get_fonts())
-            text = page.get_text()
-            if font_re.search(fonts) or sum(1 for c in text if is_mathy(c)) >= 3:
+            if _page_has_math(page):
                 out.append(i + 1)
     return out
+
+
+MATH_FACE_RE = re.compile(r"StixTwoMath|STIXMath|STIXSize|STIXInt|CMMI|CMSY|CMEX|CMBSY|MSBM|MSAM|EUFM|EUSM|EUEX|RSFS|"
+                          r"MTMI|MTSY|MTEX|BLEX|NewTXMI|NewPXMI|txmi|txsy|txex|pxmi|pxsy|TXMI|PXMI|TimesMath|"
+                          r"Cambria.?Math|Euclid|MT-?Extra|MnSymbol|LMMath|LatinModernMath|XITS.?Math|Asana", re.I)
+SYMBOL_FACE_RE = re.compile(r"Math|STIXGeneral|Symbol", re.I)
+# list bullets and arrows Word draws with its Symbol font (private-use codes F0xx), and common bullet characters
+BULLETS = set("\uf0b7\uf0a7\uf0d8\uf076\uf0fc\uf0e0\u2022\u00b7\u25aa\u25cf\u25e6\u25cb\u2013\u2014-o ") | \
+    {chr(c) for c in list(range(0xF0AB, 0xF0B0)) + list(range(0xF0DB, 0xF0E0))}
+EVERYDAY_SIGNS = set("=+−-±×<>≤≥()[]{},.;:|%'\"‘’“”…*∗~˜´`^/") | BULLETS
+
+
+def _page_has_math(page) -> bool:
+    face = symbol = 0
+    text = []
+    for b in page.get_text("dict")["blocks"]:
+        for ln in b.get("lines", []):
+            for sp in ln["spans"]:
+                t = "".join(c for c in sp["text"] if not c.isspace())
+                text.append(t)
+                if MATH_FACE_RE.search(sp["font"]):
+                    face += sum(1 for c in t if c not in BULLETS)
+                elif SYMBOL_FACE_RE.search(sp["font"]):
+                    symbol += sum(1 for c in t if c not in EVERYDAY_SIGNS)
+    text = "".join(text)
+    letters = sum(1 for c in text if (0x0370 <= ord(c) <= 0x03FF and c != "μ") or 0x1D400 <= ord(c) <= 0x1D7FF)
+    signs = sum(1 for c in text if is_mathy(c) and not 0x2190 <= ord(c) <= 0x21FF and c != "μ")
+    return face >= 2 or symbol >= 2 or letters >= 1 or signs >= 3
 
 
 def _ranges(pages: list[int]) -> str:

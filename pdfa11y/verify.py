@@ -391,12 +391,15 @@ def original_pdf_lines(path: str) -> list:
     from .symbols import fix_text, span_text_with_spaces
     out = []
     for pno, page in enumerate(pymupdf.open(path), 1):
-        H = page.rect.height
+        H, W = page.rect.height, page.rect.width
         for b in page.get_text("rawdict")["blocks"]:
             for l in b.get("lines", []):
                 t = "".join(fix_text(s["font"], span_text_with_spaces(s)) for s in l["spans"])
                 if t.strip():
-                    out.append((pno, l["bbox"][1], l["bbox"][3], H, t))
+                    # 6th: a line running up or down the outer edge of the page (a publisher's download stamp)
+                    x0, x1 = l["bbox"][0], l["bbox"][2]
+                    side = abs(l["dir"][1]) > 0.9 and (x0 > 0.85 * W or x1 < 0.15 * W)
+                    out.append((pno, l["bbox"][1], l["bbox"][3], H, t, side))
     return out
 
 
@@ -411,6 +414,27 @@ def _dehyphenate(lines, out_vocab, joins=None):
             joins.add(a + b)
         return a + b if (a + b) in out_vocab else f"{a}-{b}"
     return re.sub(r"(\w+)-[ \t]*\n[ \t]*(\w+)", j, joined)
+
+
+# a publisher's per-download stamp ("Downloaded from https://... by <institution> on <date>")
+DOWNLOAD_STAMP_RE = re.compile(r"^\W*(?:[\d,\s]+)?downloaded\s+from\b|\bby guest on\b|"
+                               r"downloaded\s+from\s+\S+\s+by\b", re.I)
+
+
+def download_stamps(lines) -> set:
+    """Indexes of a publisher's download stamp: the same line on at least 2 pages (digits aside) that either
+    runs up the outer edge of the page or says "Downloaded from ...". Page furniture added at download time,
+    not the article: like a running footer, it is an artifact (and never an attribution notice)."""
+    from collections import defaultdict
+    norm = lambda t: re.sub(r"\d+", "#", re.sub(r"\s+", " ", t).strip().lower())[:80]
+    pages = defaultdict(set)
+    for l in lines:
+        if (len(l) > 5 and l[5]) or DOWNLOAD_STAMP_RE.search(l[4]):
+            pages[norm(l[4])].add(l[0])
+    npages = max(1, len({l[0] for l in lines}))
+    keys = {k for k, v in pages.items() if len(v) >= max(2, min(3, 0.3 * npages))}
+    return {i for i, l in enumerate(lines) if ((len(l) > 5 and l[5]) or DOWNLOAD_STAMP_RE.search(l[4]))
+            and norm(l[4]) in keys}
 
 
 def _page_artifacts(lines):
@@ -443,7 +467,7 @@ def _page_artifacts(lines):
                 art.add(i)
         elif norm(l[4]) in rep:
             art.add(i)
-    return art
+    return art | download_stamps(lines)
 
 
 # Attribution: a copyright, licence or permission notice is never page furniture, even when it repeats in the
@@ -459,9 +483,10 @@ def attribution_notices(lines, art=None) -> list:
     art = _page_artifacts(lines) if art is None else art
     norm = lambda t: re.sub(r"\s+", " ", t).strip().lower()
     seen, keep = set(), []
+    stamps = download_stamps(lines)
     for i in sorted(art):
         t = lines[i][4]
-        if ATTRIBUTION_RE.search(t) and norm(t) not in seen:
+        if i not in stamps and ATTRIBUTION_RE.search(t) and norm(t) not in seen:
             seen.add(norm(t))
             keep.append(i)
     return keep

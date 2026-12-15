@@ -458,3 +458,19 @@ def test_arxiv_reading_first_then_marker_for_the_gaps(tmp_path, fake_marker, mon
     fake_marker.write_text("#!/bin/sh\nexit 3\n")
     r2 = pipeline.remediate(pdf, str(tmp_path / "out2"), name="n", ai=False)
     assert r2["math"]["counts"]["used"] == 2 and not r2["math"].get("error")
+
+
+def test_pages_with_math_skip_bullets_and_lone_arrows(tmp_path):
+    import pymupdf
+    d = pymupdf.open()
+    p1 = d.new_page()                                        # a list with Symbol-font bullets: no math
+    for k in range(4):
+        p1.insert_text((72, 80 + 20 * k), "", fontname="symb")
+        p1.insert_text((90, 80 + 20 * k), "Read the chapter before class.", fontname="helv")
+    p2 = d.new_page()                                        # an arrow beside an author's name: no math
+    p2.insert_text((72, 80), "A. Author ⇑ and B. Author", fontname="helv")
+    p3 = d.new_page()                                        # Greek letters from the Symbol font: math
+    p3.insert_text((72, 80), "abg", fontname="symb")
+    path = str(tmp_path / "m.pdf")
+    d.save(path)
+    assert mr.pages_with_math(path) == [3]
