@@ -76,8 +76,12 @@ dl.meta dd { margin: 0; grid-column: 2; }
 @media print {
   .table-wrap { overflow: visible; }
   .table-wrap.keep { break-inside: avoid; }
+  .table-wrap.wide { page: wide; }
+  .table-wrap.wide table { font-size: .8rem; }
+  .table-wrap.wide th, .table-wrap.wide td { padding: .25rem .3rem; }
   caption { break-after: avoid; }
   @page { size: letter; margin: 0.8in 0.8in 0.9in; }
+  @page wide { size: letter landscape; margin: 0.6in 0.6in 0.7in; }
   main { max-width: none; padding: 0; }
   h2 { break-after: avoid; } h3 { break-after: avoid; }
   figure, tr { break-inside: avoid; }
@@ -87,6 +91,9 @@ dl.meta dd { margin: 0; grid-column: 2; }
 .fair-use-notice h2 { border-top: 0; margin-top: .75rem; }
 @media print { .fair-use-notice { break-after: page; border: 0; background: none; } }
 """
+
+
+WIDE_TABLE_COLUMNS = 9       # tables this wide get a landscape page in the PDF (13 number columns overflow portrait)
 
 
 def _b64(png: bytes) -> str:
@@ -306,6 +313,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             label = (b.caption.split(".")[0] if b.caption else (title_row + " table") if title_row else
                      (_sentence(last_heading) + " table") if last_heading else "Data table")
             small = " keep" if len(rows) <= 24 else ""
+            if len(keep) >= WIDE_TABLE_COLUMNS:
+                small += " wide"                                # printed on a landscape page so every column fits
             t = [f'<div class="table-wrap{small}" role="region" tabindex="0" aria-label="{html.escape(label)}"><table>']
             cap_text = b.caption or title_row or _intro_caption(last_para) or (_sentence(last_heading) if last_heading else "")
             if cap_text:

@@ -847,3 +847,47 @@ def test_sideways_landscape_table_is_kept(tmp_path):
     h = open(r["outputs"]["html"]).read()
     assert h.count("<table") == 1 and "-0.0391***" in h and "Notes:" in h and "Downloaded" not in h
     assert r["allowed_changes_check"]["ok"] and r["pdf_text_check"]["identical"]
+
+
+def test_wide_sideways_table_fits_a_landscape_page_and_running_head_stays_furniture(tmp_path):
+    """A 13-column landscape table read from two sideways pages prints on landscape pages of the accessible PDF
+    (no column runs off the page), and the running head those pages carried still counts as page furniture."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    land = pymupdf.open()
+    lp = land.new_page(width=782, height=595)
+    lp.insert_text((40, 60), "Table 3. Long-run effects of climate change on growth", fontsize=9)
+    rows = [["Measure"] + [f"{k * 10} Year MA" for k in range(2, 14)]] + \
+        [[f"Row {i}"] + [f"-0.{i}{c:02d}1***" for c in range(12)] for i in range(1, 15)]
+    y = 90
+    for r in rows:
+        for j, c in enumerate(r):
+            lp.insert_text((40 + 56 * j, y), c, fontsize=7)
+        y += 18
+    lp.draw_line((35, 78), (760, 78))
+    lp.draw_line((35, y - 10), (760, y - 10))
+    lp.insert_text((40, y + 10), "Notes: standard errors in parentheses.", fontsize=7)
+    d = pymupdf.open()
+    for k in range(11):
+        p = d.new_page(width=595, height=782)
+        if k in (4, 6):
+            p.show_pdf_page(p.rect, land, 0, rotate=90)
+        else:
+            p.insert_text((72, 120), f"Section {k + 1}", fontsize=15)
+            for i in range(8):
+                p.insert_text((72, 150 + 16 * i), f"Body text of page {k + 1} line {i} explains the results.",
+                              fontsize=11)
+        if k % 2 == 0:
+            p.insert_text((250, 40), "Mohaddes et al.", fontsize=8)
+        p.insert_text((540, 40), str(k + 3), fontsize=8)
+    path = str(tmp_path / "wide.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="w", ai=False)
+    assert r["content_check"]["identical"], r["content_check"]["unexplained"][:5]
+    assert r["pdf_text_check"]["identical"]
+    h = open(r["outputs"]["html"]).read()
+    assert h.count("table-wrap keep wide") == 2 and "Mohaddes" not in h
+    out = pymupdf.open(r["outputs"]["pdf"])
+    assert any(pg.rect.width > pg.rect.height for pg in out)
+    for pg in out:
+        assert not [w for w in pg.get_text("words") if w[2] > pg.rect.width + 0.5]

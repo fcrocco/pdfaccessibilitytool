@@ -392,14 +392,19 @@ def original_pdf_lines(path: str) -> list:
     out = []
     for pno, page in enumerate(pymupdf.open(path), 1):
         H, W = page.rect.height, page.rect.width
+        lines = []
         for b in page.get_text("rawdict")["blocks"]:
             for l in b.get("lines", []):
                 t = "".join(fix_text(s["font"], span_text_with_spaces(s)) for s in l["spans"])
                 if t.strip():
-                    # 6th: a line running up or down the outer edge of the page (a publisher's download stamp)
-                    x0, x1 = l["bbox"][0], l["bbox"][2]
-                    side = abs(l["dir"][1]) > 0.9 and (x0 > 0.85 * W or x1 < 0.15 * W)
-                    out.append((pno, l["bbox"][1], l["bbox"][3], H, t, side))
+                    lines.append((l, t))
+        up = lambda l: abs(l["dir"][1]) > 0.9
+        for l, t in lines:
+            # 6th: a line running up or down the outer edge of the page (a publisher's download stamp)
+            x0, x1 = l["bbox"][0], l["bbox"][2]
+            side = up(l) and (x0 > 0.85 * W or x1 < 0.15 * W)
+            # 7th: the line runs up or down the page (a sideways table): never a running header or footer
+            out.append((pno, l["bbox"][1], l["bbox"][3], H, t, side, up(l)))
     return out
 
 
@@ -427,12 +432,21 @@ def download_stamps(lines) -> set:
     not the article: like a running footer, it is an artifact (and never an attribution notice)."""
     from collections import defaultdict
     norm = lambda t: re.sub(r"\d+", "#", re.sub(r"\s+", " ", t).strip().lower())[:80]
-    pages = defaultdict(set)
+    pages, said = defaultdict(set), set()
     for l in lines:
         if (len(l) > 5 and l[5]) or DOWNLOAD_STAMP_RE.search(l[4]):
             pages[norm(l[4])].add(l[0])
+            if DOWNLOAD_STAMP_RE.search(l[4]):
+                said.add(norm(l[4]))
+    # pages printed sideways (landscape tables): their own edge lines (a caption, notes) run up the edge too
+    chars, upchars = defaultdict(int), defaultdict(int)
+    for l in lines:
+        chars[l[0]] += len(l[4])
+        upchars[l[0]] += len(l[4]) if len(l) > 6 and l[6] else 0
+    sideways = {p for p in chars if upchars[p] >= 0.6 * chars[p]}
     npages = max(1, len({l[0] for l in lines}))
-    keys = {k for k, v in pages.items() if len(v) >= max(2, min(3, 0.3 * npages))}
+    # a stamp says "Downloaded from", or also runs up the edge of an ordinary upright page
+    keys = {k for k, v in pages.items() if len(v) >= max(2, min(3, 0.3 * npages)) and (k in said or v - sideways)}
     return {i for i, l in enumerate(lines) if ((len(l) > 5 and l[5]) or DOWNLOAD_STAMP_RE.search(l[4]))
             and norm(l[4]) in keys}
 
@@ -445,7 +459,7 @@ def _page_artifacts(lines):
     pages = sorted({l[0] for l in lines})
     npages = max(1, len(pages))
     zone, numy = Counter(), Counter()
-    inz = lambda l: l[2] < 0.09 * l[3] or l[1] > 0.85 * l[3]
+    inz = lambda l: (l[2] < 0.09 * l[3] or l[1] > 0.85 * l[3]) and not (len(l) > 6 and l[6])
     edge = lambda l: l[2] < 0.07 * l[3] or l[1] > 0.92 * l[3]
     alone = lambda i, l: not any(j != i and m[0] == l[0] and abs(m[1] - l[1]) < 3 for j, m in enumerate(lines))
     isnum = lambda t: re.fullmatch(r"(page\s*)?#+(\s*(of|/)\s*#+)?", norm(t)) is not None

@@ -243,6 +243,7 @@ def _upright_copy(path: str):
 
 
 def build_document(path: str, source_name: str) -> Document:
+    orig_path = path
     path, turned = _upright_copy(path)
     doc = pymupdf.open(path)
     plum = pdfplumber.open(path)
@@ -327,6 +328,18 @@ def build_document(path: str, source_name: str) -> Document:
             if L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H:
                 seen.add(norm(L["text"]))
         zone_count.update(seen)
+    if turned:
+        # a page read turned upright still carried the running header across its top as printed: count it there
+        with pymupdf.open(orig_path) as od:
+            for pno in turned:
+                H = od[pno].rect.height
+                seen = set()
+                for b in od[pno].get_text("dict")["blocks"]:
+                    for l in b.get("lines", []):
+                        bb = l["bbox"]
+                        if abs(l["dir"][1]) <= 0.1 and (bb[3] < 0.09 * H or bb[1] > 0.85 * H):
+                            seen.add(norm("".join(sp["text"] for sp in l["spans"])))
+                zone_count.update(seen)
     # an equation number such as "(4.227)" can sit in the bottom margin on many pages: it is content, not a footer
     repeated = {k for k, v in zone_count.items() if v >= max(2, 0.4 * npages)
                 and not re.fullmatch(r"\(#+(\.#+)*[a-z]?\)", k)}
@@ -1966,6 +1979,11 @@ def _stream_text(band, N):
     return " ".join(t for _, t in sorted(pieces, key=lambda p: p[0]))
 
 
+# three plain words in a row, one of them 5+ letters ("feature extraction stage"): words of a sentence, not a formula
+PROSE_RUN = re.compile(r"(?<![\w\\])(?=(?:[A-Za-z]{3,}\s+){2}[A-Za-z]{3,})(?=[^=+×/]*[A-Za-z]{5,})"
+                       r"[A-Za-z]{3,}\s+[A-Za-z]{3,}\s+[A-Za-z]{3,}\b")
+
+
 def _find_equations(page, lines, body):
     """Numbered display equations: a "(n)" line at a column's right edge plus the indented/math lines
     around it. Returns (items, consumed line ids)."""
@@ -2022,9 +2040,22 @@ def _find_equations(page, lines, body):
 
         prose_blocks = {L["block"] for L in col_lines if L["bbox"].width > 0.7 * cw}
 
+        cy = lambda R: (R.y0 + R.y1) / 2
+        # other equation numbers in this column: a line nearer one of them belongs to that equation (a stack of
+        # short equations, each with its own number, is split between them)
+        peers = [M for M in nums if M is not N and M in col_lines]
+
         def mathy(L):
-            return L is not N and L["bbox"].width < 0.7 * cw and L["block"] not in prose_blocks \
-                and not EQNO.fullmatch(_clean(L["text"]))
+            if L is N or L["bbox"].width >= 0.7 * cw or L["block"] in prose_blocks or EQNO.fullmatch(_clean(L["text"])):
+                return False
+            d = abs(cy(L["bbox"]) - cy(N["bbox"]))
+            if any(abs(cy(L["bbox"]) - cy(M["bbox"])) < d for M in peers):
+                return False
+            # a set-in heading or the end of a sentence above or below ("...: Normalized channel weight vector.")
+            # is prose, not part of the formula, unless it shares the number's line
+            if PROSE_RUN.search(_clean(L["text"])) and not (L["bbox"].y0 < N["bbox"].y1 and L["bbox"].y1 > N["bbox"].y0):
+                return False
+            return True
 
         seq = col_lines
         band = [L for L in col_lines if mathy(L) and L["bbox"].y1 > N["bbox"].y0 - 2.5 * body
