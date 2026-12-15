@@ -189,7 +189,7 @@ def _cache_file(key: str) -> str | None:
 
 
 def cache_get(key: str) -> dict | None:
-    """An earlier reading of the same PDF: {"pages": {page: markdown}, "seconds": ...}, or None."""
+    """An earlier reading of the same PDF: {"pages": {page: markdown}, "seconds": ..., "arxiv": ...}, or None."""
     p = _cache_file(key)
     try:
         with open(p, encoding="utf-8") as f:
@@ -200,14 +200,18 @@ def cache_get(key: str) -> dict | None:
         return None
 
 
-def cache_put(key: str, pages_md: dict, seconds: float) -> None:
+def cache_put(key: str, pages_md: dict, seconds: float, arxiv: dict | None = None) -> None:
+    """arxiv: the article's own LaTeX reading from arXiv ({"id", "pages"}), kept with Marker's."""
     p = _cache_file(key)
     if not p or not pages_md:
         return
     os.makedirs(os.path.dirname(p), exist_ok=True)
     tmp = p + ".tmp"
+    entry = {"pages": {str(k): v for k, v in pages_md.items()}, "seconds": seconds}
+    if arxiv:
+        entry["arxiv"] = arxiv
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"pages": {str(k): v for k, v in pages_md.items()}, "seconds": seconds}, f, ensure_ascii=False)
+        json.dump(entry, f, ensure_ascii=False)
     os.replace(tmp, p)
 
 
@@ -357,6 +361,14 @@ class Stream:
                     pending_space = True
                 continue
             if t.startswith("\x00"):
+                # a formula already placed: nothing is matched across it (a second reading can't take
+                # characters from both sides of it)
+                self.chars.append("\x00")
+                self.raw.append("\x00")
+                self.tok.append(i)
+                self.level.append([])
+                self.mathy.append(False)
+                self.space_before.append(True)
                 pending_space = True
                 continue
             ch = _html.unescape(t)
@@ -472,12 +484,16 @@ def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool 
             if lv == "unmarked":
                 notes.append("scripts")
             ok = ok and bool(lv)
-        # don't take part of an ordinary word: a plain letter at either edge must not run on into another one
+        # don't take part of an ordinary word: a plain letter at either edge must not run on into another one.
+        # Italic counts as plain here when both letters are ordinary ASCII ones on the same line level (the
+        # "l" of an italic "nonlinear" is not the formula l)
+        def wordish(k):
+            return not stream.mathy[k] or (stream.raw[k].isascii() and not stream.level[k])
         if ok and i > 0 and not stream.space_before[i] and WORD_RE.match(stream.chars[i]) and \
-                WORD_RE.match(stream.chars[i - 1]) and not stream.mathy[i] and not stream.mathy[i - 1]:
+                WORD_RE.match(stream.chars[i - 1]) and wordish(i) and wordish(i - 1):
             ok = False
         if ok and j < len(stream.chars) and not stream.space_before[j] and WORD_RE.match(stream.chars[j - 1]) and \
-                WORD_RE.match(stream.chars[j]) and not stream.mathy[j - 1] and not stream.mathy[j]:
+                WORD_RE.match(stream.chars[j]) and wordish(j - 1) and wordish(j):
             ok = False
         # every plain (unstyled) letter inside must belong to a short name (CP, log, Diam), not a word
         if ok:
@@ -494,6 +510,65 @@ def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool 
         if ok:
             return i, j, notes
         n = plain.find(key, n + 1)
+    return None
+
+
+LAYOUT_RE = re.compile(r"\\(?:sqrt|d?t?frac|binom|sum|int|i+nt|oint|prod|coprod|bigcup|bigcap|bigoplus|bigotimes|lim|"
+                       r"limsup|liminf|max|min|sup|inf|underset|overset|stackrel|substack)(?![a-zA-Z])")
+
+
+def needs_layout(latex: str) -> bool:
+    """A formula whose printed pieces a PDF may store out of reading order: a root's bar and contents, a
+    fraction's numerator and denominator, the limits under and over ∑ or lim, scripts stacked on one letter."""
+    return bool(LAYOUT_RE.search(latex)) or bool(re.search(r"(?:_\{[^{}]*\}|_.)\^|\^(?:\{[^{}]*\}|.)_", latex))
+
+
+def find_layout(stream: Stream, chars: list[str], start: int):
+    """For a formula that needs_layout: the first place at or after `start` where exactly the formula's
+    characters are printed next to each other, in any order (the PDF stores the pieces of a root, a fraction,
+    or stacked limits in drawing order). The edges must be the edges of the math: nothing mathy runs on at
+    either side. Returns (begin, end, notes) like find, with "layout" and "scripts" (a person may check it)."""
+    keep = [c for c in chars if c not in ACCENTS]
+    key = Counter(_dots("".join(keep)))
+    size = sum(key.values())
+    if size < 3:
+        return None
+    plain = _dots(stream.plain)
+    p0 = next((n for n, i in enumerate(stream.idx) if i >= start), len(stream.idx))
+    if len(plain) - p0 < size:
+        return None
+    win = Counter(plain[p0:p0 + size])
+    for n in range(p0, len(plain) - size + 1):
+        if n > p0:
+            win[plain[n - 1]] -= 1
+            win[plain[n + size - 1]] += 1
+        if +win != key:
+            continue
+        i, j = stream.idx[n], stream.idx[n + size - 1] + 1
+        if "\x00" in stream.chars[i:j] or not any(stream.mathy[i:j]):
+            continue
+        if i > 0 and not stream.space_before[i] and stream.mathy[i - 1] and stream.chars[i - 1] not in "([{,;":
+            continue
+        if j < len(stream.chars) and not stream.space_before[j] and stream.mathy[j] and \
+                stream.chars[j] not in ")]},.;:":
+            continue
+        if i > 0 and not stream.space_before[i] and WORD_RE.match(stream.chars[i]) and WORD_RE.match(stream.chars[i - 1]):
+            continue
+        if j < len(stream.chars) and not stream.space_before[j] and WORD_RE.match(stream.chars[j - 1]) and \
+                WORD_RE.match(stream.chars[j]):
+            continue
+        run, bad = 0, False
+        for k in range(i, j):
+            if WORD_RE.match(stream.chars[k]) and not stream.mathy[k]:
+                run = (0 if stream.space_before[k] else run) + 1
+                if run > 4:
+                    bad = True
+                    break
+            else:
+                run = 0
+        if bad:
+            continue
+        return i, j, ["layout", "scripts"]
     return None
 
 
@@ -647,12 +722,16 @@ def lookalike_variants(latex: str) -> list[str]:
     return [v for v in dict.fromkeys(out) if v != latex][:8]
 
 
-def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dict:
+def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "",
+          more: bool = False) -> dict:
     """Put proven formulas into the document's paragraphs, list items, and headings.
     pages_md: {page: markdown} from the program (page 0 = unknown page, matched across the whole document).
     edits: {formula id: LaTeX} typed by a reviewer (checked the same way).
     keep_text: formula ids a reviewer chose to leave as styled text (found, so later formulas stay in step,
     but not replaced).
+    prefix: put before each formula id (a second reading's ids stay apart from the first's: "a3.12").
+    more: a second reading after a first one: formulas already placed stay, and only what's still styled text
+    is looked at.
     Sets doc.math = {id: {...}}. Returns counts for the report."""
     edits = edits or {}
     keep_text = set(keep_text or ())
@@ -660,8 +739,8 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
     for page in sorted(pages_md):
         for n, latex in enumerate(inline_formulas(pages_md[page])):
             formulas.append((page, n, latex))
-    read_latex = {f"{p}.{n}": latex for p, n, latex in formulas}
-    latex_for = {f"{p}.{n}": edits.get(f"{p}.{n}", latex) for p, n, latex in formulas}
+    read_latex = {f"{prefix}{p}.{n}": latex for p, n, latex in formulas}
+    latex_for = {f"{prefix}{p}.{n}": edits.get(f"{prefix}{p}.{n}", latex) for p, n, latex in formulas}
     variants = {fid: lookalike_variants(latex) for fid, latex in latex_for.items() if fid not in edits}
     uniq = sorted(set(latex_for.values()) | {v for vs in variants.values() for v in vs})
     conv = dict(zip(uniq, convert(uniq)))
@@ -687,12 +766,13 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
         else:
             b.items[k] = v
 
-    doc.math = {}
+    if not more or getattr(doc, "math", None) is None:
+        doc.math = {}
     counts = {"read": len(formulas), "used": 0, "not_matched": 0, "not_converted": 0, "too_simple": 0}
-    unmatched = []
+    unmatched = list(getattr(doc, "math_unmatched", None) or []) if more else []
     cursor = {}                        # page -> (slot index, char position)
     streams = {}
-    mid = 0
+    mid = max([k for k in doc.math if isinstance(k, int)] + [-1]) + 1
 
     def later_takes(k, page, i, a, b, start):
         """A longer formula read just after this one whose own place holds these characters (the reader's
@@ -701,17 +781,17 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
         for page2, n2, _ in formulas[k + 1:k + 5]:
             if page2 != page:
                 break
-            c2 = conv.get(latex_for[f"{page2}.{n2}"]) or {}
+            c2 = conv.get(latex_for[f"{prefix}{page2}.{n2}"]) or {}
             if "mathml" not in c2:
                 continue
             for chs2, poss2 in mathml_chars(c2["mathml"]):
-                r2 = find(st, chs2, poss2, start, drawn=drawn_accents(latex_for[f"{page2}.{n2}"]))
+                r2 = find(st, chs2, poss2, start, drawn=drawn_accents(latex_for[f"{prefix}{page2}.{n2}"]))
                 if r2 and r2[0] <= a and r2[1] >= b and r2[1] - r2[0] > b - a:
-                    return f"{page2}.{n2}"
+                    return f"{prefix}{page2}.{n2}"
         return None
 
     for k_f, (page, n, _) in enumerate(formulas):
-        fid = f"{page}.{n}"
+        fid = f"{prefix}{page}.{n}"
         latex = latex_for[fid]
         c = conv.get(latex) or {}
         if "mathml" not in c:
@@ -754,6 +834,17 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dic
                     if hit:
                         latex, c, readings = v, cv, mathml_chars(cv["mathml"])
                         break
+        if not hit and needs_layout(latex):
+            # pieces stored out of reading order (a root, a fraction, stacked limits): the same characters,
+            # side by side, in another order
+            for k_try, i in enumerate(order[:3]):          # only near where the reading is: any order is loose
+                if i not in streams:
+                    streams[i] = Stream(get(slots[i]))
+                r = find_layout(streams[i], chars, pos if i == si and k_try == 0 else 0)
+                if r:
+                    hit = (i, r)
+                    counts["layout_order"] = counts.get("layout_order", 0) + 1
+                    break
         if not hit:
             counts["not_matched"] += 1
             loose = any(find(streams[i], chs, poss, 0, strict=False) for i in order for chs, poss in readings)
@@ -876,23 +967,24 @@ def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
     return not extra and not (printed - shown)
 
 
-def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None) -> dict:
+def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "") -> dict:
     """Numbered display equations: the reader's version replaces the picture of the equation when it shows
     exactly the printed characters (the same marks, the same number of times; the page's text layer can't
     say where each one sits in a 2-D layout, so a person may still check it). Matched by equation number.
-    Adds the formulas to doc.math (ids "d<page>.<number>") and sets block.math for the renderer."""
+    Adds the formulas to doc.math (ids "d<page>.<number>", after prefix) and sets block.math for the renderer.
+    An equation a first reading already placed (or a person kept as a picture) is left alone."""
     edits, keep_text = edits or {}, set(keep_text or ())
     eqs = [b for b in doc.blocks if b.kind == "equation" and b.caption]
     found = []
     for page in sorted(pages_md):
         for num, latex in display_formulas(pages_md[page]):
-            fid = f"d{page}.{num}"
+            fid = f"{prefix}d{page}.{num}"
             found.append((fid, page, num, latex, edits.get(fid, latex)))
     counts = {"read": len(found), "used": 0, "not_matched": 0, "not_converted": 0}
     unnum = []
     for page in sorted(pages_md):
         for k, latex in enumerate(unnumbered_displays(pages_md[page])):
-            fid = f"u{page}.{k}"
+            fid = f"{prefix}u{page}.{k}"
             unnum.append((fid, page, latex, edits.get(fid, latex)))
     uniq = sorted({x[4] for x in found} | {x[3] for x in unnum})
     uniq = sorted(set(uniq) | {v for u in uniq for v in lookalike_variants(u)})
@@ -903,7 +995,8 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
         doc.math_unmatched = []
     taken = set()
     for fid, page, num, read, latex in found:
-        cands = [b for b in eqs if b.caption == num and id(b) not in taken]
+        cands = [b for b in eqs if b.caption == num and id(b) not in taken and not getattr(b, "math", None)
+                 and not getattr(b, "math_kept", False)]
         b = min(cands, key=lambda x: abs((x.page or 0) - page), default=None) if cands else None
         if b is None or (page and abs((b.page or 0) - page) > 1):
             continue                                  # no picture of this equation in the copy: nothing to replace
@@ -930,6 +1023,7 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
             counts["kept_as_text"] = counts.get("kept_as_text", 0) + 1
             doc.math_unmatched.append(entry | {"why": "you chose to leave it as styled text", "kept": True,
                                                "orig_text": b.text})
+            b.math_kept = True
             continue
         f = entry | {"mathml": _compact(c["mathml"]), "speech": c.get("speech", ""), "orig_html": "",
                      "orig_text": b.text, "edited": fid in edits,

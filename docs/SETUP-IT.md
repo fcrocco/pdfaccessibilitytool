@@ -207,6 +207,12 @@ stays as styled text. The final check (`allowed_changes.py`) also refuses any Ma
 than the original. Speech comes from MathJax and Speech Rule Engine (`tools/math_speech.js`, `npm install` in
 `tools/`), with fixes for math papers (Ω is "Omega", not "ohms"; ∧ is "wedge", not "and").
 
+The article's own LaTeX from arXiv: when an article is also posted on arXiv, the tool reads the formulas from the
+authors' LaTeX first and uses Marker only for what that doesn't cover. This needs outbound HTTPS to `arxiv.org` and
+`export.arxiv.org` (for the title search). Only the article's title or its printed arXiv number is sent, never
+the document. The administrator can untick "Use the article's own LaTeX from arXiv" on the AI settings page
+(`MATH_ARXIV=0` turns it off for the engine run from the command line).
+
 Saved readings: each reading is kept in `DATA_DIR/math_cache/`, named by a fingerprint (SHA-256) of the PDF's
 bytes, the pages read, and the program's settings. Another upload of the exact same PDF reuses it, so a long math
 article takes seconds instead of many minutes. A saved reading is deleted with the last document that used it,

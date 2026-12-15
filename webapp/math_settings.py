@@ -23,11 +23,11 @@ def saved() -> dict:
         return {}
 
 
-def save(enabled: bool) -> None:
+def save(enabled: bool, arxiv: bool = True) -> None:
     os.makedirs(settings.data_dir, exist_ok=True)
     tmp = _path() + ".tmp"
     with open(tmp, "w") as f:
-        json.dump({"enabled": bool(enabled)}, f)
+        json.dump({"enabled": bool(enabled), "arxiv": bool(arxiv)}, f)
     os.replace(tmp, _path())
 
 
@@ -48,5 +48,10 @@ def enabled() -> bool:
     return switched_on() and installed()
 
 
+def arxiv_on() -> bool:
+    """Look for the article's own LaTeX on arXiv (on unless the admin turned it off)."""
+    return bool(saved().get("arxiv", True))
+
+
 def env_for_jobs() -> dict:
-    return {"MATH_READER": "marker" if enabled() else "none"}
+    return {"MATH_READER": "marker" if enabled() else "none", "MATH_ARXIV": "1" if arxiv_on() else "0"}

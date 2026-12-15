@@ -95,6 +95,26 @@ the math italic 𝐿 of an ordinary variable, so it doesn't take another formula
 page, a longer one whose own place holds those characters (`G_\lambda \equiv \frac{1}{2r} + \lambda`), the place
 is the longer formula's: the short one is reported as not matched instead of taking part of it.
 
+**Pieces stored out of order** (`needs_layout`, `find_layout`): a formula with a root, a fraction, big-operator
+limits, or scripts stacked on one letter may be stored in drawing order (`2π 𝑘` for k/2π). When the in-order
+search fails, the same characters side by side in another order are accepted, near the reading's place only (the
+current paragraph and the next two), with the edges of the math as edges; it gets the "layout" and "scripts"
+flags. Other formulas still need the printed order. A letter of an italic word ("non*l*inear") is never a formula.
+
+**The article's own LaTeX first** (`pdfa11y/arxiv_source.py`, admin tick box, on by default with math reading):
+when the article is on arXiv, its LaTeX source is the first reading and Marker's fills the gaps
+(`pipeline.place_readings`; arXiv ids start with "a"). The arXiv number printed in the PDF is used, else a title
+search on arXiv's API whose title, an author's surname, and most of the abstract's words must agree with the PDF.
+The source is read in memory (only `.tex` files, `\input` put in), author macros are expanded (`\bm` becomes
+`\boldsymbol`, `\mathds` becomes `\mathbb`), displays are numbered as LaTeX numbers them (per section with
+`\numberwithin`, A.1 after `\appendix`, `\tag` wins, one entry per numbered `align` line), and formulas in
+headings are included. Pages come from one alignment of the LaTeX prose words with the PDF's words
+(`difflib`, a few seconds), so a repeated phrase can't move everything after it. The journal may have changed
+formulas after the arXiv version: those simply don't match the page, and Marker's reading is used there. A second
+reading never matches across a formula already placed. Only the arXiv number or the title is sent to arXiv; each
+lookup is in the AI use log. The arXiv reading is saved with Marker's in `math_cache`. Calabi-Yau (132 pages):
+arXiv alone places 4,504 inline formulas and 578 of 902 numbered equations, with every check passing.
+
 ## LMS checker rules (added after a Panorama run)
 
 The renderer now prevents what YuJa Panorama flagged on the syllabus and SAP outputs:
