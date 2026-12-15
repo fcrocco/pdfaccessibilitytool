@@ -188,7 +188,7 @@ def gather_images(doc, icons: dict, ocr: bool = False):
             contexts[b.img_id] = "\n".join(p for p in parts if p)
             kinds[b.img_id] = "figure"
         elif b.kind == "equation":
-            images[b.img_id] = b.img_bytes
+            images[b.img_id] = getattr(b, "preview_png", None) or b.img_bytes
             contexts[b.img_id] = f"Equation ({b.caption}); text layer reads: {b.text}"
             kinds[b.img_id] = "equation"
     for key, png in icons.items():

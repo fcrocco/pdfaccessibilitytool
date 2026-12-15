@@ -56,3 +56,21 @@ def test_full_page_figure_with_alt_text_is_an_advisory(tmp_path):
     assert "Needs a person" in c["image-of-text-review"]["message"]
     info = audit_pdf(path)["info"]
     assert info["figure_pages"] == [1] and info["scanned_pages"] == 1     # routing unchanged
+
+
+def test_equation_copied_as_vector_only_inside_its_box(monkeypatch):
+    import pymupdf
+    from pdfa11y import extract_digital as ed
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 100), "Words above the equation", fontsize=11)
+    page.insert_text((150, 200), "x = y + 1", fontsize=11)
+    box = pymupdf.Rect(140, 185, 260, 206)
+    monkeypatch.setenv("EQUATION_IMAGES", "vector")
+    svg = ed.equation_image(page, box)
+    assert svg.lstrip().startswith(b"<svg") and b"<use" in svg       # drawn letters, no text
+    full = page.get_svg_image(text_as_path=True).encode()
+    assert len(svg) < len(full)                                        # the words above were left out
+    assert ed._preview(page, box, svg)[:4] == b"\x89PNG"              # a picture for review and the web page
+    monkeypatch.setenv("EQUATION_IMAGES", "light")
+    assert ed.equation_image(page, box)[:4] == b"\x89PNG"
