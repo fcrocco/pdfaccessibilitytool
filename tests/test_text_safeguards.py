@@ -810,3 +810,40 @@ def test_download_stamp_up_the_page_edge_is_page_furniture(tmp_path):
     assert r["attribution_check"]["ok"], r["attribution_check"]
     # the same words in the middle of one page, sideways, are content
     assert not verify.download_stamps([(1, 100, 400, 800, "Table 2: results by state", True)])
+
+
+def test_sideways_landscape_table_is_kept(tmp_path):
+    """A landscape table printed sideways on a portrait page (with its caption and notes) is read turned upright:
+    its text is in the copy, as a table, and a download stamp up the page edge stays out."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    land = pymupdf.open()
+    lp = land.new_page(width=782, height=595)
+    lp.insert_text((50, 60), "Table 3. Long-run effects of climate change on growth", fontsize=9)
+    rows = [["Measure", "Real GSP", "Per Capita", "Employment", "Per Worker"]] + \
+        [[f"Row {i}", f"-0.0{i}91***", f"(0.0{i}08)", f"0.{i}092", f"-0.{i}245"] for i in range(1, 9)]
+    y = 90
+    for r in rows:
+        for x, c in zip([50, 200, 320, 440, 560], r):
+            lp.insert_text((x, y), c, fontsize=8)
+        y += 18
+    lp.draw_line((45, 78), (700, 78))
+    lp.draw_line((45, y - 10), (700, y - 10))
+    lp.insert_text((50, y + 10), "Notes: standard errors in parentheses; stars mark significance levels.", fontsize=7)
+    d = pymupdf.open()
+    for k in range(3):
+        p = d.new_page(width=595, height=782)
+        if k == 1:
+            p.show_pdf_page(p.rect, land, 0, rotate=90)
+        else:
+            p.insert_text((72, 90), f"Section {k + 1}", fontsize=15)
+            p.insert_text((72, 120), f"Body text of page {k + 1} explains the results in plain words.", fontsize=11)
+        p.insert_text((585, 700), "Downloaded from academic.example.org/ooec/article/doi/10.1093/x/6824397 by A "
+                      "University user on 15 December 2026", fontsize=6, rotate=90)
+    path = str(tmp_path / "side.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="s", ai=False)
+    assert r["content_check"]["identical"], r["content_check"]["unexplained"][:5]
+    h = open(r["outputs"]["html"]).read()
+    assert h.count("<table") == 1 and "-0.0391***" in h and "Notes:" in h and "Downloaded" not in h
+    assert r["allowed_changes_check"]["ok"] and r["pdf_text_check"]["identical"]

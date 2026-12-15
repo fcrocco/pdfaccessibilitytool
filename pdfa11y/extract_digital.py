@@ -186,10 +186,70 @@ def _render_clip(page, rect, dpi=110):
 
 
 # ------------------------------------------------------------------ main
+STAMP_RE = re.compile(r"^\W*(?:[\d,\s]+)?downloaded\s+from\s+\S+.*\bon\b|\bby guest on\b", re.I)
+
+
+def _sideways_pages(doc) -> dict:
+    """{page index: rotation} for pages printed sideways on a portrait page (a landscape table with its caption
+    and notes): most of their text runs up (or down) the page."""
+    out = {}
+    for pno, page in enumerate(doc):
+        up = down = flat = 0
+        W = page.rect.width
+        for b in page.get_text("dict")["blocks"]:
+            for ln in b.get("lines", []):
+                n = sum(len(sp["text"].strip()) for sp in ln["spans"])
+                dx, dy = ln["dir"]
+                if abs(dy) > 0.9 and (ln["bbox"][0] > 0.85 * W or ln["bbox"][2] < 0.15 * W):
+                    continue                             # a stamp up the page edge, not the page's content
+                if abs(dy) > 0.9:
+                    up, down = (up + n, down) if dy < 0 else (up, down + n)
+                else:
+                    flat += n
+        total = up + down + flat
+        if total >= 100 and max(up, down) >= 0.6 * total:
+            out[pno] = 270 if up >= down else 90
+    return out
+
+
+def _upright_copy(path: str):
+    """A copy of the PDF in which sideways pages are turned upright (as a reader turns the page), so their text
+    and tables are read like any other page. Returns (path to read, {page: rotation}) — the original path when no
+    page is sideways. The copy is only read from; the original stays the reference for every check."""
+    import tempfile
+    src = pymupdf.open(path)
+    turn = _sideways_pages(src)
+    if not turn:
+        src.close()
+        return path, {}
+    out = pymupdf.open()
+    out.insert_pdf(src)
+    for pno, rot in sorted(turn.items()):
+        r = src[pno].rect
+        out.delete_page(pno)
+        page = out.new_page(pno, width=r.height, height=r.width)
+        page.show_pdf_page(page.rect, src, pno, rotate=rot)
+    out.set_metadata(src.metadata or {})
+    try:
+        out.set_toc(src.get_toc())
+    except Exception:                                # noqa: BLE001 - an odd outline: headings are found anyway
+        pass
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix="upright-")
+    os.close(fd)
+    out.save(tmp)
+    out.close()
+    src.close()
+    return tmp, turn
+
+
 def build_document(path: str, source_name: str) -> Document:
+    path, turned = _upright_copy(path)
     doc = pymupdf.open(path)
     plum = pdfplumber.open(path)
     notes = []
+    if turned:
+        notes.append(f"Read {len(turned)} sideways page{'s' if len(turned) != 1 else ''} (landscape tables) turned "
+                     "upright, so their text and tables are kept.")
     DISPOSITIONS.clear()
     npages = len(doc)
 
@@ -198,6 +258,7 @@ def build_document(path: str, source_name: str) -> Document:
     page_lines = []
     page_frames = []
     size_chars = Counter()
+    side_stamps = []
     for pno, page in enumerate(doc):
         d = page.get_text("rawdict", sort=False)
         page_frames.append([(b["bbox"], sum(1 for l in b["lines"] if any(c["c"].strip() for s in l["spans"] for c in s["chars"])))
@@ -208,6 +269,9 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             for l in b["lines"]:
                 if abs(l["dir"][1]) > 0.1:
+                    t_side = "".join(c["c"] for s_ in l["spans"] for c in s_["chars"])
+                    if STAMP_RE.search(t_side):
+                        side_stamps.append((pno, t_side))
                     continue
                 new_spans = []
                 for s in l["spans"]:
@@ -233,6 +297,19 @@ def build_document(path: str, source_name: str) -> Document:
                     if s["text"].strip():
                         size_chars[round(s["size"], 1)] += len(s["text"])
         page_lines.append(lines)
+    # a publisher's download stamp ("Downloaded from ... by <institution> on <date>") repeated on 2 or more pages:
+    # page furniture added at download time (verify.download_stamps treats it the same way)
+    snorm = lambda t: re.sub(r"\d+", "#", re.sub(r"\s+", " ", t).strip().lower())[:80]
+    stamp_pages = defaultdict(set)
+    for pno, t in side_stamps:
+        stamp_pages[snorm(t)].add(pno)
+    for pno, lines in enumerate(page_lines):
+        for L in lines:
+            if STAMP_RE.search(L["text"]):
+                stamp_pages[snorm(L["text"])].add(pno)
+    stamps = {k for k, v in stamp_pages.items() if len(v) >= 2}
+    if stamps:
+        page_lines = [[L for L in lines if snorm(L["text"]) not in stamps] for lines in page_lines]
     body = size_chars.most_common(1)[0][0] if size_chars else 11
     VOCAB.clear()
     for lines in page_lines:

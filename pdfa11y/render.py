@@ -373,8 +373,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
         elif k == "equation":
             meta = alt_map.get(b.img_id, {})
             num = b.caption
-            speech = meta.get("alt") or f"Equation {num}: {b.text}"
             label = f"Equation {num}"
+            speech = meta.get("alt") or b.text or ""
             # LaTeX drafted by AI is not shown to readers until a person approves it: an AI transcription
             # of an equation could differ from the author's. Until then the original typeset equation is shown.
             reviewed = meta.get("source") != "ai-draft"
@@ -389,7 +389,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 body = mm
             else:
                 # PDF (and fallback): the original typeset equation as an image with spoken alt text
-                alt = label + ": " + speech
+                # the name once ("Equation 20: ..."), even when the spoken text already starts with it
+                alt = speech if speech.startswith(label) else label + ": " + speech
                 img = b.img_bytes if for_pdf else (getattr(b, "preview_png", None) or b.img_bytes)
                 # printed size (points) -> CSS pixels, so the equation reads at the size of the text around it
                 es = getattr(b, "eq_size", None)
