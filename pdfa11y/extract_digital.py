@@ -248,7 +248,9 @@ def build_document(path: str, source_name: str) -> Document:
             if L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H:
                 seen.add(norm(L["text"]))
         zone_count.update(seen)
-    repeated = {k for k, v in zone_count.items() if v >= max(2, 0.4 * npages)}
+    # an equation number such as "(4.227)" can sit in the bottom margin on many pages: it is content, not a footer
+    repeated = {k for k, v in zone_count.items() if v >= max(2, 0.4 * npages)
+                and not re.fullmatch(r"\(#+(\.#+)*[a-z]?\)", k)}
     # bare page numbers: alone on their baseline (or beside only the running header, as in
     # "2   S. Sun and R. Zhang"), at the same height on many pages
     def _alone_but_header(L, lines):
@@ -265,6 +267,10 @@ def build_document(path: str, source_name: str) -> Document:
     artifacts = 0
     for pno, lines in enumerate(page_lines):
         H = doc[pno].rect.height
+        # when this page's number sits in the usual place, another lone number near the edge is part of a formula
+        has_folio = any(re.fullmatch(r"(page\s*)?\d+(\s*of\s*\d+)?", _clean(L["text"]), re.I)
+                        and (L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H)
+                        and round(L["bbox"].y0 / 4) in folio_y and _alone_but_header(L, lines) for L in lines)
         keep = []
         for L in lines:
             inzone = L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H
@@ -274,7 +280,7 @@ def build_document(path: str, source_name: str) -> Document:
             is_num = re.fullmatch(r"(page\s*)?[#\s]+(\s*of\s*#+)?", nl) is not None
             if inzone and is_num:
                 # a bare number is a page number only when it stands alone on its line
-                if alone and (round(L["bbox"].y0 / 4) in folio_y or edge):
+                if alone and (round(L["bbox"].y0 / 4) in folio_y or (edge and not has_folio)):
                     artifacts += 1
                     continue
             elif inzone and nl in repeated:
@@ -282,6 +288,9 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             keep.append(L)
         page_lines[pno] = keep
+    fracs = sum(_attach_numerators(lines, body) for lines in page_lines)
+    if fracs:
+        notes.append(f"Kept {fracs} small stacked fractions in sentences together (numerator before denominator).")
     if artifacts:
         notes.append(f"Marked {artifacts} repeated running headers/footers and page numbers as artifacts "
                      "(no longer read aloud on every page).")
@@ -585,6 +594,61 @@ def build_document(path: str, source_name: str) -> Document:
 
 
 # ------------------------------------------------------------------ line -> html
+def _attach_numerators(lines, body) -> int:
+    """A small fraction in a sentence (k over 2π, as in "dual to k/2π") is stored as two pieces: the numerator
+    on a tiny line of its own just above, and the denominator low in the sentence's line. Read by height, the
+    numerator lands at the end of the line above and the denominator sticks to the word before it ("to2π").
+    The numerator is moved into the sentence, just before its denominator, so the text reads "to k 2π" as
+    printed. Changes lines in place; returns how many fractions were joined."""
+    joined = 0
+    small = lambda sp: sp["text"].strip() and sp["size"] <= 0.86 * body
+    for N in list(lines):
+        nsp = [sp for sp in N["spans"] if sp["text"].strip()]
+        if not nsp or len(_clean(N["text"])) > 6 or not all(small(sp) for sp in nsp):
+            continue
+        nb = N["bbox"]
+        best = None
+        for M in lines:
+            if M is N or M["bbox"].width <= nb.width * 1.5:
+                continue
+            big = [sp for sp in M["spans"] if sp["text"].strip() and "origin" in sp]
+            main = max(big, key=lambda sp: (sp["size"], len(sp["text"]))) if big else None
+            if main is None or main["size"] < body * 0.95:
+                continue
+            spans = M["spans"]
+            touch = lambda i, j: pymupdf.Rect(spans[i]["bbox"]).x1 >= pymupdf.Rect(spans[j]["bbox"]).x0 - 1.5
+            for k, sp in enumerate(spans):
+                if not small(sp) or "origin" not in sp or _script_kind(sp, main) != "sub":
+                    continue
+                # the denominator may be several pieces (2 then π, or d1 + d2): measure the whole small run
+                s0, s1 = k, k
+                while s0 > 0 and small(spans[s0 - 1]) and touch(s0 - 1, s0):
+                    s0 -= 1
+                while s1 + 1 < len(spans) and small(spans[s1 + 1]) and touch(s1, s1 + 1):
+                    s1 += 1
+                r = pymupdf.Rect(spans[s0]["bbox"])
+                for j in range(s0 + 1, s1 + 1):
+                    r |= pymupdf.Rect(spans[j]["bbox"])
+                overlap = min(r.x1, nb.x1) - max(r.x0, nb.x0)
+                gap = r.y0 - nb.y1
+                if overlap >= 0.5 * min(r.width, nb.width) and -0.35 * body <= gap <= 0.5 * body:
+                    best = (M, s0)
+                    break
+            if best:
+                break
+        if not best:
+            continue
+        M, k = best
+        num = [dict(sp, frac="num") for sp in N["spans"] if sp["text"].strip()]
+        num[0]["frac"] = "num0"                    # first piece of the numerator: a word space before it
+        M["spans"][k] = dict(M["spans"][k], frac="den")
+        M["spans"] = M["spans"][:k] + num + M["spans"][k:]
+        M["text"] = "".join(sp["text"] for sp in M["spans"])
+        lines.remove(N)
+        joined += 1
+    return joined
+
+
 def _script_kind(s, main):
     """'sup' / 'sub' / None from a span's size and baseline relative to the line's main text."""
     if main is None or s["size"] > 0.86 * main["size"] or not s["text"].strip():
@@ -647,10 +711,20 @@ def _line_html(L, links, hl_rects):
             continue
         h1 = _span_html(s, mark=mark)
         k = _script_kind(s, main) if "origin" in s else None
-        if k:
+        if s.get("frac"):
+            # a stacked fraction joined by _attach_numerators: numerator raised, denominator lowered, each a word
+            k = "sub" if s["frac"] == "den" else "sup"
+            trail = " " if h1.endswith(" ") else ""
+            lead = "" if s["frac"] == "num" else " "
+            h1 = f"{lead}<{k}>{h1.strip()}</{k}>{trail if k == 'sub' else ''}"
+        elif k:
             trail = " " if h1.endswith(" ") else ""        # the word space after a script run is text
             h1 = f"<{k}>{h1.strip()}</{k}>{trail}"
-            if html_parts and html_parts[-1].endswith(" "):
+            prev = out[i - 1] if i else None
+            spaced = (prev and prev[0] == "span" and not prev[1]["text"].strip()
+                      and prev[1]["size"] <= 0.86 * main["size"])
+            # a space typed at script size just before a raised fraction ("notation ds/s") is a real word space
+            if html_parts and html_parts[-1].endswith(" ") and not spaced:
                 html_parts[-1] = html_parts[-1].rstrip()
         html_parts.append(h1)
         text_parts.append(s["text"])
