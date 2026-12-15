@@ -1283,10 +1283,13 @@ def _toc_tables(blocks):
         out.append(Block("toc", items=_by_page(entries), page=b.page))
     # the title ("Contents") is a heading at the level of the document's first section heading, so it never
     # comes before a higher level (checkers fail an H2 before the first H1)
+    # (after the article's title, an H1, that is the level of the next section heading, so not a second H1)
     top = min((x.level for x in out if x.kind == "heading" and x.level), default=1)
-    for x in out:
+    for n, x in enumerate(out):
         if x.kind == "heading" and x.level == 0:
-            x.level = top
+            seen_h1 = any(y.kind == "heading" and y.level == 1 for y in out[:n])
+            nxt = next((y.level for y in out[n + 1:] if y.kind == "heading" and y.level), top)
+            x.level = max(nxt, 2) if seen_h1 else top
     return out
 
 
@@ -2091,9 +2094,25 @@ def _toc_headings(blocks, toc):
                 b.text = txt
             b.html = b.html or html.escape(txt)
             seen_levels[k] = tk[k]
+    # the article's own title (the largest heading, before the first section, clearly bigger than the section
+    # headings) stays a heading: it is the document's H1 and its title, and the sections move one level down
+    heads = [b for b in blocks if b.kind == "heading"]
+    first_sec = next((n for n, b in enumerate(heads) if key(b.text) in tk), None)
+    sec_size = max((getattr(b, "level_size", 0) for b in heads if key(b.text) in tk), default=0)
+    title = None
+    if first_sec:
+        before = [b for b in heads[:first_sec] if getattr(b, "level_size", 0) >= sec_size + 2]
+        title = max(before, key=lambda b: getattr(b, "level_size", 0), default=None)
+    if title is not None and title.page == heads[0].page:
+        title.level = 1
+        for b in heads:
+            if key(b.text) in tk:
+                b.level = min(b.level + 1, 6)
+    else:
+        title = None
     cur = 1
     for b in blocks:
-        if b.kind != "heading":
+        if b.kind != "heading" or b is title:
             continue
         k = key(b.text)
         if k in tk:
