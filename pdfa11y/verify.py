@@ -650,7 +650,10 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
             if ol.find_parent(attrs={"data-a11y": "added"}) or "refs" in (ol.get("class") or []) \
                     or ol.find_parent("nav", class_="toc"):      # a printed contents list keeps its own numbers
                 continue
-            li_keys += [key(li.get_text("")) for li in ol.find_all("li", recursive=False)]
+            for li in ol.find_all("li", recursive=False):
+                for t in li.select("[data-a11y-original]"):      # a formula reads as the page printed it
+                    t.replace_with(t["data-a11y-original"])
+                li_keys.append(key(li.get_text("")))
     for k, t in enumerate(kept):
         m = re.match(r"^\s*\d{1,2}[.)]\s+", t)
         lk = key(t[m.end():]) if m else ""
