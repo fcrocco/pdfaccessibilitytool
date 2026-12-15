@@ -208,3 +208,31 @@ def test_math_reading_runs_alongside_the_rest(tmp_path, fake_marker, monkeypatch
     assert "thread" not in h2 and h2["pages"]
     r2 = pipeline.remediate(pdf, str(tmp_path / "out2"), name="n", ai=False)
     assert r2["math"]["counts"] == r["math"]["counts"]
+
+
+def test_numbered_display_equations_in_markdown():
+    md = "Then $$F_t = f_1 f_2, \\quad (1.1)$$ and $$a=b$$ and $$\\Theta = -dt + \\theta, \\tag{2.8}$$."
+    assert mr.display_formulas(md) == [("1.1", "F_t = f_1 f_2,"), ("2.8", "\\Theta = -dt + \\theta,")]
+
+
+@needs_node
+def test_display_equation_used_only_when_its_characters_match():
+    good = Block("equation", text="Θ = −𝑑𝑡+ 𝜃,", page=3, caption="2.8")
+    bad = Block("equation", text="𝐽′′′ 𝛼(0) = 0,", page=3, caption="3.24")
+    doc = Document("t", "en", [good, bad], "t.pdf", "born-digital")
+    md = "$$\\Theta = -dt + \\theta, \\quad (2.8)$$ $$J''_\\alpha(0) = 0, \\quad (3.24)$$"
+    counts = mr.apply_display(doc, {3: md})
+    assert counts["used"] == 1 and counts["not_matched"] == 1      # the reader dropped a prime: refused
+    assert good.math["speech"] and "<math" in good.math["mathml"] and not getattr(bad, "math", None)
+    assert doc.math["d3.2.8"]["display"]
+
+
+def test_styled_letters_and_page_style_wins():
+    assert mr.styled_letter("V", "script") == "𝒱" and mr.styled_letter("B", "script") == "ℬ"
+    assert mr.styled_letter("g", "fraktur") == "𝔤" and mr.styled_letter("R", "double-struck") == "ℝ"
+    assert [mr.char_style(c) for c in "𝒱𝔤ℝx"] == ["script", "fraktur", "double-struck", None]
+    # the page prints a fraktur g; the reader wrote double-struck: the page wins. A plain R can't tell.
+    assert mr.style_fix("\\mathbb{g} + \\mathbb{R}", "𝔤 + R") == ("\\mathfrak{g} + \\mathbb{R}", ["g: double-struck -> fraktur"])
+    m = mr._compact('<math><mi data-mjx-variant="-tex-calligraphic" mathvariant="script">F</mi>'
+                    '<mi mathvariant="double-struck">CP</mi></math>')
+    assert m == '<math><mi>ℱ</mi><mi mathvariant="normal">ℂℙ</mi></math>'

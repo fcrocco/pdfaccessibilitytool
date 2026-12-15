@@ -368,6 +368,12 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             # of an equation could differ from the author's. Until then the original typeset equation is shown.
             reviewed = meta.get("source") != "ai-draft"
             mm = None if for_pdf or not reviewed else (_mathml(meta["latex"], speech) if meta.get("latex") else None)
+            dm = getattr(b, "math", None)                # read by the formula reader and proven against the page
+            if dm and dm.get("speech"):
+                speech = dm["speech"]
+                if not for_pdf:
+                    mm = re.sub(r'\s(display|alttext)="[^"]*"', "", dm["mathml"], count=2)
+                    mm = re.sub(r"<math\b", f'<math display="block" alttext="{html.escape(speech)}"', mm, count=1)
             if mm:
                 body = mm
             else:
