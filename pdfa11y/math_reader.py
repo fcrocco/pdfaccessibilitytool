@@ -15,6 +15,7 @@ Switched on by the admin (it is off by default). Settings, from the environment:
   MATH_READER_PAGES    "all" to read every page, not only the pages with math fonts or symbols
 """
 from __future__ import annotations
+import atexit
 import html as _html
 import json
 import os
@@ -116,6 +117,19 @@ def split_pages(md: str) -> dict:
     return out
 
 
+_RUNNING: set = set()
+
+
+@atexit.register
+def _stop_running():
+    """The document's work ended (or failed) while the math-reading program still ran in the background."""
+    for proc in list(_RUNNING):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
 def run_marker(pdf_path: str, pages: list[int], workdir: str, log: list) -> dict:
     """Run the math-reading program on the pages that have math. Returns {page: markdown}."""
     cmd = os.environ.get("MATH_READER_CMD", "")
@@ -126,7 +140,17 @@ def run_marker(pdf_path: str, pages: list[int], workdir: str, log: list) -> dict
     full = [cmd, pdf_path, "--output_dir", workdir, "--output_format", "markdown", "--paginate_output",
             "--disable_image_extraction"] + (["--page_range", _ranges(pages)] if pages else []) + args
     t0 = time.time()
-    p = subprocess.run(full, capture_output=True, text=True, timeout=4 * 3600)
+    # Popen (not run) so the program is ended if the document's work stops early (it may run in the background)
+    proc = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    _RUNNING.add(proc)
+    try:
+        out, err = proc.communicate(timeout=4 * 3600)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, err = proc.communicate()
+    finally:
+        _RUNNING.discard(proc)
+    p = subprocess.CompletedProcess(full, proc.returncode, out, err)
     entry = {"program": os.path.basename(cmd), "pages": len(pages), "seconds": round(time.time() - t0, 1),
              "ok": p.returncode == 0}
     if p.returncode != 0:

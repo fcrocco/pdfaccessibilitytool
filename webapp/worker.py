@@ -53,9 +53,15 @@ def run_job(job_id: str) -> None:
     t0 = time.time()
     try:
         with open(os.path.join(rdir, "run.log"), "w") as lf:
-            p = subprocess.run(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT, env=env,
-                               timeout=settings.job_timeout)
-        ok = p.returncode == 0
+            # its own process group, so a stop also ends the programs it started (the math reader)
+            proc = subprocess.Popen(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT, env=env,
+                                    start_new_session=True)
+            try:
+                rc = proc.wait(timeout=settings.job_timeout)
+            except subprocess.TimeoutExpired:
+                _kill_group(proc)
+                raise
+        ok = rc == 0
         err = "" if ok else _tail(os.path.join(rdir, "run.log"))
     except subprocess.TimeoutExpired:
         ok, err = False, f"The remediation took longer than {settings.job_timeout // 60} minutes and was stopped."
@@ -132,6 +138,15 @@ def _loop():
             if job_id:
                 db.update(job_id, status="failed", error=f"Internal error: {e}")
         _stop.wait(2)
+
+
+def _kill_group(proc):
+    import signal
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        proc.kill()
+    proc.wait()
 
 
 def cleanup_old():
