@@ -35,6 +35,8 @@ ALLOWED = {
                   "WCAG 2.4.4 Link Purpose (In Context)"),
     "email_links": ("Email addresses printed as plain text made into email links; the text is unchanged",
                     "PDF/UA (link text tagged as a link)"),
+    "form_fields": ("Fill-in boxes of a fillable form kept fillable, each named by the text printed beside or above it",
+                    "WCAG 4.1.2 Name, Role, Value"),
     "contents": ("Contents list linking to the document's own headings", "WCAG 2.4.5 Multiple Ways"),
     "contents_links": ("Contents entries: page numbers replaced by links; the original is kept",
                        "WCAG 2.4.5 Multiple Ways (page numbers don't exist in a reflowed page)"),
@@ -198,6 +200,7 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
             counts["language"] += 1
         counts["structure"] += len(soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "figure"]))
         counts["alt_text"] += len([i for i in soup.find_all("img") if (i.get("alt") or "").strip()])
+        counts["form_fields"] += len(soup.select("div.form-field"))
 
         # 1. text marked as added
         for el in soup.select('[data-a11y="added"]'):

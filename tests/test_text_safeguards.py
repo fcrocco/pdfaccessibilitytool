@@ -975,7 +975,7 @@ def test_table_with_no_rows_is_left_out():
 
 
 def test_fillable_form_fields_are_counted(tmp_path):
-    """A fillable form's boxes can't be kept in the copy yet: they are counted so the report can say so."""
+    """A fillable form's boxes are counted by kind, so the report can say how many the copies keep."""
     import pymupdf
     from pdfa11y.pipeline import form_fields
     d = pymupdf.open()
@@ -1096,3 +1096,43 @@ def test_licence_notice_under_the_notes_stands_alone(tmp_path):
     assert not any("Creative Commons" in n or "©" in n for n in notes)
     assert re.search(r"and the rulers\s+of the world", plain)
     assert re.search(r"Open Access article,\s+distributed under", plain)
+
+
+def test_printed_form_boxes_stay_fillable_and_are_named_by_their_question(tmp_path):
+    """Answer boxes printed on the page stay fillable in both copies, named by the question above or the label
+    beside them; boxes over the page footer and invisible boxes laid over ordinary text are left out."""
+    import pymupdf
+    import pikepdf
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    p = d.new_page(width=595, height=842)
+    p.insert_text((62, 80), "Course Worksheet", fontsize=16)
+    p.insert_text((62, 120), "Make a note of the journal entry number:", fontsize=11)
+    p.draw_line((62, 150), (260, 150), width=0.5)
+    p.insert_text((62, 190), "Your name", fontsize=11)
+    p.draw_rect(pymupdf.Rect(130, 178, 330, 194), width=0.5)
+    p.insert_text((62, 240), "Click the icon to return to the launchpad.", fontsize=11)
+    p.draw_rect(pymupdf.Rect(80, 270, 90, 280), width=0.5)
+    p.insert_text((96, 279), "I finished the task", fontsize=11)
+    p.insert_text((62, 800), "Worksheet footer", fontsize=9)
+    def add(kind, name, rect):
+        w = pymupdf.Widget()
+        w.field_type, w.field_name, w.rect = kind, name, pymupdf.Rect(rect)
+        p.add_widget(w)
+    add(pymupdf.PDF_WIDGET_TYPE_TEXT, "Text1", (62, 134, 260, 150))
+    add(pymupdf.PDF_WIDGET_TYPE_TEXT, "undefined", (130, 178, 330, 194))
+    add(pymupdf.PDF_WIDGET_TYPE_TEXT, "undefined_2", (300, 228, 420, 244))      # nothing printed there
+    add(pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "Check Box3", (80, 270, 90, 280))
+    add(pymupdf.PDF_WIDGET_TYPE_TEXT, "Worksheet footer", (62, 790, 530, 805))   # over the footer
+    path = str(tmp_path / "form.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="form", ai=False)
+    assert r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
+    assert r["form_fields"]["count"] == 5 and r["form_fields"]["kept"] == 3
+    h = open(r["outputs"]["html"]).read()
+    labels = re.findall(r'<div class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
+    assert labels == ["Make a note of the journal entry number", "Your name", "I finished the task"]
+    assert h.index("journal entry number:</p>") < h.index('aria-label="Make a note')
+    with pikepdf.open(r["outputs"]["pdf"]) as pdf:
+        tus = [str(a.get("/TU")) for pg in pdf.pages for a in pg.get("/Annots", []) if a.get("/Subtype") == "/Widget"]
+        assert tus == labels

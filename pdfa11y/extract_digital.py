@@ -711,6 +711,10 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _toc_tables(blocks)
     blocks = _drop_toc_leaders(blocks)
     blocks = _strip_controls(blocks)
+    nfields = _place_form_fields(doc, blocks, page_lines, body)
+    if nfields:
+        notes.append(f"Kept {nfields} fill-in box{'es' if nfields != 1 else ''} of the form fillable, each named by the "
+                     "text printed beside or above it.")
     if counters_glob["symbols"]:
         notes.append(f"Repaired {counters_glob['symbols']} math/symbol glyphs that the PDF mapped to the wrong characters "
                      "(e.g., ‘ð’→‘(’, ‘¼’→‘=’, ‘b’→‘β’, ‘C@O’→‘C=O’).")
@@ -1504,6 +1508,106 @@ def _footnote_lines(lines, hrules, body, H, Wp):
             starts |= {id(L) for L in st}
             notices |= {id(L) for L in notice}
     return foot, starts, notices
+
+
+_JUNK_FIELD_NAME = re.compile(r"(undefined|untitled|text|field|check ?box|button|radio|choice)[\s_]*\d*", re.I)
+
+
+def _place_form_fields(doc, blocks, page_lines, body) -> int:
+    """The fill-in boxes of a fillable form (text boxes, check boxes, option buttons, drop-down lists) stay fillable.
+    Each box is named by the printed text it answers: a label on its own row just left of it, or else the nearest
+    line just above that overlaps it (the question over an answer line); the form's own name for the box is used
+    only when no printed text fits and it is a real name (not 'undefined' or 'Text1'). Boxes in the top or bottom
+    margin (form tools often put boxes over running footers) and hidden or read-only boxes are left out.
+    Each box is kept after the block that is printed above it (b.fields). Returns how many were kept."""
+    kept = 0
+    last_label = None
+    for pno, page in enumerate(doc):
+        H = page.rect.height
+        try:
+            widgets = list(page.widgets() or [])
+        except Exception:                                 # noqa: BLE001 - a damaged form just isn't kept
+            continue
+        lines = [L for L in page_lines[pno] if not re.fullmatch(r"[\s_.]*", L["text"])]
+        drawn = [d["rect"] for d in page.get_drawings()]
+        unders = [L["bbox"] for L in page_lines[pno] if re.search(r"_{4,}", L["text"])]
+
+        def shown(r):
+            """The box is printed on the page: a drawn box or answer line, a line of underscores, or a border of
+            its own. Form tools also drop invisible boxes over ordinary text; those are not kept."""
+            near = pymupdf.Rect(r.x0 - 3, r.y0 - 3, r.x1 + 3, r.y1 + 4)
+            if any(near.contains(d) or (d.height < 3 and d.width > 0.5 * r.width and near.intersects(d))
+                   or (abs(d.x0 - r.x0) < 3 and abs(d.x1 - r.x1) < 3 and abs(d.y0 - r.y0) < 3 and abs(d.y1 - r.y1) < 3)
+                   for d in drawn):
+                return True
+            if any(near.intersects(u) for u in unders):
+                return True
+            return bool((w.border_width or 0) > 0 and w.border_color)
+        for w in sorted(widgets, key=lambda w: (round(w.rect.y0), w.rect.x0)):
+            r = w.rect
+            if r.y0 > 0.89 * H or r.y1 < 0.08 * H or r.is_empty or (w.field_flags or 0) & 1 \
+                    or (getattr(w, "field_display", 0) or 0) == 1:
+                continue
+            kind = {"Text": "text", "CheckBox": "checkbox", "RadioButton": "radio", "ComboBox": "select",
+                    "ListBox": "select"}.get(w.field_type_string)
+            if kind is None:
+                continue
+            if not shown(r):
+                continue
+            tick = r.width <= 16 and r.height <= 16             # a small square: a box to tick, even as a text box
+            row = [L for L in lines if L["bbox"].x1 <= r.x0 + 4 and r.x0 - L["bbox"].x1 < 6 * body
+                   and min(L["bbox"].y1, r.y1) - max(L["bbox"].y0, r.y0) > 0.4 * min(r.height, L["bbox"].height)]
+            above = [L for L in lines if L["bbox"].y1 <= r.y0 + 3 and r.y0 - L["bbox"].y1 < 2.5 * body
+                     and L["bbox"].x0 < r.x1 and L["bbox"].x1 > r.x0] if not tick else []
+            right = []
+            if kind in ("checkbox", "radio") or tick:
+                # a tick box is named by the text just right of it
+                right = [L for L in lines if L["bbox"].x0 >= r.x1 - 2 and L["bbox"].x0 - r.x1 < 3 * body
+                         and min(L["bbox"].y1, r.y1) - max(L["bbox"].y0, r.y0) > 0.3 * r.height]
+                row = right or row
+            if row:
+                lab = min(row, key=lambda L: L["bbox"].x0) if right else max(row, key=lambda L: L["bbox"].x1)
+            elif above:
+                lab = max(above, key=lambda L: L["bbox"].y1)
+            else:
+                lab = None
+            label = _clean(lab["text"]).strip() if lab else ""
+            printed = bool(label)
+            label = re.sub(r"^[\s•\u2022\uf0b7\-–]+|[\s_.:]+$", "", label)
+            name = (w.field_label or w.field_name or "").strip()
+            if not label and name and not _JUNK_FIELD_NAME.fullmatch(name):
+                label = re.sub(r"_\d+$", "", name)
+            if not label:
+                label = "Check box" if kind == "checkbox" or tick else "Option" if kind == "radio" else "Answer box"
+                printed = False
+            else:
+                printed = True
+            label = label[:120]
+            if printed and kind == "text" and last_label and last_label[0] == label and last_label[1] == pno \
+                    and r.y0 - last_label[2] < 3 * body:
+                label = label + " (continued)"                  # a second answer line under the same question
+            last_label = (label.removesuffix(" (continued)"), pno, r.y1) if printed and kind == "text" else None
+            f = {"kind": kind, "label": label, "name": w.field_name or f"field-{pno}-{kept}",
+                 "value": w.field_value if isinstance(w.field_value, str) else "",
+                 "width": r.width, "lines": max(1, round(r.height / (1.6 * body))) if w.field_flags & 4096 else 1,
+                 "maxlen": w.text_maxlen or 0, "page": pno + 1, "y": r.y0}
+            if kind == "select":
+                f["options"] = [o if isinstance(o, str) else o[-1] for o in (w.choice_values or [])]
+            if kind == "radio":
+                f["on"] = w.on_state() or "Yes"
+            # after the last block printed above it on this page (or the last block of an earlier page)
+            host = None
+            for b in blocks:
+                if b.page > pno + 1:
+                    break
+                by = getattr(b, "y", None)
+                if b.page < pno + 1 or by is None or by <= r.y0 + 1:
+                    host = b
+            if host is None:
+                continue
+            host.fields = getattr(host, "fields", []) + [f]
+            kept += 1
+    return kept
 
 
 def _join_across_page_notes(blocks):

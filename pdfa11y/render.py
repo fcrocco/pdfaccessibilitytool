@@ -5,7 +5,7 @@ import html
 import re
 from datetime import date
 
-from .model import Document
+from .model import Block, Document
 
 ROW_HEADER_MAX = 120     # LMS checkers flag table header cells longer than this
 
@@ -56,6 +56,8 @@ nav.contents h2 { border: 0; margin: .2rem 0 .4rem; padding: 0; font-size: 1.1re
 nav.contents ol { margin: 0 0 .4rem; list-style: none; padding-left: 0; }
 ol.refs { list-style: none; padding-left: 0; font-size: .95rem; }
 p.footnote { font-size: .9rem; margin-left: 1.5rem; }
+.form-field { margin: .25rem 0 .75rem; }
+.form-field input[type=text], .form-field textarea, .form-field select { font: inherit; border: 1px solid #555; padding: .15rem .3rem; max-width: 100%; box-sizing: border-box; }
 ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
 .imath { white-space: nowrap; }
 .imath-block { display: block; white-space: normal; overflow-x: auto; max-width: 100%; }
@@ -283,8 +285,18 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
     last_para = ""
     fig_n = [0]
     eq_n = [0]
+    seq = []
     for b in doc.blocks:
+        seq.append(b)
+        for f in getattr(b, "fields", None) or []:     # a fillable form's boxes, right after the text they answer
+            fb = Block("formfield", page=b.page)
+            fb.field = f
+            seq.append(fb)
+    for b in seq:
         k = b.kind
+        if k == "formfield":
+            out.append(_form_field_html(b.field, len(out)))
+            continue
         if k == "heading":
             last_heading = re.sub("<[^>]+>", "", b.text).strip()
             last_para = ""
@@ -514,6 +526,36 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             f"{footer}\n</body>\n</html>\n")
 
 
+def _form_field_html(f: dict, n: int) -> str:
+    """One fill-in box of a fillable form, kept fillable: an HTML form control named by the printed text it
+    answers (aria-label for screen readers, title for WeasyPrint, which makes it a PDF form field with that
+    spoken name). It adds no visible text."""
+    lab = html.escape(f["label"])
+    name = html.escape(f["name"])
+    named = f'name="{name}" aria-label="{lab}" title="{lab}"'
+    kind = f["kind"]
+    if kind == "checkbox":
+        on = " checked" if f.get("value") not in ("", "Off", None, False) else ""
+        ctl = f'<input type="checkbox" {named}{on}>'
+    elif kind == "radio":
+        on = " checked" if f.get("value") == f.get("on") else ""
+        ctl = f'<input type="radio" {named} value="{html.escape(str(f.get("on", "Yes")))}"{on}>'
+    elif kind == "select":
+        opts = "".join(f'<option{" selected" if o == f.get("value") else ""}>{html.escape(o)}</option>'
+                       for o in f.get("options", []))
+        ctl = f'<select {named}>{opts}</select>'
+    else:
+        width = max(4.0, min(36.0, f.get("width", 200) / 7.5))       # the printed box width, in characters
+        maxlen = f' maxlength="{f["maxlen"]}"' if f.get("maxlen") else ""
+        if f.get("lines", 1) > 1:
+            ctl = (f'<textarea {named} rows="{min(12, f["lines"])}" style="width:{width:.0f}em"{maxlen}>'
+                   f'{html.escape(f.get("value") or "")}</textarea>')
+        else:
+            ctl = (f'<input type="text" {named} value="{html.escape(f.get("value") or "")}"'
+                   f' style="width:{width:.0f}em"{maxlen}>')
+    return f'<div class="form-field">{ctl}</div>'
+
+
 def _nest_headings(out: list) -> list:
     """Heading levels as checkers (and screen reader users) expect them: the first heading is level 1 and a
     level is never skipped (H1 -> H3). Relative order is kept: a heading under another one stays under it,
@@ -622,13 +664,15 @@ def render_pdf(html_str: str, out_path: str, title: str):
         _tag_inline_formulas()
     if "image/svg+xml" in html_str:
         _svg_as_one_drawing()
-    doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1")
+    # a fillable form's boxes stay fillable: WeasyPrint makes each <input> a PDF form field, named by its title
+    forms = bool(re.search(r"<(input|select|textarea)\b", html_str))
+    doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1", pdf_forms=forms)
     wide = _overflowing_tables(doc)
     if wide:
         # a table too wide for a portrait page would run off its right edge: print it on a landscape page
         html_str = _mark_wide_tables(html_str, wide)
-        doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1")
-    doc.write_pdf(out_path, pdf_variant="pdf/ua-1")
+        doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1", pdf_forms=forms)
+    doc.write_pdf(out_path, pdf_variant="pdf/ua-1", pdf_forms=forms)
     _fix_tags(out_path)
 
 
