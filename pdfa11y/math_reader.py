@@ -908,15 +908,40 @@ def _count(pattern: str, latex: str) -> int:
     return len(re.findall(pattern + r"(?![a-zA-Z])", latex))
 
 
+# arrows a page builds from pieces: a long or labelled arrow as dashes and an arrowhead (−−→), a hook arrow as a
+# hook and an arrow (↩→). Only as many as the LaTeX has such arrows, and only these exact runs.
+ARROW_RUNS = ((r"\\(?:xrightarrow|longrightarrow)", re.compile(r"-+→"), "→"),
+              (r"\\(?:xleftarrow|longleftarrow)", re.compile(r"←-+"), "←"),
+              (r"\\hookrightarrow", re.compile(r"↩→"), "↪"),
+              (r"\\hookleftarrow", re.compile(r"←↪"), "↩"))
+# a big-delimiter font whose glyphs come out as plain ASCII: tall [ ] as " #, a big ∏ as !
+BIG_FONT_GLYPHS = ((r"\\left\s*\[", '"', "["), (r"\\right\s*\]", "#", "]"), (r"\\prod", "!", "∏"))
+
+
+def _drawn_arrows(latex: str, printed: str) -> str:
+    for cmd, run, arrow in ARROW_RUNS:
+        n = _count(cmd, latex)
+        if n:
+            printed = run.sub(arrow, printed, count=n)
+    for cmd, glyph, ch in BIG_FONT_GLYPHS:
+        n = len(re.findall(cmd, latex))
+        if n and printed.count(glyph) <= n and ch not in printed:
+            printed = printed.replace(glyph, ch)
+    return printed
+
+
 def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
     """A display equation's reading shows exactly the printed marks (the same marks, the same number of times),
     allowing only for marks a PDF draws as lines or pictures instead of storing them as characters: over- and
     underlines, wide hats and tildes, big operators (∑, ∫), and stretched brackets and braces (which the page
     may store as pieces, or not at all). Every other printed character must be in the formula, and nothing else."""
-    shown = Counter(_dots("".join(mathml_chars(mathml)[0][0])))
-    printed = Counter(_dots("".join(fold(ch) for ch in printed_text)))
-    for ch in QED:
-        printed.pop(ch, None)
+    shown_t = _dots("".join(mathml_chars(mathml)[0][0])).replace("◻", "□")
+    printed_t = _dots("".join(fold(ch) for ch in printed_text)).replace("◻", "□")
+    printed_t = _drawn_arrows(latex, printed_t)
+    if not re.search(r"\\(square|Box)(?![a-zA-Z])", latex):
+        printed_t = "".join(ch for ch in printed_t if ch not in QED)    # an end-of-proof box, not the formula's
+    shown_t = shown_t.replace("⟶", "→").replace("⟵", "←")
+    shown, printed = Counter(shown_t), Counter(printed_t)
     tall = re.search(r"\\left|\\[bB]igg?|\\begin\{[a-zA-Z]*(?:cases|matrix)\}", latex)
     if tall:
         for ch in DRAWN_PIECES:
