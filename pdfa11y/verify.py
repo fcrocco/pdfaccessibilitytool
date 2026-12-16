@@ -396,7 +396,9 @@ def original_pdf_lines(path: str) -> list:
         for b in page.get_text("rawdict")["blocks"]:
             for l in b.get("lines", []):
                 t = "".join(fix_text(s["font"], span_text_with_spaces(s)) for s in l["spans"])
-                if t.strip():
+                # a lone punctuation glyph set huge (a 120-pt "-" as a bar beside "RESEARCH PAPER") is decoration
+                if t.strip() and not (len(t.strip()) == 1 and not t.strip().isalnum()
+                                      and max(s_["size"] for s_ in l["spans"]) >= 30):
                     lines.append((l, t))
         up = lambda l: abs(l["dir"][1]) > 0.9
         for l, t in lines:
@@ -661,7 +663,7 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
     cats = Counter()
     art = _page_artifacts(original_lines)
     art -= set(attribution_notices(original_lines, art))     # a copyright notice is content, once
-    kept = []
+    kept, stars = [], []
     for i, l in enumerate(original_lines):
         t = l[4]
         if i in art:
@@ -674,7 +676,10 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         if t2 != t:
             cats["dot leaders (layout)"] += 1
         t3 = re.sub(r"^\s*[" + re.escape(BULLETS) + r"]\s+", "", t2)    # bullets -> <ul>
-        if t3 != t2:
+        if t3 != t2 and t2.lstrip().startswith("*"):
+            stars.append(len(kept))                                     # "* Corresponding author": a note mark,
+            t3 = t2                                                     # a bullet only if the copy made a list
+        elif t3 != t2:
             cats["list bullet → list markup"] += 1
         kept.append(t3)
     # numbered lines that became an <ol>: the browser prints the numbers
@@ -693,6 +698,13 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
                 for t in li.select("[data-a11y-original]"):      # a formula reads as the page printed it
                     t.replace_with(t["data-a11y-original"])
                 li_keys.append(key(li.get_text("")))
+    ul_keys = [key(li.get_text("")) for h_ in htmls for ul in BeautifulSoup(h_, "lxml").find_all("ul")
+               for li in ul.find_all("li", recursive=False)]
+    for k in stars:
+        rest = re.sub(r"^\s*\*\s+", "", kept[k])
+        if any(len(x) >= 2 and (x.startswith(key(rest)) or key(rest).startswith(x)) for x in ul_keys):
+            kept[k] = rest
+            cats["list bullet → list markup"] += 1
     for k, t in enumerate(kept):
         m = re.match(r"^\s*\d{1,2}[.)]\s+", t)
         lk = key(t[m.end():]) if m else ""

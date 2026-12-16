@@ -289,6 +289,8 @@ def build_document(path: str, source_name: str) -> Document:
                 if not spans:
                     continue
                 text = "".join(s["text"] for s in spans)
+                if len(text.strip()) == 1 and not text.strip().isalnum() and max(s["size"] for s in spans) >= 30:
+                    continue                             # a huge lone "-" or "|" drawn as a bar: decoration
                 icon_spans = [s for s in spans if ICON_FONTS.search(s["font"]) and not s["text"].strip()]
                 if not text.strip() and not icon_spans:
                     continue
@@ -372,7 +374,9 @@ def build_document(path: str, source_name: str) -> Document:
             is_num = re.fullmatch(r"(page\s*)?[#\s]+(\s*of\s*#+)?", nl) is not None
             if inzone and is_num:
                 # a bare number is a page number only when it stands alone on its line
-                if alone and (round(L["bbox"].y0 / 4) in folio_y or (edge and not has_folio)):
+                # ("1 of 13" names itself a page number: beside the journal line on page 1 it still is one)
+                if (alone or (" of " in nl and round(L["bbox"].y0 / 4) in folio_y)) and \
+                        (round(L["bbox"].y0 / 4) in folio_y or (edge and not has_folio)):
                     artifacts += 1
                     continue
             elif inzone and nl in repeated:
@@ -1238,8 +1242,12 @@ def _header_spans(hrows, cols, hrules=()):
                          and h.width < 0.9 * (cols[-1][1] - cols[0][0])), None)
             if rule is not None:
                 cov = [k for k in range(ncol) if rule.x0 - 3 <= centers[k] <= rule.x1 + 3] or cov
-            elif lower_has_more and len(cells) > 1 and (len(cov) == 1 and cols[cov[0]][0] - 4 <= x0
-                                                         and x1 <= cols[cov[0]][1] + 4):
+            elif lower_has_more and len(cells) > 1 and (
+                    (len(cov) == 1 and not any(_ov(x0, x1, *cols[k]) > 0 for k in range(ncol) if k != cov[0]))
+                    or any(abs((x0 + x1) / 2 - (o[0] + o[2]) / 2) < 0.25 * max(x1 - x0, o[2] - o[0])
+                           or abs(x0 - o[0]) < 2 for o in (hrows[ri + 1]["cells"] if ri + 1 < len(hrows) else []))):
+                # (stacked straight over a label of the next line: "Accuracy" over "(%)")
+                cov = [min(range(ncol), key=lambda k: abs(centers[k] - (x0 + x1) / 2))] if len(cov) != 1 else cov
                 inside.add((ri, cov[0]))
             elif lower_has_more and len(cells) > 1:
                 # (a label sitting inside one column is the top line of that column's own header, "Accuracy"
