@@ -35,6 +35,17 @@ def font_map(font: str):
 # screen reader announces nothing (or "private use character") and list detection can't see it.
 PUA_BULLETS = {"\uf0b7": "•", "\uf0a7": "▪"}
 
+# Adobe Symbol's private-use pieces of tall brackets, parentheses, and braces (a matrix's big brackets are
+# built from them): the Unicode bracket pieces print the same and every font and reader knows them
+PUA_DELIMS = {
+    "\uf8eb": "\u239b", "\uf8ec": "\u239c", "\uf8ed": "\u239d",
+    "\uf8ee": "\u23a1", "\uf8ef": "\u23a2", "\uf8f0": "\u23a3",
+    "\uf8f1": "\u23a7", "\uf8f2": "\u23a8", "\uf8f3": "\u23a9", "\uf8f4": "\u23aa", "\uf8f5": "\u23ae",
+    "\uf8f6": "\u239e", "\uf8f7": "\u239f", "\uf8f8": "\u23a0",
+    "\uf8f9": "\u23a4", "\uf8fa": "\u23a5", "\uf8fb": "\u23a6",
+    "\uf8fc": "\u23ab", "\uf8fd": "\u23ac", "\uf8fe": "\u23ad",
+}
+
 LIGATURES = {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st"}
 
 
@@ -44,6 +55,8 @@ def fix_text(font: str, text: str) -> str:
         text = "".join(m.get(c, c) for c in text)
     if any(c in PUA_BULLETS for c in text):
         text = "".join(PUA_BULLETS.get(c, c) for c in text)
+    if any("\uf8eb" <= c <= "\uf8fe" for c in text):
+        text = "".join(PUA_DELIMS.get(c, c) for c in text)
     if any(c in LIGATURES for c in text):
         text = "".join(LIGATURES.get(c, c) for c in text)   # ligature glyphs break search, copy and some readers
     return text

@@ -1199,3 +1199,10 @@ def test_upright_two_column_page_is_not_split_as_a_spread():
     assert find_gutter(page(1700, 2200, [(150, 800), (900, 1550)])) is None
     g = find_gutter(page(2200, 1700, [(100, 1000), (1200, 2100)]))
     assert g is not None and 1000 < g < 1200
+
+
+def test_symbol_font_bracket_pieces_become_unicode():
+    """Tall brackets built from Adobe Symbol's private-use pieces read as the Unicode bracket pieces."""
+    from pdfa11y.symbols import fix_text
+    assert fix_text("CMSY10", " 1 0 ") == "⎡ 1 0 ⎤"
+    assert fix_text("Times", "") == "⎣⎦⎜"
