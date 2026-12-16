@@ -197,17 +197,58 @@ TAB_STOPS_JS = ("(function(){function f(){document.querySelectorAll('.equation[t
                 "f();window.addEventListener('resize',f);})();")
 
 
+def _toc_math(label: str, head_html, math, extra: dict):
+    """A contents entry shows the formulas of the heading it links to as math (MathML), as the heading does. The
+    entry may print them in another style (italic 𝐶2, 𝛼 against the heading's bold 𝑪2,𝜶): characters are compared
+    in their plain form, and the entry keeps its own printed characters as the original. Returns escaped HTML with
+    placeholders; extra gets the entry's own formula records."""
+    out = html.escape(label)
+    if not head_html or not math:
+        return out
+    from .math_reader import PLACEHOLDER, PLACEHOLDER_RE, fold
+    used = False
+    for fid in dict.fromkeys(PLACEHOLDER_RE.findall(head_html)):
+        f = math.get(int(fid)) or {}
+        target = "".join(fold(c) for c in (f.get("orig_text") or ""))
+        if not target or f.get("block"):
+            continue
+        folded = [(k, fold(c)) for k, c in enumerate(label)]
+        hits = []
+        for a in range(len(label)):
+            if not folded[a][1] or label[a].isspace():
+                continue
+            acc, b = "", a
+            while b < len(label) and len(acc) < len(target):
+                acc += folded[b][1]
+                b += 1
+            if acc == target and (a == 0 or not label[a - 1].isalnum()) and (b == len(label) or not label[b].isalnum()):
+                hits.append((a, b))
+        if len(hits) != 1:
+            continue
+        a, b = hits[0]
+        piece = label[a:b]
+        new_id = 10 ** 6 + len(extra)
+        extra[new_id] = dict(f, orig_text=piece, orig_html=html.escape(piece))
+        label = label[:a] + f"\x01{new_id}\x01" + label[b:]
+        used = True
+    if not used:
+        return out
+    out = html.escape(label)
+    return re.sub(r"\x01(\d+)\x01", lambda m: PLACEHOLDER.format(m.group(1)), out)
+
+
 def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False, toc: bool = True) -> str:
     """alt_map: image/icon key -> {"alt": str, "decorative": bool}"""
     out = []
     ids = {}
-    heading_ids = []
+    heading_ids, heading_html = [], {}
     for b in doc.blocks:
         if b.kind == "heading":
             base = _slug(re.sub("<[^>]+>", "", b.text))
             n = ids.get(base, 0); ids[base] = n + 1
             b.anchor = base if n == 0 else f"{base}-{n}"
             heading_ids.append((re.sub("<[^>]+>", "", b.text).strip().lower(), b.anchor))
+            heading_html[b.anchor] = b.html or ""
 
     def icon_sub(m):
         key = m.group(1)
@@ -295,8 +336,13 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 # page numbers mean nothing in a reflowed page; the entry becomes a link (original kept for the check)
                 orig_t = re.sub(r"\s+– page (\d+)$", r" \1", it)
                 orig = f' data-a11y-original="{html.escape(orig_t)}"' if label != orig_t else ""
-                lis.append(f'<li><a href="#{target}"{orig}>{html.escape(label)}</a></li>' if target
-                           else f"<li><span{orig}>{html.escape(label)}</span></li>")
+                extra = {}
+                text = _toc_math(label, heading_html.get(target), getattr(doc, "math", None), extra)
+                if extra:
+                    from .math_reader import render_inline
+                    text = render_inline(text, {**doc.math, **extra}, for_pdf)
+                lis.append(f'<li><a href="#{target}"{orig}>{text}</a></li>' if target
+                           else f"<li><span{orig}>{text}</span></li>")
             out.append('<nav class="toc" aria-label="Table of contents"><ol>' + "".join(lis) + "</ol></nav>")
         elif k == "table":
             rows = b.rows
