@@ -786,6 +786,11 @@ def pdf_matches_html(pdf_path: str, html_str: str) -> dict:
     dc, ic = Counter(w for w, _ in dele), Counter(w for w, _ in ins)
     moved = dc & ic
     dc, ic = dc - moved, ic - moved
+    # header rows repeated on each PDF page a table runs over (before list markers take their numbers, "(n = 7)")
+    for hr in heads:
+        hc = Counter(hr)
+        while hc and all(ic[w] >= c for w, c in hc.items()):
+            ic -= hc
     marker = Counter()
     for w in list(ic):
         if w in ("•", "◦", "▪", "‣", "–") or (w == "." ) or re.fullmatch(r"\d{1,3}", w):
@@ -797,10 +802,6 @@ def pdf_matches_html(pdf_path: str, html_str: str) -> dict:
     for w, c in marker.items():
         take = min(c, budget); allowed[w] = take; budget -= take
     ic -= allowed
-    for hr in heads:
-        hc = Counter(hr)
-        while hc and all(ic[w] >= c for w, c in hc.items()):
-            ic -= hc
     diffs = [{"type": "only in HTML", "token": w, "count": c} for w, c in dc.most_common(40)] + \
             [{"type": "only in PDF", "token": w, "count": c} for w, c in ic.most_common(40)]
     return {"identical": not diffs, "html_tokens": len(h), "pdf_tokens": len(p), "differences": diffs,

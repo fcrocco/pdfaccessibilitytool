@@ -1029,14 +1029,28 @@ def _aligned_tables(lines, body, hrules=()):
             # (each piece within one column: a line of running text crosses the columns)
             return len(r["cells"]) <= 2 and r["rect"].y0 - above["rect"].y1 < body * 0.6 and \
                 all(sum(1 for a, b in cols if _ov(c[0], c[2], a, b) > 0) == 1 for c in r["cells"])
+        since_rule = 1
+
+        def rule_between(a, b):
+            gx0 = min(c[0] for c in a["cells"]) if a["cells"] else a["rect"].x0
+            w = max(x1 for _, x1 in cols) - min(x0 for x0, _ in cols)
+            return any(a["rect"].y1 - 2 <= h.y0 <= b["rect"].y0 + 2 and h.width >= 0.6 * w and h.x0 < gx0 + w
+                       for h in hrules)
         while j < len(rows):
             r = rows[j]
             if r["rect"].y0 - group[-1]["rect"].y1 >= body * 1.5:
                 break
+            if rule_between(group[-1], r):
+                # a rule across the table after several rows is its bottom rule (a footnote follows), not the
+                # header's underline
+                if since_rule >= 4:
+                    break
+                since_rule = 0
             if prose(r) and not wrapped(r, rows[j - 1]):
                 break
             if full(r):
                 group.append(r)
+                since_rule += 1
                 cols = _merge_iv(cols + [(c[0], c[2]) for c in r["cells"]])
                 j += 1
                 continue
@@ -1085,9 +1099,10 @@ def _aligned_tables(lines, body, hrules=()):
         # look like a column of its own: one cell, inside the span of the column beside it -> that column
         for k in range(ncol - 1, 0, -1):
             filled = [ri for ri, r in enumerate(body_rows) if r[k]]
-            if len(filled) == 1 and len(body_rows) >= 3 and not body_rows[filled[0]][k - 1] and \
+            if len(filled) <= 1 and len(body_rows) >= 3 and not (filled and body_rows[filled[0]][k - 1]) and \
                     ext[k - 1][0] <= (cols[k][0] + cols[k][1]) / 2 <= ext[k - 1][1]:
-                body_rows[filled[0]][k - 1] = body_rows[filled[0]][k]
+                if filled:
+                    body_rows[filled[0]][k - 1] = body_rows[filled[0]][k]
                 for r in body_rows:
                     del r[k]
                 cols[k - 1] = [cols[k - 1][0], max(cols[k - 1][1], cols[k][1])]
@@ -1210,7 +1225,7 @@ def _header_spans(hrows, cols, hrules=()):
     """Header rows -> [[(text, first_col, colspan), ...], ...], wrapped rows merged."""
     ncol = len(cols)
     centers = [(a + b) / 2 for a, b in cols]
-    out = []
+    out, inside = [], set()                              # (header row, column) of labels inside one column
     for ri, r in enumerate(hrows):
         cells = r["cells"]
         row = []
@@ -1223,7 +1238,12 @@ def _header_spans(hrows, cols, hrules=()):
                          and h.width < 0.9 * (cols[-1][1] - cols[0][0])), None)
             if rule is not None:
                 cov = [k for k in range(ncol) if rule.x0 - 3 <= centers[k] <= rule.x1 + 3] or cov
+            elif lower_has_more and len(cells) > 1 and (len(cov) == 1 and cols[cov[0]][0] - 4 <= x0
+                                                         and x1 <= cols[cov[0]][1] + 4):
+                inside.add((ri, cov[0]))
             elif lower_has_more and len(cells) > 1:
+                # (a label sitting inside one column is the top line of that column's own header, "Accuracy"
+                # over "(%)", not a label for a group of columns)
                 # group label: take the columns nearer to it than to its neighbouring labels
                 mids = [(c[0] + c[2]) / 2 for c in cells]
                 me = mids[ci]
@@ -1257,10 +1277,10 @@ def _header_spans(hrows, cols, hrules=()):
         row = sorted(byk.values(), key=lambda v: v[1])
         out.append(row)
     # group-label rows: a label reaches to where the next label starts
-    for row in out:
+    for ri, row in enumerate(out):
         if len(row) < ncol and len(row) > 1:
             for a, b2 in zip(row, row[1:]):
-                if a[1] + a[2] < b2[1]:
+                if a[1] + a[2] < b2[1] and (ri, a[1]) not in inside:
                     a[2] = b2[1] - a[1]
     merged = []
     for row in out:
@@ -2136,6 +2156,9 @@ def _find_equations(page, lines, body):
     for N in nums:
         if one_col:
             band = bands.get(id(N))
+            # the end of a sentence set beside the formula's first line is prose, not part of it
+            band = [L for L in band or [] if not (PROSE_RUN.search(_clean(L["text"]))
+                                                  and not (L["bbox"].y0 < N["bbox"].y1 and L["bbox"].y1 > N["bbox"].y0))]
             if not band:
                 continue
             rect = pymupdf.Rect(N["bbox"])
