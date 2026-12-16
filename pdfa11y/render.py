@@ -337,7 +337,10 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 orig_t = re.sub(r"\s+– page (\d+)$", r" \1", it)
                 orig = f' data-a11y-original="{html.escape(orig_t)}"' if label != orig_t else ""
                 extra = {}
-                text = _toc_math(label, heading_html.get(target), getattr(doc, "math", None), extra)
+                # in the PDF the entry stays as printed: a Formula tag inside a Link tag is a nested link element,
+                # which LMS checkers report as a reading-order problem (the heading it links to has the Formula)
+                text = (html.escape(label) if for_pdf and target else
+                        _toc_math(label, heading_html.get(target), getattr(doc, "math", None), extra))
                 if extra:
                     from .math_reader import render_inline
                     text = render_inline(text, {**doc.math, **extra}, for_pdf)
