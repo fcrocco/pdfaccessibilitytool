@@ -53,22 +53,12 @@
 {% else %}
 {% if notice %}<p class="panel" role="status">{{ notice }}</p>{% endif %}
 <p class="summary-line">{{ math.counts.used }} formula{{ '' if math.counts.used == 1 else 's' }} read as math; {{ math.counts.not_matched + math.counts.not_converted + (math.counts.kept_as_text or 0) }} left as styled text.</p>
-<p>Checking is optional. Every formula was compared with the page, character by character, and is used only when its characters are exactly the ones printed. A few things can't be compared that way, so those formulas are listed first. For each one, choose <strong>Approve</strong> or <strong>Leave as Text</strong>. Leaving one as text gives readers the printed characters, just as before.</p>
+<p>Checking is optional. Every formula was compared with the page, character by character, and is used only when its characters are exactly the ones printed. The formulas that didn't match are listed first: readers get them as printed, and if you know LaTeX you can correct one with <strong>Edit</strong>. Next come the formulas with things that can't be compared that way. For each of those, choose <strong>Approve</strong> or <strong>Leave as Text</strong>. Leaving one as text gives readers the printed characters, just as before.</p>
 
 <form method="post" action="/jobs/{{ job.id }}/formulas" novalidate>
   {{ csrf_field(csrf) }}
   <input type="hidden" name="start" value="{{ start }}">
   {{ rebuild_panel() }}
-  {% if start == 0 %}
-  <h2 id="worth">Worth a Look ({{ flagged | length }})</h2>
-  {% for f in flagged %}{{ formula_row(f, 'w' ~ loop.index0, true) }}{% else %}<p>None left to look at.</p>{% endfor %}
-  {% endif %}
-  {% if total %}<h2>Other Formulas ({{ start + 1 }} to {{ start + page_rows | length }} of {{ total }})</h2>{% endif %}
-  {% for f in page_rows %}{{ formula_row(f, 'o' ~ loop.index0, false) }}{% endfor %}
-  {% if total > per_page %}<nav aria-label="More formulas" class="pager">
-    {% if start > 0 %}<a href="/jobs/{{ job.id }}/formulas?start={{ [start - per_page, 0] | max }}">Previous {{ per_page }}</a>{% endif %}
-    {% if start + per_page < total %}<a href="/jobs/{{ job.id }}/formulas?start={{ start + per_page }}">Next {{ per_page }}</a>{% endif %}
-  </nav>{% endif %}
   {% if start == 0 and unmatched %}
   <h2>Left as Styled Text ({{ unmatched | length }})</h2>
   <p>Readers get these as printed. Most didn't match the printed characters, often because the model misread an accent or a letter style.</p>
@@ -90,6 +80,16 @@
   </fieldset>
   {% endfor %}
   {% endif %}
+  {% if start == 0 %}
+  <h2 id="worth">Worth a Look ({{ flagged | length }})</h2>
+  {% for f in flagged %}{{ formula_row(f, 'w' ~ loop.index0, true) }}{% else %}<p>None left to look at.</p>{% endfor %}
+  {% endif %}
+  {% if total %}<h2>Other Formulas ({{ start + 1 }} to {{ start + page_rows | length }} of {{ total }})</h2>{% endif %}
+  {% for f in page_rows %}{{ formula_row(f, 'o' ~ loop.index0, false) }}{% endfor %}
+  {% if total > per_page %}<nav aria-label="More formulas" class="pager">
+    {% if start > 0 %}<a href="/jobs/{{ job.id }}/formulas?start={{ [start - per_page, 0] | max }}">Previous {{ per_page }}</a>{% endif %}
+    {% if start + per_page < total %}<a href="/jobs/{{ job.id }}/formulas?start={{ start + per_page }}">Next {{ per_page }}</a>{% endif %}
+  </nav>{% endif %}
   {{ rebuild_panel() }}
 </form>
 {% endif %}

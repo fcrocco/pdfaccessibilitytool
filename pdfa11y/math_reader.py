@@ -9,7 +9,8 @@ misreading. The structure (what is a fraction, a subscript, a square root) and t
 LaTeX; the characters come from the PDF.
 
 Switched on by the admin (it is off by default). Settings, from the environment:
-  MATH_READER          "none" (default) or "marker"
+  MATH_READER          "none" (default), "marker" (Marker, plus arXiv when MATH_ARXIV is on), or "arxiv" (the
+                       article's own LaTeX from arXiv only, no Marker)
   MATH_READER_CMD      the marker_single program in its own Python environment
   MATH_READER_ARGS     extra arguments for it (e.g. the Apple-chip settings), split like a shell line
   MATH_READER_PAGES    "all" to read every page, not only the pages with math fonts or symbols
@@ -31,8 +32,17 @@ PLACEHOLDER = "\x00MATH:{}\x00"
 PLACEHOLDER_RE = re.compile(r"\x00MATH:(\d+)\x00")
 
 
-def enabled() -> bool:
+def marker_on() -> bool:
+    """Marker reads the pages."""
     return os.environ.get("MATH_READER", "none").strip().lower() == "marker"
+
+
+def enabled() -> bool:
+    """Formulas are read at all: by Marker, or from the article's LaTeX on arXiv alone."""
+    if marker_on():
+        return True
+    from . import arxiv_source
+    return os.environ.get("MATH_READER", "none").strip().lower() == "arxiv" and arxiv_source.enabled()
 
 
 # ---------------------------------------------------------------- characters

@@ -257,14 +257,22 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
         for el in soup.select("[data-a11y-original]"):
             orig = _norm(el["data-a11y-original"])
             shown = _norm(el.get_text(" "))
-            if el.find_parent("nav", class_="toc") and el.name in ("a", "span"):
+            is_math = "imath" in (el.get("class") or []) and el.find("math")
+            if el.find_parent("nav", class_="toc") and el.name in ("a", "span") and not is_math:
+                if el.select("[data-a11y-original]"):
+                    # a formula inside the entry (checked on its own below) counts as its printed text
+                    import copy
+                    c = copy.copy(el)
+                    for inner in c.select("[data-a11y-original]"):
+                        inner.replace_with(inner["data-a11y-original"])
+                    shown = _norm(c.get_text())
                 if shown and orig.startswith(shown):          # same entry, only the page number dropped
                     counts["contents_links"] += 1
                 else:
                     violation("contents entry renamed", el)
             elif el.name == "a" and el.get("href") and re.match(r"(https?://|www\.)", orig, re.I):
                 counts["link_text"] += 1
-            elif "imath" in (el.get("class") or []) and el.find("math"):
+            elif is_math:
                 # an inline formula read as math: its MathML must show exactly the printed characters
                 if _math_shows_printed(el.find("math"), el["data-a11y-original"]):
                     counts["inline_math"] += 1

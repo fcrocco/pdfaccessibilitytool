@@ -474,3 +474,22 @@ def test_pages_with_math_skip_bullets_and_lone_arrows(tmp_path):
     path = str(tmp_path / "m.pdf")
     d.save(path)
     assert mr.pages_with_math(path) == [3]
+
+
+def test_arxiv_alone_without_marker(tmp_path, monkeypatch):
+    """The admin can tick arXiv without Marker: the article's LaTeX is looked up, and Marker never runs."""
+    from pdfa11y import arxiv_source, pipeline
+    pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
+    monkeypatch.setenv("MATH_READER", "arxiv")
+    monkeypatch.setenv("MATH_ARXIV", "1")
+    monkeypatch.setenv("MATH_READER_CMD", "/bin/false")
+    monkeypatch.setenv("MATH_READER_PAGES", "all")
+    looked = []
+    monkeypatch.setattr(arxiv_source, "read", lambda front, log: looked.append(1) or log.append({"arxiv_lookup": "none"}))
+    assert mr.enabled() and not mr.marker_on()
+    h = pipeline.start_math_reading(pdf, str(tmp_path / "o"), None, False)
+    h["thread"].join()
+    assert looked and h["arxiv"] == {"id": ""} and not h["pages"] and not h["log"]
+    # with arXiv unticked too, nothing is read
+    monkeypatch.setenv("MATH_ARXIV", "0")
+    assert not mr.enabled() and pipeline.start_math_reading(pdf, str(tmp_path / "o2"), None, False) is None

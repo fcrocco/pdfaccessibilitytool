@@ -1042,8 +1042,17 @@ def _aligned_tables(lines, body, hrules=()):
                        for h in hrules)
         while j < len(rows):
             r = rows[j]
-            if r["rect"].y0 - group[-1]["rect"].y1 >= body * 1.5:
-                break
+            gap = r["rect"].y0 - group[-1]["rect"].y1
+            if gap >= body * 1.5:
+                # a wider gap before full rows still inside the table's rules ("No. of states", "T", "N x T" under
+                # the estimates): the table's bottom rule is still to come
+                w = max(x1 for _, x1 in cols) - min(x0 for x0, _ in cols)
+                # (also the gap under the header's underline, when the bottom rule is still below)
+                inside = gap < body * 3.5 and full(r) and any(
+                    h.y0 > r["rect"].y1 and h.width >= 0.6 * w and h.x0 < r["rect"].x1 and h.x1 > r["rect"].x0
+                    for h in hrules)
+                if not inside:
+                    break
             if rule_between(group[-1], r):
                 # a rule across the table after several rows is its bottom rule (a footnote follows), not the
                 # header's underline
@@ -1563,7 +1572,9 @@ def _strip_controls(blocks):
             b.header_spans = fix(b.header_spans)
         if getattr(b, "caption_html", None):
             b.caption_html = sub(b.caption_html)
-    return blocks
+    # a line that held only such codes (pieces of a drawn sum or bracket) leaves an empty paragraph: dropped
+    return [b for b in blocks if not (b.kind == "para" and not (b.text or "").strip()
+                                      and not re.sub(r"<[^>]+>", "", b.html or "").strip() and "<img" not in (b.html or ""))]
 
 
 def _by_page(entries):

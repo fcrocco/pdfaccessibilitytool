@@ -66,7 +66,9 @@ under the PDF's fingerprint in `MATH_CACHE_DIR` (`math_reader.fingerprint`, `cac
 upload of the same file doesn't run the program again. The program starts at the beginning of `remediate`
 (`start_math_reading`, in a background thread; the pages with math and the fingerprint are found first, in the
 main thread) and runs alongside extraction, alt text, and the rest; `read_math` waits for it before placing the
-formulas. `MATH_READER_PARALLEL=0` runs it in turn instead. The web app starts each job in its own process group,
+formulas. `MATH_READER_PARALLEL=0` runs it in turn instead. `MATH_READER=arxiv` skips Marker and uses only the article's
+LaTeX from arXiv (the admin's two Math Equations tick boxes map to `MATH_READER` and `MATH_ARXIV`); that reading
+isn't saved in the cache, since it takes seconds. The web app starts each job in its own process group,
 so a stopped job also ends the math reader. Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
 
 **Numbered display equations** (`apply_display`): Marker's `$$...$$` formulas carry their number ("(2.8)" or
