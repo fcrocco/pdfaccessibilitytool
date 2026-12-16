@@ -1021,3 +1021,37 @@ def test_footnotes_under_a_rule_are_separate_and_the_paragraph_continues(tmp_pat
     assert len(notes) == 2 and notes[1].endswith("Ibid., pp. 12-14.")
     assert re.search(r"cut by\s+the page break", re.sub(r"<[^>]+>", "", h))
     assert h.index("and it ends at last.") < h.index('<p class="footnote">')
+
+
+def test_note_cut_at_the_page_foot_goes_on_in_the_next_notes_not_the_text(tmp_path):
+    """A note cut off at the bottom of a page continues at the top of the next page's notes, never in the next
+    page's body text; the body text cut by the same page break joins its own paragraph."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    for pg in range(2):
+        p = d.new_page(width=420, height=640)
+        y = 60
+        first = "for hunting and more words about the court" if pg else "Royal visits to London were planned"
+        p.insert_text((54 if pg else 66, y), first, fontsize=10)
+        for k in range(12):
+            y += 13
+            p.insert_text((54, y), f"line {k} on page {pg + 1} of the long paragraph about the visits", fontsize=10)
+        y += 13
+        p.insert_text((54, y), "and this sentence is cut at the foot of" if not pg else "and it ends at last.", fontsize=10)
+        p.draw_line((54, 520), (114, 520), width=0.5)
+        if not pg:
+            p.insert_text((63, 532), "5", fontsize=5.3)
+            p.insert_text((66, 532), "See the report on royal visits, London, 1881, and the letters of", fontsize=8)
+        else:
+            p.insert_text((54, 532), "Martin Geyer, eds, on the royal nation.", fontsize=8)
+            p.insert_text((63, 544), "6", fontsize=5.3)
+            p.insert_text((66, 544), "Ibid., pp. 12-14.", fontsize=8)
+    path = str(tmp_path / "fn2.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="fn2", ai=False)
+    assert r["content_check"]["identical"]
+    h = open(r["outputs"]["html"]).read()
+    notes = [re.sub(r"<[^>]+>", "", n) for n in re.findall(r'<p class="footnote">(.*?)</p>', h)]
+    assert len(notes) == 2 and "letters of Martin Geyer" in notes[0] and "hunting" not in notes[0]
+    assert re.search(r"cut at the foot of\s+for hunting", re.sub(r"<[^>]+>", "", h))

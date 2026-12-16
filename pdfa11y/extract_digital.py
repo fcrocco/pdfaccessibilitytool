@@ -896,7 +896,18 @@ def _merge_continued(blocks):
     stay apart around it rather than the equation moving after the whole paragraph."""
     out = []
     for b in blocks:
-        prev = next((x for x in reversed(out) if x.kind not in ("figure", "aside")), None)
+        if getattr(b, "footnote", False):
+            # a note cut off at the foot of a page goes on at the top of the next page's notes (no number)
+            prev = next((x for x in reversed(out) if getattr(x, "footnote", False)), None)
+            if prev is not None and not getattr(b, "note_start", True) and b.page == prev.page + 1:
+                prev.text = prev.text.rstrip() + " " + b.text
+                prev.html = (prev.html or "").rstrip() + " " + (b.html or "")
+                continue
+            out.append(b)
+            continue
+        # footnotes printed between the two halves of a paragraph stay after it: the text joins across them
+        prev = next((x for x in reversed(out) if x.kind not in ("figure", "aside")
+                     and not getattr(x, "footnote", False)), None)
         if (b.kind == "para" and prev is not None and prev.kind == "para" and b.text[:1].islower()
                 and not re.search(r"[.!?:;]$", prev.text.rstrip()) and b.page - prev.page <= 1
                 and not getattr(prev, "allbold", False)):
