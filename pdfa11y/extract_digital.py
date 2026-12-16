@@ -1521,8 +1521,10 @@ def _span_groups(L, body):
             continue
         bb = pymupdf.Rect(sp["bbox"])
         if groups and bb.x0 - groups[-1][0].x1 < 1.5 * body:
+            gap = bb.x0 - groups[-1][0].x1 > 0.15 * body and not groups[-1][1].endswith(" ") \
+                and not sp["text"].startswith(" ")
             groups[-1][0] |= bb
-            groups[-1][1] += sp["text"]
+            groups[-1][1] += (" " if gap else "") + sp["text"]
         else:
             groups.append([bb, sp["text"]])
     return [(bb, _clean(t).strip()) for bb, t in groups if _clean(t).strip(" _.")]
@@ -1658,10 +1660,19 @@ def _place_form_fields(doc, blocks, page_lines, body) -> int:
                 # row); a bare "Yes"/"No" also takes the question printed left of the row's boxes
                 right = _label_right(lines, r, body, widgets)
                 if right and len(right) <= 12:
-                    ticks = [o.rect for o in widgets if o.rect.width <= 16 and o.rect.height <= 16
-                             and min(o.rect.y1, r.y1) - max(o.rect.y0, r.y0) > 0.3 * r.height]
-                    q = _label_left(lines, pymupdf.Rect(min(t.x0 for t in ticks), r.y0, r.x1, r.y1), body, widgets,
-                                    reach=60)
+                    # the question before this cluster of boxes ("You [] Yes [] No   Spouse [] Yes [] No")
+                    ticks = sorted((o.rect for o in widgets if o.rect.width <= 16 and o.rect.height <= 16
+                                    and o.rect.x1 <= r.x0 + 1 and min(o.rect.y1, r.y1) - max(o.rect.y0, r.y0) > 0.3 * r.height),
+                                   key=lambda t: -t.x0)
+                    x0 = r.x0
+                    for t in ticks:
+                        between = [wb[4] for wb in page.get_text("words")
+                                   if wb[0] >= t.x1 - 1 and wb[2] <= x0 + 1 and min(wb[3], r.y1) - max(wb[1], r.y0) > 0]
+                        if any(not re.fullmatch(r"(?i)yes|no|y|n|true|false", wd.strip(".:")) for wd in between):
+                            break                         # words other than a box's own Yes/No: another question
+                        x0 = t.x0
+                    q = _label_left(lines, pymupdf.Rect(x0, r.y0, r.x1, r.y1), body, widgets, reach=60)
+                    q = re.sub(r"[\s:]+$", "", q)
                     right = f"{q}: {right}" if q else right
                 label = right or _label_left(lines, r, body, widgets)
             else:

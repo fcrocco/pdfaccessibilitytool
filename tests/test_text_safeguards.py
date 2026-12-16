@@ -1156,6 +1156,11 @@ def test_form_row_labels_are_cut_to_each_box(tmp_path):
     p.insert_text((452, 170), "No", fontsize=9)
     p.draw_rect(pymupdf.Rect(40, 192, 48, 200), width=0.5)
     p.insert_text((52, 200), "Single", fontsize=9)
+    p.insert_text((40, 230), "You:", fontsize=9)
+    p.insert_text((300, 230), "Spouse:", fontsize=9)
+    for x in (100, 140, 360, 400):
+        p.draw_rect(pymupdf.Rect(x, 222, x + 8, 230), width=0.5)
+        p.insert_text((x + 12, 230), "Yes" if x in (100, 360) else "No", fontsize=9)
     def add(kind, name, rect):
         w = pymupdf.Widget()
         w.field_type, w.field_name, w.rect = kind, name, pymupdf.Rect(rect)
@@ -1165,6 +1170,8 @@ def test_form_row_labels_are_cut_to_each_box(tmp_path):
     add(pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "c1_1", (400, 162, 408, 170))
     add(pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "c1_2", (440, 162, 448, 170))
     add(pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "topmostSubform[0].Page1[0].c1_3[0]", (40, 192, 48, 200))
+    for i, x in enumerate((100, 140, 360, 400)):
+        add(pymupdf.PDF_WIDGET_TYPE_CHECKBOX, f"c1_{4 + i}", (x, 222, x + 8, 230))
     path = str(tmp_path / "rowform.pdf")
     d.save(path)
     r = remediate(path, str(tmp_path / "out"), name="rowform", ai=False)
@@ -1172,4 +1179,5 @@ def test_form_row_labels_are_cut_to_each_box(tmp_path):
     h = open(r["outputs"]["html"]).read()
     labels = re.findall(r'<div class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
     assert labels == ["Your first name and middle initial", "Last name", "Did you receive a digital asset?: Yes",
-                      "Did you receive a digital asset?: No", "Single"]
+                      "Did you receive a digital asset?: No", "Single", "You: Yes", "You: No", "Spouse: Yes",
+                      "Spouse: No"]
