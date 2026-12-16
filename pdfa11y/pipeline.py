@@ -504,7 +504,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "name": name, "source": os.path.basename(src), "title": doc.title, "kind": doc.source_kind,
         "before": before, "after_pdf": after, "axe": axe, "pdf_structure": struct, "fidelity": fid,
         "ocr_before": before["info"].get("word_validity"), "ocr_after": ocr_after,
-        "form_fields": dict(form_fields(src), kept=sum(len(getattr(b, "fields", None) or []) for b in doc.blocks)),
+        "form_fields": dict(form_fields(src), kept=len(getattr(doc, "form_fields", None) or [])),
         "notes": doc.notes, "alts": {k: {kk: vv for kk, vv in v.items()} for k, v in alts.items()},
         "alt_kinds": kinds, "contexts": contexts,
         "low_conf_words": getattr(doc, "low_conf_words", [])[:80],

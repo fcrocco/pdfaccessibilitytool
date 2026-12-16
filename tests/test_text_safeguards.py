@@ -1130,9 +1130,9 @@ def test_printed_form_boxes_stay_fillable_and_are_named_by_their_question(tmp_pa
     assert r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
     assert r["form_fields"]["count"] == 5 and r["form_fields"]["kept"] == 3
     h = open(r["outputs"]["html"]).read()
-    labels = re.findall(r'<div class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
+    labels = re.findall(r'<(?:div|span) class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
     assert labels == ["Make a note of the journal entry number", "Your name", "I finished the task"]
-    assert h.index("journal entry number:</p>") < h.index('aria-label="Make a note')
+    assert re.search(r'journal entry number:<span class="form-field"><input[^>]*aria-label="Make a note', h)
     with pikepdf.open(r["outputs"]["pdf"]) as pdf:
         tus = [str(a.get("/TU")) for pg in pdf.pages for a in pg.get("/Annots", []) if a.get("/Subtype") == "/Widget"]
         assert tus == labels
@@ -1177,7 +1177,7 @@ def test_form_row_labels_are_cut_to_each_box(tmp_path):
     r = remediate(path, str(tmp_path / "out"), name="rowform", ai=False)
     assert r["content_check"]["identical"]
     h = open(r["outputs"]["html"]).read()
-    labels = re.findall(r'<div class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
+    labels = re.findall(r'<(?:div|span) class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
     assert labels == ["Your first name and middle initial", "Last name", "Did you receive a digital asset?: Yes",
                       "Did you receive a digital asset?: No", "Single", "You: Yes", "You: No", "Spouse: Yes",
                       "Spouse: No"]
