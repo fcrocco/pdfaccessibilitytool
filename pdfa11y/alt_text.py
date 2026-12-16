@@ -37,6 +37,9 @@ CTX_MAX = 1200     # caption, nearby text and words read from the image
 MAX_TOKENS = {"icon": 100, "figure": 800, "equation": 800}
 
 
+PROMPT_VERSION = 1      # change when the prompts change, so earlier drafts are not reused
+
+
 def _max_tokens(kind):
     try:
         return int(os.environ["ALT_MAX_TOKENS"])
@@ -194,13 +197,23 @@ def load_sidecar(path):
     return {}
 
 
+def _reuse_key(png: bytes, kind, context: str, model: str) -> str:
+    import hashlib
+    h = hashlib.sha256(png or b"")
+    h.update(json.dumps([kind or "figure", context or "", model or "", PROMPT_VERSION]).encode())
+    return h.hexdigest()
+
+
 def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None, kinds: dict | None = None,
-            provider=None, ai_log: list | None = None):
+            provider=None, ai_log: list | None = None, reuse: dict | None = None, icon_text: dict | None = None):
     """images: key -> png bytes. Returns key -> {"alt", "decorative", "source", "needs_review"}.
 
     provider: an object from pdfa11y.providers (or None for no AI). Every request sent to it is
     recorded in ai_log (what was sent, never the reply's content), so a reviewer can see exactly what
     left the server for each document.
+    reuse: earlier drafts for the same PDF (picture + kind + context + model -> draft). A picture found there
+    is not sent again; the log records the reuse. New drafts are added to it.
+    icon_text: tiny icons whose printed words were read (key -> words): named by those words, not sent to AI.
     """
     contexts, kinds = contexts or {}, kinds or {}
     side = load_sidecar(sidecar_path)
@@ -221,8 +234,23 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                 out[key]["approved"] = True
             _enforce_length(out[key], kinds.get(key))
             continue
+        if provider is not None and getattr(provider, "name", "none") != "none" and (icon_text or {}).get(key):
+            # a small button or label: its own printed words name it ("Post", "Go"); a person checks it
+            out[key] = {"alt": icon_text[key], "decorative": False, "source": "icon-text", "needs_review": True}
+            continue
         if provider is not None and getattr(provider, "name", "none") != "none":
             kind = kinds.get(key)
+            rk = _reuse_key(png, kind, contexts.get(key, "")[:CTX_MAX], getattr(provider, "model", ""))
+            if reuse is not None and rk in reuse:
+                if ai_log is not None:
+                    import datetime
+                    ai_log.append({"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                                   "provider": provider.name, "model": getattr(provider, "model", ""),
+                                   "image_key": key, "kind": kind or "figure", "reused": True,
+                                   "image_bytes": 0, "context_sent": "",
+                                   "note": "Draft reused from an earlier upload of the same PDF; nothing was sent."})
+                out[key] = {**reuse[rk], "source": "ai-draft", "needs_review": True}
+                continue
             prompt = (PROMPT_ICON if kind == "icon" else PROMPT_EQUATION if kind == "equation" else PROMPT_FIGURE
                       ).format(ctx=contexts.get(key, "")[:CTX_MAX])
             if ai_log is not None:
@@ -242,6 +270,8 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                     ai_log[-1]["note"] = note
                 out[key] = {**entry, "source": "ai-draft", "needs_review": True}
                 _enforce_length(out[key], kind)
+                if reuse is not None:
+                    reuse[rk] = {k: v for k, v in out[key].items() if k not in ("source", "needs_review")}
                 continue
             except Exception as e:  # network/API failure, cut-off or unreadable reply -> placeholder
                 if ai_log is not None:

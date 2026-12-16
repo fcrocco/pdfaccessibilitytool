@@ -490,7 +490,7 @@ async def review_save(request: Request, job_id: str):
         if approved and not v["decorative"] and not v["alt"]:
             errors.append((f"alt_{i}", f"Image {i + 1}: write alt text or mark it decorative before approving it."))
             approved = False
-        if approved and v.get("source") in ("ai-draft", "missing", ""):
+        if approved and v.get("source") in ("ai-draft", "icon-text", "missing", ""):
             v["source"] = "reviewer"
         v["approved"] = approved
     # OCR corrections: suspects list + free-form rows
@@ -701,7 +701,7 @@ def approve_all_do(request: Request, job_id: str, csrf: str = Form("")):
     for w in will:
         v = review["alts"][w["key"]]
         v["approved"] = True
-        if v.get("source") in ("ai-draft", "missing", ""):
+        if v.get("source") in ("ai-draft", "icon-text", "missing", ""):
             v["source"] = "reviewer"
     jobs.save_review(job_id, review)
     if will:

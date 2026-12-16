@@ -1,0 +1,72 @@
+"""Speed: AI alt-text drafts are reused for the same PDF, and tiny text icons are named by their own words."""
+import json
+
+
+class Counting:
+    name = "local"
+    model = "test-model"
+
+    def __init__(self):
+        self.calls = 0
+
+    def describe(self, png, prompt, max_tokens=300):
+        self.calls += 1
+        return json.dumps({"alt": "A bar chart of sales by month", "decorative": False})
+
+
+def test_same_picture_is_not_sent_twice_for_the_same_pdf():
+    from pdfa11y.alt_text import resolve
+    p, reuse = Counting(), {}
+    imgs = {"a": b"png-a", "b": b"png-b"}
+    ctx = {"a": "Caption: Sales", "b": "Caption: Costs"}
+    log1 = []
+    first = resolve(imgs, None, ctx, {}, provider=p, ai_log=log1, reuse=reuse)
+    assert p.calls == 2 and len(reuse) == 2 and first["a"]["source"] == "ai-draft"
+    log2 = []
+    second = resolve(imgs, None, ctx, {}, provider=p, ai_log=log2, reuse=reuse)
+    assert p.calls == 2                                   # nothing sent the second time
+    assert second["a"]["alt"] == first["a"]["alt"] and second["a"]["needs_review"]
+    assert all(e.get("reused") for e in log2)
+    # a different context (the picture moved) is a new request
+    resolve({"a": b"png-a"}, None, {"a": "Caption: Other"}, {}, provider=p, ai_log=[], reuse=reuse)
+    assert p.calls == 3
+
+
+def test_icons_with_printed_words_skip_the_ai():
+    from pdfa11y.alt_text import resolve
+    p = Counting()
+    out = resolve({"i1": b"x", "i2": b"y"}, None, {}, {"i1": "icon", "i2": "icon"}, provider=p, ai_log=[],
+                  icon_text={"i1": "Post"})
+    assert out["i1"] == {"alt": "Post", "decorative": False, "source": "icon-text", "needs_review": True}
+    assert p.calls == 1                                   # only the icon without words went to the AI
+
+
+def test_icon_words_reads_a_button_label():
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+    from pdfa11y.pipeline import icon_words
+    im = Image.new("L", (60, 20), 255)
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", 13)
+    except OSError:
+        font = ImageFont.load_default()
+    ImageDraw.Draw(im).text((6, 2), "Post", fill=0, font=font)
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    assert icon_words(b.getvalue()) == "Post"
+    blank = io.BytesIO()
+    Image.new("L", (20, 20), 255).save(blank, "PNG")
+    assert icon_words(blank.getvalue()) == ""
+
+
+def test_alt_cache_round_trip(tmp_path, monkeypatch):
+    from pdfa11y.pipeline import alt_cache_get, alt_cache_put
+    src = tmp_path / "a.pdf"
+    src.write_bytes(b"%PDF-1.4 test")
+    monkeypatch.setenv("ALT_CACHE_DIR", str(tmp_path / "cache"))
+    fp, drafts = alt_cache_get(str(src))
+    assert drafts == {}
+    alt_cache_put(fp, {"k": {"alt": "x"}})
+    assert alt_cache_get(str(src)) == (fp, {"k": {"alt": "x"}})
+    monkeypatch.delenv("ALT_CACHE_DIR")
+    assert alt_cache_get(str(src))[1] is None
