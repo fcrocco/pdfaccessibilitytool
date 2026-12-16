@@ -77,11 +77,12 @@ dl.meta dd { margin: 0; grid-column: 2; }
   .table-wrap { overflow: visible; }
   .table-wrap.keep { break-inside: avoid; }
   .table-wrap.wide { page: wide; break-before: page; break-after: page; }
-  .table-wrap.wide table { font-size: .8rem; }
-  .table-wrap.wide th, .table-wrap.wide td { padding: .25rem .3rem; }
+  .table-wrap.wide { margin: 0; }
+  .table-wrap.wide table { font-size: .75rem; line-height: 1.25; }
+  .table-wrap.wide th, .table-wrap.wide td { padding: .15rem .3rem; }
   caption { break-after: avoid; }
   @page { size: letter; margin: 0.8in 0.8in 0.9in; }
-  @page wide { size: letter landscape; margin: 0.6in 0.6in 0.7in; }
+  @page wide { size: letter landscape; margin: 0.5in 0.6in 0.6in; }
   main { max-width: none; padding: 0; }
   h2 { break-after: avoid; } h3 { break-after: avoid; }
   figure, tr { break-inside: avoid; }
