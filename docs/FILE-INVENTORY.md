@@ -2,7 +2,7 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 16, 2026. The tool's code is at PR 88.
+**Last updated:** December 16, 2026. The tool's code is at commit 811aff7 (PR 88).
 
 ## Summary
 
@@ -43,7 +43,7 @@
 |---|---|---|---|
 | webapp | 0.6 MB | The website part of the tool (pages, sign-in, and uploads) | Required |
 | pdfa11y | 0.8 MB | The engine that checks and fixes PDFs | Required |
-| .venv | 461 MB | The tool's Python add-ons (Python 3.12.16), including WeasyPrint 70.0, PyMuPDF 2.2, pdfplumber 0.11.11, pikepdf 10.18.4, FastAPI 0.165.2, and uvicorn 0.56.0 | Required |
+| .venv | 461 MB | The tool's Python add-ons (Python 3.12.16), including WeasyPrint 70.0, PyMuPDF 2.2, pdfplumber 0.11.11, pikepdf 10.18.4, cydifflib 1.2.0, FastAPI 0.165.2, and uvicorn 0.56.0 | Required |
 | tools (mostly node_modules) | 67 MB | Node helpers: the accessibility checker (axe-core, run in Chrome through playwright-core) and math speech (mathjax-full and speech-rule-engine) | Required |
 | math-reader/venv | 1.2 GB | The math reader: Marker 2.2.1 with Surya 0.24.1, Indra 1.2.0, and MLX 0.32.5 (Python 3.12.16) | Required for math reading |
 | math-reader/models/surya-ocr-2.5 | 1.3 GB | The formula reading model | Required for math reading |
@@ -70,7 +70,7 @@ The files that are kept only on this Mac (not in the code repository) are listed
 | data/math_cache | none yet | Saved formula readings, so the same PDF uploaded again isn't read twice. The tool creates it after its first math reading | Created automatically |
 | data/jobs.sqlite3.bak-pre-pr11, .bak-pre-signin, and .bak-pre-rename | 104 KB | Safety copies of the database from before past updates | Optional (safe to delete) |
 | data/ai_settings.json.bak-pre-26b | 4 KB | Safety copy of the AI settings from before the switch to gemma4:26b | Optional (safe to delete) |
-| data/run-server.sh.bak-pre-signin, .bak-pre-math, .bak-pre-move, and .bak-pre-models | 16 KB | Safety copies of the start-up script from before past changes. The newest is .bak-pre-models (December 14) | Optional (safe to delete) |
+| data/run-server.sh.bak-pre-signin, .bak-pre-math, .bak-pre-move, .bak-pre-models, and .bak-pre-parallel16 | 20 KB | Safety copies of the start-up script from before past changes. The newest is .bak-pre-parallel16 (December 15) | Optional (safe to delete) |
 
 ## Needed Outside the Tool's Folder
 
@@ -107,7 +107,7 @@ These are in the OneDrive Claude folder. The tool doesn't use them.
 | This inventory file | small | This list. A copy is also kept in the code repository (docs/) |
 | PDF Samples | 19 MB | Sample PDFs for testing changes, including the 132-page math journal article added on December 15 |
 | Fixed Versions | 30 MB | Earlier fixed sample files |
-| PAC tests | 37 MB | Results from the PAC checker tests and the math reading trials |
+| PAC tests | 448 MB | Results from the PAC checker tests and the math reading trials |
 | Speed profile 2026-12-15 | 1 MB | Speed measurements of the step after math reading |
 | Gemma speed test 2026-12-11, Alt text model test 2026-12-11, and alt-text-comparison (six folders) | 98 MB | Results from the alt text model and prompt trials |
 
