@@ -37,7 +37,7 @@ MESSAGES = {
     "retry": "The document was put back in line.",
     "deleted": "The document and all its files were deleted.",
     "ai_saved": "AI settings saved. New uploads will use them.",
-    "math_saved": "Math reading setting saved. It applies to new uploads and rebuilds whose AI switch is on.",
+    "math_saved": "Math equation settings saved. They apply to new uploads and rebuilds whose AI switch is on.",
     "folder_saved": "Folder saved.",
     "rebuilding_notice": "Saved. The document is being rebuilt with your change to the cover page; this page updates when it is done.",
     "confirmed": "Your confirmation was saved. It applies to this version of the files only.",
@@ -242,12 +242,13 @@ NOT_YOURS = ("This document belongs to another account. Only the person who uplo
 
 def ai_available() -> bool:
     """Can a document's AI switch be turned on: AI alt text is set up, or the admin turned on math reading."""
-    return ai_settings.available() or math_settings.enabled()
+    return ai_settings.available() or math_settings.any_on()
 
 
 def ai_context() -> dict:
     """What a document's AI switch does on this server, for the pages that describe it."""
-    return {"ai_available": ai_available(), "alt_available": ai_settings.available(), "math_on": math_settings.enabled(),
+    return {"ai_available": ai_available(), "alt_available": ai_settings.available(), "math_on": math_settings.any_on(),
+            "math_marker": math_settings.enabled(), "math_arxiv": math_settings.arxiv_on(),
             "ai": ai_settings.describe()}
 
 
@@ -932,11 +933,11 @@ async def settings_save(request: Request):
 
 
 @app.post("/settings/math")
-def math_settings_save(request: Request, csrf: str = Form(""), math_reading: str = Form(""),
+def math_settings_save(request: Request, csrf: str = Form(""), math_marker: str = Form(""),
                        math_arxiv: str = Form("")):
     require_ai_admin(request)
     check_csrf(request, csrf)
-    math_settings.save(math_reading == "on", math_arxiv == "on")
+    math_settings.save(math_marker == "on", math_arxiv == "on")
     return RedirectResponse("/settings?msg=math_saved", status_code=303)
 
 

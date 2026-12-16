@@ -310,21 +310,30 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     import webapp.math_settings as ms
     tok = csrf(client)
     page = client.get("/settings").text
-    assert "Math Reading" in page and "isn't installed" in page and ">off<" in page
-    assert ms.arxiv_on() and 'id="math_arxiv"' in page
+    assert "Math Equations" in page and "isn't installed" in page and ">off<" in page
+    # both switches are off on a new server, and each can be turned on alone
+    assert not ms.arxiv_on() and not ms.any_on() and 'id="math_arxiv"' in page and 'id="math_marker"' in page
+    assert ms.env_for_jobs() == {"MATH_READER": "none", "MATH_ARXIV": "0"}
+    client.post("/settings/math", data={"csrf": tok, "math_arxiv": "on"}, follow_redirects=False)
+    assert ms.env_for_jobs() == {"MATH_READER": "arxiv", "MATH_ARXIV": "1"} and "using arXiv only" in client.get("/settings").text
+    # settings saved before the two switches: "enabled" meant Marker and arXiv both on
+    ms.save(False, False)
+    import json as _json
+    _json.dump({"enabled": True}, open(ms._path(), "w"))
+    assert ms.switched_on() and ms.arxiv_on()
     prog = tmp_path / "marker_single"
     prog.write_text(f"#!{__import__('sys').executable}\n" + FAKE_MARKER)
     prog.chmod(0o755)
     monkeypatch.setenv("MATH_READER_CMD", str(prog))
     monkeypatch.setenv("MATH_READER_PAGES", "all")       # the engine runs in its own process
-    r = client.post("/settings/math", data={"csrf": tok, "math_reading": "on"}, follow_redirects=False)
-    # the arXiv lookup is on until the admin unticks it (here it is unticked: tests make no lookups)
+    r = client.post("/settings/math", data={"csrf": tok, "math_marker": "on"}, follow_redirects=False)
+    # Marker alone (arXiv unticked: tests make no lookups)
     assert r.status_code == 303 and ms.enabled() and ms.env_for_jobs() == {"MATH_READER": "marker", "MATH_ARXIV": "0"}
     assert ">on<" in client.get("/settings").text
 
     # math reading is AI: with only math reading on, the document's AI switch can be turned on, and it says so
     home = client.get("/").text
-    assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0] and "reads the formulas" in home
+    assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0] and "formulas are read as math" in home
 
     points = make_math_pdf(str(pdfdir / "points.pdf"))     # one file, uploaded several times
 

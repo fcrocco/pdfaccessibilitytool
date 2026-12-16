@@ -189,8 +189,10 @@ Even with a provider configured, AI is off for each upload unless the uploader t
 ## Math reading (optional, off by default)
 
 Reads formulas inside sentences (X_t, CP^{n+1}, k/2π) as math: MathML in the HTML and `<Formula>` tags with
-spoken text in the PDF, so a screen reader says "X sub t" instead of "X t". It runs a math-reading model on this
-server; nothing is sent anywhere.
+spoken text in the PDF, so a screen reader says "X sub t" instead of "X t". The **Math Equations** section of the
+AI settings page has two tick boxes, each usable alone: "Use the article's own LaTeX from arXiv" (fast, needs no
+install, only for articles posted on arXiv; see below) and "Use the Marker model on this computer" (any article;
+a math-reading model on this server, nothing is sent anywhere; steps 1 and 2 below).
 
 1. Install Marker in its own Python environment (it brings PyTorch and its own models, about 3 GB):
    `python3 -m venv /opt/marker && /opt/marker/bin/pip install marker-pdf`. On an Apple-chip Mac, also
@@ -200,7 +202,7 @@ server; nothing is sent anywhere.
    Above 16 there was no further gain.
 2. In `.env`: `MATH_READER_CMD=/opt/marker/bin/marker_single` (and `MATH_READER_ARGS=...` if needed). Raise
    `JOB_TIMEOUT_SECONDS` to 5400: a 130-page math article takes about 20 minutes to read on an M4 Pro.
-3. An administrator turns it on at the end of the **AI settings** page. It is AI, so it then runs only for documents
+3. An administrator ticks "Use the Marker model on this computer" under **Math Equations** on the **AI settings** page. It is AI, so it then runs only for documents
    whose uploader turns on the document's AI switch (the switch can be turned on when either AI alt text or math
    reading is set up), and each run is listed in the document's AI use log.
 
@@ -211,10 +213,12 @@ than the original. Speech comes from MathJax and Speech Rule Engine (`tools/math
 `tools/`), with fixes for math papers (Ω is "Omega", not "ohms"; ∧ is "wedge", not "and").
 
 The article's own LaTeX from arXiv: when an article is also posted on arXiv, the tool reads the formulas from the
-authors' LaTeX first and uses Marker only for what that doesn't cover. This needs outbound HTTPS to `arxiv.org` and
+authors' LaTeX first and uses Marker (when ticked) only for what that doesn't cover. With Marker unticked, articles
+not on arXiv get no math reading. This needs outbound HTTPS to `arxiv.org` and
 `export.arxiv.org` (for the title search). Only the article's title or its printed arXiv number is sent, never
-the document. The administrator can untick "Use the article's own LaTeX from arXiv" on the AI settings page
-(`MATH_ARXIV=0` turns it off for the engine run from the command line).
+the document. Like Marker, it runs only for documents whose AI switch is on, and each lookup is
+listed in the document's AI use log. For the engine run from the command line, `MATH_READER=marker` runs Marker
+(plus arXiv unless `MATH_ARXIV=0`) and `MATH_READER=arxiv` uses arXiv alone.
 
 Saved readings: each reading is kept in `DATA_DIR/math_cache/`, named by a fingerprint (SHA-256) of the PDF's
 bytes, the pages read, and the program's settings. Another upload of the exact same PDF reuses it, so a long math

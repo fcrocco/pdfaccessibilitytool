@@ -43,10 +43,12 @@ save partway through and come back.
 
 ### Formulas (when math reading is on)
 
-If your administrator has turned on math reading and you turn on the document's AI switch, formulas inside
+If your administrator has turned on math reading (from the article's own LaTeX on arXiv, the Marker model on the
+server, or both) and you turn on the document's AI switch, formulas inside
 sentences become real math, so screen readers
 say "X sub t" instead of "X t". The document page then shows **Check formulas**. Checking is optional: a formula is
 used only when it matches the printed characters exactly, and the rest stay as they were. The page lists first the
+formulas that didn't match and stay as printed (if you know LaTeX, **Edit** lets you correct one). Next come the
 formulas whose letter style (script, double-struck, bold, or fraktur) or accents and fractions can't be compared
 with the page. For each of those, choose **Approve** or **Leave as Text** (no typing needed). Leaving one as
 text gives readers the printed characters, just as before. If you know LaTeX, **Edit** opens the formula's LaTeX

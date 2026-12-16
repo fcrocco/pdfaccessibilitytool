@@ -220,6 +220,16 @@ def start_math_reading(src, outdir, math_json, scanned):
         if not pages:
             return h
         h["fingerprint"] = key = math_reader.fingerprint(src, pages)
+        if not math_reader.marker_on():              # the admin turned Marker off: the article's arXiv LaTeX only
+            front = arxiv_source.prepare(src)
+
+            def arxiv_alone():
+                alog = h["arxiv_log"] = []
+                h["arxiv"] = arxiv_source.read(front, alog) or {"id": ""}
+            h["thread"] = threading.Thread(target=arxiv_alone, name="arxiv-source", daemon=True)
+            h["thread"].start()
+            h["parallel"] = True
+            return h
         saved = math_reader.cache_get(key)
         if saved:                                    # the same PDF was read before: no need to read it again
             h.update(pages=saved["pages"], reused=True, arxiv=saved.get("arxiv"))
@@ -429,7 +439,10 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         p = os.path.join(outdir, f"{name}_ai_log.json")
         log = json.load(open(p))
         r = math_info["reading"]
-        log["math_reading"] = {"model": "Marker with the Surya formula model", "where": "this server",
+        from . import math_reader
+        marker = math_reader.marker_on() or bool(math_info["reading"].get("program"))
+        log["math_reading"] = {"model": "Marker with the Surya formula model" if marker else None,
+                               "where": "this server", "marker": marker,
                                "pages": r.get("pages"), "seconds": r.get("seconds"), "this_run": r.get("this_run"),
                                "reused_saved": bool(r.get("reused")) and not r.get("this_run"),
                                "counts": math_info.get("counts"), "error": math_info.get("error")}

@@ -7,8 +7,10 @@
 <p><strong>No alt-text requests were sent to an AI model.</strong></p>
 {% endif %}
 {% for n, log in runs %}{% if log.math_reading %}{% set m = log.math_reading %}
-<p>Run {{ n }}: math reading by {{ m.model }}, on {{ m.where }}. Nothing was sent anywhere.
-{% if m.this_run %}It read the {{ m.pages }} page{{ '' if m.pages == 1 else 's' }} with math as images, in {{ m.seconds | round | int }} seconds.{% elif m.reused_saved %}This PDF had been read before, so it reused that saved reading instead of reading the pages again.{% else %}It reused the earlier reading of this document, with any formula corrections from the review.{% endif %}
+{% set ax = m.arxiv_source %}
+<p>Run {{ n }}: math reading{% if m.model %} by {{ m.model }}, on {{ m.where }}{% else %} from the article's own LaTeX on arXiv{% endif %}.{% if not ax %} Nothing was sent anywhere.{% endif %}
+{% if m.model %}{% if m.this_run %}It read the {{ m.pages }} page{{ '' if m.pages == 1 else 's' }} with math as images, in {{ m.seconds | round | int }} seconds.{% elif m.reused_saved %}This PDF had been read before, so it reused that saved reading instead of reading the pages again.{% else %}It reused the earlier reading of this document, with any formula corrections from the review.{% endif %}{% endif %}
+{% if ax %}The tool looked the article up on arXiv (arxiv.org) by its title or arXiv number. Only that was sent, never the document or its text. {% if ax.id %}It found arXiv {{ ax.id }} and read the formulas from the authors' LaTeX{% if m.model %} first; Marker filled the gaps{% endif %}.{% else %}The article wasn't found there.{% endif %}{% endif %}
 {% if m.counts %}{{ m.counts.used }} formula{{ '' if m.counts.used == 1 else 's' }} matched the printed page and became math; {{ m.counts.not_matched + m.counts.not_converted }} stayed as styled text.{% endif %}{% if m.error %} It didn't finish: {{ m.error }}{% endif %}</p>
 {% endif %}{% endfor %}
 {% for n, log in runs %}{% if log.requests %}
