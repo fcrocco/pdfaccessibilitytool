@@ -289,24 +289,49 @@ def _math_fingerprints(jdir: str) -> set:
     return out
 
 
+def alt_cache_dir() -> str:
+    """Saved AI alt-text drafts by PDF fingerprint, so an upload of the same PDF doesn't ask the AI again."""
+    return os.path.join(settings.data_dir, "alt_cache")
+
+
+def _alt_fingerprints(jdir: str) -> set:
+    """The PDF fingerprints a job's alt-text drafts were saved under (read from the top of its AI use logs)."""
+    out = set()
+    for p in glob.glob(os.path.join(jdir, "runs", "*", "*_ai_log.json")):
+        try:
+            with open(p, encoding="utf-8") as f:
+                m = re.search(r'"alt_fingerprint":\s*"([0-9a-f]{64})"', f.read(300))
+        except OSError:
+            continue
+        if m:
+            out.add(m.group(1))
+    return out
+
+
 def remove(job_id):
-    """Delete a document's files. Its saved formula reading goes too, unless another document is the same PDF."""
+    """Delete a document's files. Its saved formula reading and alt-text drafts go too, unless another document
+    is the same PDF."""
     mine = _math_fingerprints(job_dir(job_id))
+    mine_alt = _alt_fingerprints(job_dir(job_id))
     shutil.rmtree(job_dir(job_id), ignore_errors=True)
-    if mine:
+    for keys, finder, folder in ((mine, _math_fingerprints, math_cache_dir()),
+                                 (mine_alt, _alt_fingerprints, alt_cache_dir())):
+        if not keys:
+            continue
         others = set()
         for d in glob.glob(os.path.join(settings.jobs_dir, "*")):
-            others |= _math_fingerprints(d)
-        for key in mine - others:
+            others |= finder(d)
+        for key in keys - others:
             try:
-                os.remove(os.path.join(math_cache_dir(), key + ".json"))
+                os.remove(os.path.join(folder, key + ".json"))
             except OSError:
                 pass
 
 
 def prune_math_cache(cutoff: float) -> None:
-    """Saved formula readings not used since the retention cutoff are deleted, like the documents."""
-    for p in glob.glob(os.path.join(math_cache_dir(), "*.json")):
+    """Saved formula readings and alt-text drafts not used since the retention cutoff are deleted, like the
+    documents."""
+    for p in glob.glob(os.path.join(math_cache_dir(), "*.json")) + glob.glob(os.path.join(alt_cache_dir(), "*.json")):
         try:
             if os.path.getmtime(p) < cutoff:
                 os.remove(p)

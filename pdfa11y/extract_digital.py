@@ -408,9 +408,31 @@ def build_document(path: str, source_name: str) -> Document:
 
     blocks: list[Block] = []
     counters = Counter()
+    # a fillable form's boxes: each goes into the text next to its printed label (a mark in the line's html)
+    form_specs = _form_specs(doc, page_lines, body)
     for pno, page in enumerate(doc):
         H, Wp = page.rect.height, page.rect.width
-        lines = page_lines[pno]
+        page_specs = [f for f in form_specs if f["page"] == pno + 1]
+
+        def specs_in(rect, anchored=False):
+            """The page's boxes not yet placed whose middle is in rect (a table cell), or (anchored) whose label
+            words are in rect (a text line)."""
+            got = []
+            for f in page_specs:
+                if f.get("placed"):
+                    continue
+                if anchored:
+                    if f.get("anchor") and (pymupdf.Rect(f["anchor"][0]) & rect).get_area() > \
+                            0.6 * pymupdf.Rect(f["anchor"][0]).get_area():
+                        got.append(f)
+                else:
+                    fr = pymupdf.Rect(f["rect"])
+                    if rect.contains(pymupdf.Point((fr.x0 + fr.x1) / 2, (fr.y0 + fr.y1) / 2)):
+                        got.append(f)
+            for f in got:
+                f["placed"] = True
+            return got
+        lines = _join_form_rows(page_lines[pno], page_specs, body) if page_specs else page_lines[pno]
         cuts = _frame_gutters(page_frames[pno], lines, H, Wp)
         links = [(pymupdf.Rect(lk["from"]), lk["uri"]) for lk in page.get_links() if lk.get("uri")]
         hl_rects = []
@@ -432,7 +454,7 @@ def build_document(path: str, source_name: str) -> Document:
         ppage = plum.pages[pno]
         table_rects = []
         cell_rects = []                                  # where ruled-table text is actually read from
-        tables = _ruled_tables(ppage)
+        tables = _ruled_tables(ppage, boxes=bool(page_specs))
         for t in tables:
             all_rows = t.extract()
             all_cells = [[(pymupdf.Rect(c) if c else None) for c in row.cells] for row in t.rows]
@@ -446,9 +468,26 @@ def build_document(path: str, source_name: str) -> Document:
                             r |= c
                 table_rects.append(r)
                 cell_rects += [c for crow in cells for c in crow if c is not None]
-                items.append(Item("table", r, pno, {"rows": rows, "cells": cells}))
+                # a form's grid: words inside the grid's outline but in no cell ("Total" before the total's box)
+                # go into the empty place just before the row's first cell
+                row_words = {}
+                if any(r.contains(pymupdf.Point((f["rect"][0] + f["rect"][2]) / 2, (f["rect"][1] + f["rect"][3]) / 2))
+                       for f in page_specs):
+                    for ri, crow in enumerate(cells):
+                        cs = [c for c in crow if c is not None]
+                        if not cs or crow[0] is not None:
+                            continue
+                        y0, y1 = min(c.y0 for c in cs), max(c.y1 for c in cs)
+                        got = [L for L in lines if r.contains(L["bbox"]) and y0 - 1 <= (L["bbox"].y0 + L["bbox"].y1) / 2 <= y1 + 1
+                               and not any(L["bbox"].intersects(c) for c in cs)]
+                        if got:
+                            row_words[ri] = got
+                            cell_rects += [L["bbox"] for L in got]
+                items.append(Item("table", r, pno, {"rows": rows, "cells": cells, "row_words": row_words}))
         # unruled tables via column alignment
-        free = [L for L in lines if not any(L["bbox"].intersects(tr) for tr in table_rects)]
+        anchor_boxes = [pymupdf.Rect(f["anchor"][0]) for f in page_specs if f.get("anchor")]
+        free = [L for L in lines if not any(L["bbox"].intersects(tr) for tr in table_rects)
+                and not any((ab & L["bbox"]).get_area() > 0.6 * ab.get_area() for ab in anchor_boxes)]
         hrules = _join_rules([d_["rect"] for d_ in page.get_drawings() if d_["rect"].height < 1.6 and d_["rect"].width > 3])
         cols_free = defaultdict(list)
         for L in free:                                   # a table never spans a frame gutter
@@ -551,12 +590,21 @@ def build_document(path: str, source_name: str) -> Document:
                     rows, bold0 = [], None
                     for ri, crow in enumerate(it.data["cells"]):
                         hrow = [(_cell_html(lines, c, links, hl_rects) if c is not None else None) for c in crow]
+                        hrow = [(h or "") + "".join(_field_token(f) for f in specs_in(c)) if c is not None else h
+                                for h, c in zip(hrow, crow)]
+                        if ri in it.data.get("row_words", {}):
+                            k = next(i for i, c in enumerate(crow) if c is not None) - 1
+                            hrow[k] = " ".join(_line_html(L, links, hl_rects)[0] for L in it.data["row_words"][ri])
                         if not any(h for h in hrow if h):
                             continue
                         rows.append(hrow)
                         if bold0 is None:
                             bold0 = _cells_bold(lines, [c for c in crow if c is not None])
                     hdr = 1 if bold0 else 0
+                    plain = lambda h: re.sub("<[^>]+>|\ue000\\d+\ue001", "", h or "").strip()
+                    if len(rows) >= 2 and any(plain(h) for h in rows[0]) and "\ue000" not in "".join(
+                            h or "" for h in rows[0]) and all("\ue000" in "".join(h or "" for h in row) for row in rows[1:]):
+                        hdr = 1                          # a form's grid: printed headings over rows of boxes
                     blocks.append(Block("table", rows=rows, header_rows=hdr, page=pno + 1))
                     blocks[-1].html_cells = True
                     blocks[-1].y = it.bbox.y0
@@ -590,6 +638,9 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             L = it.data
             lhtml, ltext = _line_html(L, links, hl_rects)
+            here = specs_in(L["bbox"], anchored=True) if page_specs else []
+            if here:
+                lhtml = _insert_field_tokens(lhtml, here)
             lt = _clean(L["text"])
             sizes = [s["size"] for s in L["spans"] if s["text"].strip()]
             size = max(sizes) if sizes else body
@@ -658,6 +709,8 @@ def build_document(path: str, source_name: str) -> Document:
                     para = Block("listitem", text=t, html=h, page=pno + 1, ordered=bool(re.match(r"^\s*\d", L["text"])))
                 else:
                     para = Block("para", text=lt, html=lhtml, page=pno + 1)
+                    if page_specs:
+                        para.form_page = True
                     if foot:
                         para.footnote = True
                         para.note_start = id(L) in note_starts
@@ -711,7 +764,8 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _toc_tables(blocks)
     blocks = _drop_toc_leaders(blocks)
     blocks = _strip_controls(blocks)
-    nfields = _place_form_fields(doc, blocks, page_lines, body)
+    _place_leftover_fields(blocks, form_specs)
+    nfields = len(form_specs)
     if nfields:
         notes.append(f"Kept {nfields} fill-in box{'es' if nfields != 1 else ''} of the form fillable, each named by the "
                      "text printed beside or above it.")
@@ -737,6 +791,7 @@ def build_document(path: str, source_name: str) -> Document:
     _d = Document(title=_clean(title), lang="en", blocks=blocks, source_name=source_name,
                   source_kind="born-digital", notes=notes)
     _d.dispositions = list(DISPOSITIONS)
+    _d.form_fields = form_specs
     return _d
 
 
@@ -1399,8 +1454,10 @@ def _place_asides(blocks, pageno, ordered, margin_items):
 def _classify_headings(blocks, body):
     cands = []
     for b in blocks:
-        if b.kind != "para":
+        if b.kind != "para" or "\ue000" in (b.html or ""):      # a form label with its box is not a heading
             continue
+        if getattr(b, "form_page", False) and re.fullmatch(r"\s*\d{1,3}[a-z]?\s*", b.text or ""):
+            continue                                     # a form's line number ("12f") is not a heading
         size = getattr(b, "level_size", body)
         t = b.text
         if len(t) > 110 or len(t) < 2 or t.endswith((".", ",", ";")) and size < body + 2:
@@ -1547,8 +1604,8 @@ def _label_left(lines, r, body, widgets, reach=6, question=False):
                            for o in widgets if o.rect != r) and not (question and any(
                         o.rect.width <= 16 and o.rect.height <= 16 and o.rect.x1 <= bb.x0 + 2
                         and bb.x0 - o.rect.x1 < 3 * body and _row(L, o.rect, 0.3) for o in widgets)):
-                    best = (bb, t)
-    return best[1] if best else ""
+                    best = (bb, t, L)
+    return (best[1], best[2]) if best else ("", None)
 
 
 def _label_above(lines, r, body):
@@ -1560,8 +1617,8 @@ def _label_above(lines, r, body):
             continue
         parts = [(bb, t) for bb, t in _span_groups(L, body) if bb.x0 < r.x1 and bb.x1 > r.x0 - 2]
         if parts and (best is None or L["bbox"].y1 > best[0]):
-            best = (L["bbox"].y1, " ".join(t for _, t in parts))
-    return best[1] if best else ""
+            best = (L["bbox"].y1, " ".join(t for _, t in parts), L)
+    return (best[1], best[2]) if best else ("", None)
 
 
 def _label_right(lines, r, body, widgets):
@@ -1574,8 +1631,9 @@ def _label_right(lines, r, body, widgets):
             if bb.x0 >= r.x1 - 2 and bb.x0 - r.x1 < 3 * body and (hit is None or bb.x0 < hit[1].x0):
                 hit = (L, bb, t)
     if not hit:
-        return ""
+        return "", None
     L, bb, t = hit[0], hit[1], hit[2]
+    first = t
     out = [t]
     top = bb
     for _ in range(2):          # wrapped label: lines just above that start at the same x, with no box of their own
@@ -1586,10 +1644,10 @@ def _label_right(lines, r, body, widgets):
             break
         out.insert(0, up[0][2])
         top = up[0][1]
-    return " ".join(out)
+    return " ".join(out), (L, first)
 
 
-def _place_form_fields(doc, blocks, page_lines, body) -> int:
+def _form_specs(doc, page_lines, body) -> list:
     """The fill-in boxes of a fillable form (text boxes, check boxes, option buttons, drop-down lists) stay fillable.
     Each box is named by the printed text it answers, cut to the words that belong to it (a form row holds several
     labels): a tick box by the words right of it (a bare Yes/No with the question), any other box by the words just
@@ -1597,8 +1655,8 @@ def _place_form_fields(doc, blocks, page_lines, body) -> int:
     a cell's label over its box). The form's own name for the box is used only when no printed text fits and it is
     a real name (not 'undefined', 'Text1', or a form tool's path). Left out: boxes not printed on the page (no box,
     line, cell, underscores, or border), boxes laid over a running header or footer, hidden and read-only boxes.
-    Each box is kept after the block that is printed above it (b.fields). Returns how many were kept."""
-    kept = 0
+    Returns one dict per kept box (kind, label, name, rect, and "anchor": the label's line box and words)."""
+    specs = []
     last_label = None
     # a box at the same place on 3 or more pages, in the top or bottom margin, is part of the page furniture
     spots = Counter()
@@ -1617,9 +1675,32 @@ def _place_form_fields(doc, blocks, page_lines, body) -> int:
         except Exception:                                 # noqa: BLE001 - a damaged form just isn't kept
             continue
         lines = [L for L in page_lines[pno] if not re.fullmatch(r"[\s_.]*", L["text"])]
+        # a table of boxes: boxes stacked in a column under a heading are named "<heading>, row <n>"
+        col_labels = {}
+        texts = sorted((o for o in widgets if o.field_type_string == "Text"), key=lambda o: o.rect.y0)
+        seen = set()
+        for o in texts:
+            if id(o) in seen:
+                continue
+            chain = [o]
+            for o2 in texts:
+                if id(o2) not in seen and o2 is not o and abs(o2.rect.x0 - chain[-1].rect.x0) < 4 \
+                        and abs(o2.rect.x1 - chain[-1].rect.x1) < 4 \
+                        and 0 <= o2.rect.y0 - chain[-1].rect.y1 < 0.6 * chain[-1].rect.height:
+                    chain.append(o2)
+            seen |= {id(c) for c in chain}
+            side = any(o2 is not chain[0] and abs(o2.rect.y0 - chain[0].rect.y0) < 3
+                       and (abs(o2.rect.x0 - chain[0].rect.x1) < 6 or abs(o2.rect.x1 - chain[0].rect.x0) < 6)
+                       for o2 in texts)                   # boxes side by side: a table, not answer lines
+            if len(chain) >= 2 and side:
+                head, _ = _label_above(lines, chain[0].rect, body)
+                if head:
+                    for i, c in enumerate(chain):
+                        col_labels[id(c)] = f"{re.sub(r'[\s:]+$', '', head)}, row {i + 1}"
         drawn = [d["rect"] for d in page.get_drawings()]
         # every printed word, running headers and footers included (page_lines has them taken out)
-        words = [pymupdf.Rect(wd[:4]) for wd in page.get_text("words") if wd[4].strip("_.")]
+        page_words = page.get_text("words")
+        words = [pymupdf.Rect(wd[:4]) for wd in page_words if wd[4].strip("_.")]
 
         def over_text(r):
             return any((wb & r).get_area() > 0.4 * wb.get_area() for wb in words if wb.get_area() > 0)
@@ -1657,29 +1738,47 @@ def _place_form_fields(doc, blocks, page_lines, body) -> int:
             if not shown(r):
                 continue
             tick = r.width <= 16 and r.height <= 16 or kind in ("checkbox", "radio")   # a box to tick
-            label = ""
+            label, anchor, before = "", None, False
             if tick:
                 # named by the words just right of it (with the line above when the words wrap onto the box's
                 # row); a "Yes" or "No" box also takes the question printed before its own boxes
-                right = _label_right(lines, r, body, widgets)
-                if right and re.fullmatch(r"(?i)\s*(yes|no|true|false)\b.{0,20}", right):
+                right, hit = _label_right(lines, r, body, widgets)
+                if hit:
+                    anchor, before = hit, True
+                if right and kind == "radio":
+                    # an option button: the group's question, printed before its first button
+                    grp = [o.rect for o in widgets if o.field_name == w.field_name
+                           and min(o.rect.y1, r.y1) - max(o.rect.y0, r.y0) > 0.3 * r.height]
+                    q, _ = _label_left(lines, pymupdf.Rect(min(g.x0 for g in grp), r.y0, r.x1, r.y1), body, widgets,
+                                       reach=60, question=True)
+                    q = re.sub(r"[\s:]+$", "", q)
+                    right = f"{q}: {right}" if q else right
+                elif right and re.fullmatch(r"(?i)\s*(yes|no|true|false)\b.{0,20}", right):
                     # the question before this cluster of boxes ("You [] Yes [] No   Spouse [] Yes [] No")
                     ticks = sorted((o.rect for o in widgets if o.rect.width <= 16 and o.rect.height <= 16
                                     and o.rect.x1 <= r.x0 + 1 and min(o.rect.y1, r.y1) - max(o.rect.y0, r.y0) > 0.3 * r.height),
                                    key=lambda t: -t.x0)
                     x0 = r.x0
                     for t in ticks:
-                        between = [wb[4] for wb in page.get_text("words")
+                        between = [wb[4] for wb in page_words
                                    if wb[0] >= t.x1 - 1 and wb[2] <= x0 + 1 and min(wb[3], r.y1) - max(wb[1], r.y0) > 0]
                         if any(not re.fullmatch(r"(?i)yes|no|y|n|true|false", wd.strip(".:")) for wd in between):
                             break                         # words other than a box's own Yes/No: another question
                         x0 = t.x0
-                    q = _label_left(lines, pymupdf.Rect(x0, r.y0, r.x1, r.y1), body, widgets, reach=60, question=True)
+                    q, _ = _label_left(lines, pymupdf.Rect(x0, r.y0, r.x1, r.y1), body, widgets, reach=60, question=True)
                     q = re.sub(r"[\s:]+$", "", q)
                     right = f"{q}: {right}" if q else right
-                label = right or _label_left(lines, r, body, widgets)
+                label = right
+                if not label:
+                    label, L0 = _label_left(lines, r, body, widgets)
+                    anchor = (L0, label) if L0 else None
             else:
-                label = _label_left(lines, r, body, widgets) or _label_above(lines, r, body)
+                label, L0 = _label_left(lines, r, body, widgets)
+                if not label and id(w) in col_labels:
+                    label, L0 = col_labels[id(w)], None
+                if not label:
+                    label, L0 = _label_above(lines, r, body)
+                anchor = (L0, label) if L0 else None
             label = re.sub(r"^[\s•\u2022\uf0b7\-–]+|[\s_.:]+$", "", label)
             name = (w.field_label or w.field_name or "").strip()
             printed = bool(label)
@@ -1694,7 +1793,7 @@ def _place_form_fields(doc, blocks, page_lines, body) -> int:
                     and 0 <= r.y0 - last_label[2] < 3 * body and abs(r.x0 - last_label[3]) < 2 * body:
                 label = label + " (continued)"                  # a second answer line under the same question
             last_label = (label.removesuffix(" (continued)"), pno, r.y1, r.x0) if printed and not tick else None
-            f = {"kind": kind, "label": label, "name": w.field_name or f"field-{pno}-{kept}",
+            f = {"idx": len(specs), "kind": kind, "label": label, "name": w.field_name or f"field-{pno}-{len(specs)}",
                  "value": w.field_value if isinstance(w.field_value, str) else "",
                  "width": r.width, "lines": max(1, round(r.height / (1.6 * body))) if w.field_flags & 4096 else 1,
                  "maxlen": w.text_maxlen or 0, "page": pno + 1, "y": r.y0}
@@ -1702,19 +1801,104 @@ def _place_form_fields(doc, blocks, page_lines, body) -> int:
                 f["options"] = [o if isinstance(o, str) else o[-1] for o in (w.choice_values or [])]
             if kind == "radio":
                 f["on"] = w.on_state() or "Yes"
-            # after the last block printed above it on this page (or the last block of an earlier page)
-            host = None
-            for b in blocks:
-                if b.page > pno + 1:
-                    break
-                by = getattr(b, "y", None)
-                if b.page < pno + 1 or by is None or by <= r.y0 + 1:
-                    host = b
-            if host is None:
-                continue
+            f["rect"] = tuple(r)
+            if anchor:
+                f["anchor"] = (tuple(anchor[0]["bbox"]), anchor[1], before)
+            specs.append(f)
+    return specs
+
+
+FIELD_TOKEN = re.compile("\ue000(\\d+)\ue001")
+
+
+def _field_token(f) -> str:
+    """A mark for a form box inside a block's html, where the box goes (render puts the control there)."""
+    return f"\ue000{f['idx']}\ue001"
+
+
+def _insert_field_tokens(lhtml, fields):
+    """Put each box's mark into a line's html next to its label words: a tick box just before its words, any other
+    box just after them; when the words aren't found, at the end of the line."""
+    out = lhtml
+    for f in sorted(fields, key=lambda f: f["rect"][0]):
+        words = re.findall(r"\w+", f["anchor"][1])
+        tok = _field_token(f)
+        if not words:
+            out += tok
+            continue
+        gap = r"(?:\s|&nbsp;|<[^>]+>)*"
+        before = f["anchor"][2]
+        pat = re.escape(words[0]) if before else gap.join(re.escape(x) for x in words) + r"[^\s\w<&]*"
+        # search text only (never inside a tag), after the marks already placed
+        last = max([m.end() for m in FIELD_TOKEN.finditer(out)] or [0])
+        m = None
+        for mm in re.finditer(pat, out):
+            if mm.start() >= last and out.rfind("<", 0, mm.start()) <= out.rfind(">", 0, mm.start()):
+                m = mm
+                break
+        if m is None:
+            out += tok
+        elif before:
+            out = out[:m.start()] + tok + out[m.start():]
+        else:
+            out = out[:m.end()] + tok + out[m.end():]
+    return out
+
+
+def _join_form_rows(lines, specs, body):
+    """A form row with tick boxes ("Will you attend?  [] Yes  [] No") prints as separate pieces of text that the
+    layout step could read as columns. The pieces on a tick box's row become one line, read left to right."""
+    rows = [pymupdf.Rect(f["rect"]) for f in specs if f["kind"] in ("checkbox", "radio")
+            or (f["rect"][2] - f["rect"][0] <= 16 and f["rect"][3] - f["rect"][1] <= 16)]
+    if not rows:
+        return lines
+    groups, used = [], set()
+    for r in sorted(rows, key=lambda r: r.y0):
+        on = [L for L in lines if id(L) not in used and _row(L, r, 0.3) and L["bbox"].height < 3 * body]
+        if len(on) >= 2:
+            groups.append(sorted(on, key=lambda L: L["bbox"].x0))
+            used |= {id(L) for L in on}
+    if not groups:
+        return lines
+    out, first = [], {id(g[0]): g for g in groups}
+    for L in lines:
+        if id(L) in first:
+            g = first[id(L)]
+            spans = []
+            for k, x in enumerate(g):
+                sp = [dict(s_) for s_ in x["spans"]]
+                if k and sp and not sp[0]["text"].startswith(" ") and not spans[-1]["text"].endswith(" "):
+                    sp[0]["text"] = " " + sp[0]["text"]
+                spans += sp
+            bb = pymupdf.Rect(g[0]["bbox"])
+            for x in g[1:]:
+                bb |= x["bbox"]
+            out.append(dict(g[0], bbox=bb, spans=spans, text="".join(s_["text"] for s_ in spans)))
+        elif id(L) not in used:
+            out.append(L)
+    return out
+
+
+def _place_leftover_fields(blocks, specs) -> None:
+    """Boxes whose mark didn't land in any block (their label line went into a table or picture): kept after the
+    last block printed above them (b.fields)."""
+    seen = set()
+    for b in blocks:
+        for t in [b.html or "", b.text or ""] + [str(x) for x in (b.items or [])] + \
+                [str(c) for row in (b.rows or []) for c in row]:
+            seen |= {int(m.group(1)) for m in FIELD_TOKEN.finditer(t)}
+    for f in specs:
+        if f["idx"] in seen:
+            continue
+        host = None
+        for b in blocks:
+            if b.page > f["page"]:
+                break
+            by = getattr(b, "y", None)
+            if b.page < f["page"] or by is None or by <= f["y"] + 1:
+                host = b
+        if host is not None:
             host.fields = getattr(host, "fields", []) + [f]
-            kept += 1
-    return kept
 
 
 def _join_across_page_notes(blocks):
@@ -1982,13 +2166,22 @@ def _drop_toc_leaders(blocks):
     return out
 
 
-def _ruled_tables(ppage):
-    """pdfplumber tables using only thin rules (ignores cell shading / highlight boxes)."""
-    thin = [r for r in ppage.rects if r["width"] < 2.5 or r["height"] < 2.5]
+def _ruled_tables(ppage, boxes=False):
+    """pdfplumber tables using only thin rules (ignores cell shading / highlight boxes). boxes (a page with form
+    boxes): outlined boxes count as cell borders too, so a grid of drawn answer cells is read as a table."""
+    # rules, and outlined boxes with no fill (a grid of drawn cells, as on forms); shaded boxes are not borders
+    thin = [r for r in ppage.rects if r["width"] < 2.5 or r["height"] < 2.5
+            or (boxes and r.get("stroke") and not r.get("fill") and r["width"] < 0.9 * float(ppage.width))]
     v = [e for r in thin for e in pdfplumber.utils.rect_to_edges(r) if e["orientation"] == "v"]
     h = [e for r in thin for e in pdfplumber.utils.rect_to_edges(r) if e["orientation"] == "h"]
     v += [e for e in ppage.edges if e["object_type"] == "line" and e["orientation"] == "v"]
     h += [e for e in ppage.edges if e["object_type"] == "line" and e["orientation"] == "h"]
+    # an outlined box drawn as a closed path (no fill) is a cell border too
+    for c in ppage.curves if boxes else []:
+        if c.get("stroke") and not c.get("fill") and len(c.get("pts") or []) <= 6 \
+                and c["x1"] - c["x0"] < 0.9 * float(ppage.width):
+            for e in pdfplumber.utils.curve_to_edges(c):
+                (v if e["orientation"] == "v" else h if e["orientation"] == "h" else []).append(e)
     if len(v) < 2 or len(h) < 2:
         return []
     try:

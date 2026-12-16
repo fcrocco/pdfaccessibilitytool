@@ -68,6 +68,7 @@ The files that are kept only on this Mac (not in the code repository) are listed
 | data/ai_settings.json | 4 KB | Which AI model writes alt text (gemma4:26b in Ollama) | Required |
 | data/math_settings.json | 4 KB | Whether math reading is switched on (it is) | Required |
 | data/math_cache | none yet | Saved formula readings, so the same PDF uploaded again isn't read twice. The tool creates it after its first math reading | Created automatically |
+| data/alt_cache | none yet | Saved AI alt-text drafts by PDF, so the same PDF uploaded again doesn't ask the AI again. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
 | data/jobs.sqlite3.bak-pre-pr11, .bak-pre-signin, and .bak-pre-rename | 104 KB | Safety copies of the database from before past updates | Optional (safe to delete) |
 | data/ai_settings.json.bak-pre-26b | 4 KB | Safety copy of the AI settings from before the switch to gemma4:26b | Optional (safe to delete) |
 | data/run-server.sh.bak-pre-signin, .bak-pre-math, .bak-pre-move, .bak-pre-models, and .bak-pre-parallel16 | 20 KB | Safety copies of the start-up script from before past changes. The newest is .bak-pre-parallel16 (December 15) | Optional (safe to delete) |

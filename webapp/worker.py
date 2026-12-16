@@ -42,6 +42,7 @@ def run_job(job_id: str) -> None:
     # math reading is AI too: it runs only when the admin has turned it on AND the document's AI switch is on
     env.update(math_settings.env_for_jobs() if job["ai_allowed"] else {"MATH_READER": "none"})
     env["MATH_CACHE_DIR"] = jobs.math_cache_dir()   # the same PDF uploaded again reuses its formula reading
+    env["ALT_CACHE_DIR"] = jobs.alt_cache_dir()     # ... and its AI alt-text drafts
     if job["ai_allowed"] and ai_settings.available():
         env.update(ai_settings.env_for_jobs())      # the AI settings in force right now (page, else .env)
     else:

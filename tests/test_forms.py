@@ -1,0 +1,123 @@
+"""Simple fillable forms with known box names: each box stays fillable and is named by the printed words it answers."""
+import re
+
+import pymupdf
+import pytest
+
+
+def _add(page, kind, name, rect, **kw):
+    w = pymupdf.Widget()
+    w.field_type, w.field_name, w.rect = kind, name, pymupdf.Rect(rect)
+    for k, v in kw.items():
+        setattr(w, k, v)
+    page.add_widget(w)
+
+
+def _box(page, rect):
+    page.draw_rect(pymupdf.Rect(rect), width=0.6)
+
+
+def contact_form(path):
+    """Labels left of each box, two Yes/No questions, and one group of option buttons."""
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "Workshop Registration", fontsize=18)
+    p.insert_text((72, 120), "Please fill in this form and return it by Friday.", fontsize=11)
+    y = 160
+    for i, lab in enumerate(["Name:", "Address:", "Email:", "Phone:"]):
+        p.insert_text((72, y + 12), lab, fontsize=11)
+        _box(p, (150, y, 450, y + 16))
+        _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, f"Text{i + 1}", (150, y, 450, y + 16))
+        y += 30
+    for i, q in enumerate(["Will you attend the morning session?", "Do you need a parking pass?"]):
+        p.insert_text((72, y + 10), q, fontsize=11)
+        for j, (x, a) in enumerate(((330, "Yes"), (380, "No"))):
+            _box(p, (x, y, x + 10, y + 10))
+            p.insert_text((x + 14, y + 10), a, fontsize=11)
+            _add(p, pymupdf.PDF_WIDGET_TYPE_CHECKBOX, f"Check Box{i * 2 + j + 1}", (x, y, x + 10, y + 10))
+        y += 28
+    p.insert_text((72, y + 10), "Preferred contact:", fontsize=11)
+    for x, a in ((200, "Email"), (270, "Phone"), (340, "Mail")):
+        p.draw_circle((x + 5, y + 5), 5, width=0.6)
+        p.insert_text((x + 14, y + 10), a, fontsize=11)
+        _add(p, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON, "contact", (x, y, x + 10, y + 10), button_caption=None)
+    d.save(path)
+    return ["Name", "Address", "Email", "Phone",
+            "Will you attend the morning session?: Yes", "Will you attend the morning session?: No",
+            "Do you need a parking pass?: Yes", "Do you need a parking pass?: No",
+            "Preferred contact: Email", "Preferred contact: Phone", "Preferred contact: Mail"]
+
+
+def application_form(path):
+    """Labels above each box (two on one row), a date, a tall answer box, and a signature line."""
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "Student Job Application", fontsize=18)
+    p.insert_text((72, 140), "First name", fontsize=9)
+    p.insert_text((320, 140), "Last name", fontsize=9)
+    _box(p, (72, 144, 300, 162))
+    _box(p, (320, 144, 540, 162))
+    _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, "Text1", (72, 144, 300, 162))
+    _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, "Text2", (320, 144, 540, 162))
+    p.insert_text((72, 190), "Date of birth (MM/DD/YYYY)", fontsize=9)
+    _box(p, (72, 194, 220, 212))
+    _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, "Text3", (72, 194, 220, 212))
+    p.insert_text((72, 240), "Why do you want this job?", fontsize=9)
+    _box(p, (72, 244, 540, 330))
+    _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, "Text4", (72, 244, 540, 330), field_flags=4096)
+    p.insert_text((72, 380), "Signature", fontsize=11)
+    p.draw_line((140, 382), (380, 382), width=0.6)
+    _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, "Text5", (140, 366, 380, 382))
+    p.insert_text((400, 380), "Date", fontsize=11)
+    p.draw_line((432, 382), (540, 382), width=0.6)
+    _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, "Text6", (432, 366, 540, 382))
+    d.save(path)
+    return ["First name", "Last name", "Date of birth (MM/DD/YYYY)", "Why do you want this job?", "Signature", "Date"]
+
+
+def expense_form(path):
+    """A small table of boxes under column headings, with a total."""
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "Travel Expense Sheet", fontsize=18)
+    p.insert_text((72, 120), "List each expense on its own row.", fontsize=11)
+    cols = [(72, 172, "Date"), (172, 432, "Description"), (432, 540, "Amount")]
+    y = 140
+    for x0, x1, h in cols:
+        _box(p, (x0, y, x1, y + 18))
+        p.insert_text((x0 + 4, y + 13), h, fontsize=10)
+    names = []
+    for row in range(3):
+        y += 18
+        for c, (x0, x1, h) in enumerate(cols):
+            _box(p, (x0, y, x1, y + 18))
+            _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, f"Text{row * 3 + c + 1}", (x0 + 1, y + 1, x1 - 1, y + 17))
+            names.append(f"{h}, row {row + 1}")
+    y += 18
+    p.insert_text((380, y + 13), "Total", fontsize=10)
+    _box(p, (432, y, 540, y + 18))
+    _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, "Text10", (433, y + 1, 539, y + 17))
+    d.save(path)
+    return names + ["Total"]
+
+
+@pytest.mark.parametrize("make", [contact_form, application_form, expense_form])
+def test_simple_form_boxes_keep_their_names(tmp_path, make):
+    import pikepdf
+    from pdfa11y.pipeline import remediate
+    path = str(tmp_path / f"{make.__name__}.pdf")
+    want = make(path)
+    r = remediate(path, str(tmp_path / "out"), name=make.__name__, ai=False)
+    assert r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
+    assert r["form_fields"]["kept"] == len(want)
+    h = open(r["outputs"]["html"]).read()
+    got = [re.sub("&#x27;", "'", g) for g in
+           re.findall(r'<(?:div|span) class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)]
+    assert got == want
+    with pikepdf.open(r["outputs"]["pdf"]) as pdf:
+        tus = []
+        for pg in pdf.pages:
+            for a in pg.get("/Annots", []):
+                if a.get("/Subtype") == "/Widget":
+                    tus.append(str(a.get("/TU") or a.get("/Parent", {}).get("/TU")))
+        assert sorted(tus) == sorted(want)

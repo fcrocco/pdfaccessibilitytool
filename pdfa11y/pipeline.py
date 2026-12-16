@@ -163,6 +163,67 @@ def image_words(png: bytes, limit: int = 300) -> str:
     return " ".join(best)[:limit] if len(best) >= 2 else ""
 
 
+def icon_words(png: bytes) -> str:
+    """The words printed on a small button or label ("Post", "Go back"), read by OCR with high confidence:
+    1 to 4 plain words of letters. '' when the icon is a picture, not words, or the reading is unsure."""
+    try:
+        import io
+        import pytesseract
+        from PIL import Image
+        img = Image.open(io.BytesIO(png)).convert("L")
+        img = img.resize((img.width * 4, img.height * 4))
+        d = pytesseract.image_to_data(img, config="--psm 7 --oem 1", output_type=pytesseract.Output.DICT)
+        words = [(w.strip(), float(c)) for w, c in zip(d["text"], d["conf"]) if w.strip()]
+    except Exception:                                  # noqa: BLE001 - no reading: the AI describes it
+        return ""
+    if not 1 <= len(words) <= 4 or any(c < 85 or not re.fullmatch(r"[A-Za-z][A-Za-z'’-]*[A-Za-z]|[A-Z]", w)
+                                       for w, c in words):
+        return ""
+    return " ".join(w for w, _ in words)
+
+
+def _alt_cache_file(fp: str) -> str | None:
+    d = os.environ.get("ALT_CACHE_DIR", "").strip()
+    if not d or not re.fullmatch(r"[0-9a-f]{64}", fp or ""):
+        return None
+    return os.path.join(d, fp + ".json")
+
+
+def alt_cache_get(src: str):
+    """AI alt-text drafts from an earlier upload of the same PDF (same file bytes): (fingerprint, drafts).
+    Drafts are reused only for the same picture, context, and model (alt_text.resolve)."""
+    import hashlib
+    h = hashlib.sha256()
+    with open(src, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    fp = h.hexdigest()
+    p = _alt_cache_file(fp)
+    if not p:
+        return fp, None
+    try:
+        with open(p, encoding="utf-8") as f:
+            got = json.load(f).get("drafts") or {}
+        os.utime(p)                    # kept while it is used; deleted after the retention period otherwise
+        return fp, got
+    except (OSError, ValueError, AttributeError):
+        return fp, {}
+
+
+def alt_cache_put(fp: str, drafts) -> None:
+    p = _alt_cache_file(fp)
+    if not p or not drafts:
+        return
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"fingerprint": fp, "drafts": drafts}, f)
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
 def gather_images(doc, icons: dict, ocr: bool = False):
     """Every image that needs alt text: key -> png, plus the context and kind (figure/equation/icon) sent to AI.
 
@@ -445,10 +506,19 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     provider = from_env() if ai else NoAI()
     images, contexts, kinds = gather_images(doc, icons, ocr=provider.name != "none")
     ai_log: list = []
-    alts = alt_text.resolve(images, alt_json, contexts, kinds, provider=provider, ai_log=ai_log)
+    on = provider.name != "none"
+    icon_text = {k: w for k, png in images.items() if on and kinds.get(k) == "icon" and len(png or b"") < 2048
+                 for w in [icon_words(png)] if w}
+    fp, reuse = alt_cache_get(src) if on else ("", None)
+    alts = alt_text.resolve(images, alt_json, contexts, kinds, provider=provider, ai_log=ai_log, reuse=reuse,
+                            icon_text=icon_text)
+    if on:
+        alt_cache_put(fp, reuse)
     with open(os.path.join(outdir, f"{name}_ai_log.json"), "w") as f:
-        json.dump({"ai_allowed": ai, "provider": provider.name, "model": getattr(provider, "model", ""),
-                   "requests": ai_log}, f, indent=1)
+        # "alt_fingerprint" first: the web app reads it from the top of the file when a document is deleted
+        json.dump({"alt_fingerprint": fp if reuse else "", "ai_allowed": ai, "provider": provider.name,
+                   "model": getattr(provider, "model", ""), "requests": ai_log,
+                   "icons_named_by_their_words": len(icon_text)}, f, indent=1)
 
     # ---- math reading (admin switch): inline formulas proven against the page become MathML / Formula tags
     math_info = read_math(src, doc, outdir, name, math_json, scanned, started=math_started)
@@ -504,7 +574,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "name": name, "source": os.path.basename(src), "title": doc.title, "kind": doc.source_kind,
         "before": before, "after_pdf": after, "axe": axe, "pdf_structure": struct, "fidelity": fid,
         "ocr_before": before["info"].get("word_validity"), "ocr_after": ocr_after,
-        "form_fields": dict(form_fields(src), kept=sum(len(getattr(b, "fields", None) or []) for b in doc.blocks)),
+        "form_fields": dict(form_fields(src), kept=len(getattr(doc, "form_fields", None) or [])),
         "notes": doc.notes, "alts": {k: {kk: vv for kk, vv in v.items()} for k, v in alts.items()},
         "alt_kinds": kinds, "contexts": contexts,
         "low_conf_words": getattr(doc, "low_conf_words", [])[:80],

@@ -200,7 +200,7 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
             counts["language"] += 1
         counts["structure"] += len(soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "figure"]))
         counts["alt_text"] += len([i for i in soup.find_all("img") if (i.get("alt") or "").strip()])
-        counts["form_fields"] += len(soup.select("div.form-field"))
+        counts["form_fields"] += len(soup.select(".form-field"))
 
         # 1. text marked as added
         for el in soup.select('[data-a11y="added"]'):

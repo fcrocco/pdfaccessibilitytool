@@ -56,7 +56,10 @@ nav.contents h2 { border: 0; margin: .2rem 0 .4rem; padding: 0; font-size: 1.1re
 nav.contents ol { margin: 0 0 .4rem; list-style: none; padding-left: 0; }
 ol.refs { list-style: none; padding-left: 0; font-size: .95rem; }
 p.footnote { font-size: .9rem; margin-left: 1.5rem; }
-.form-field { margin: .25rem 0 .75rem; }
+div.form-field { margin: .25rem 0 .75rem; }
+span.form-field { display: inline-block; margin: .1rem .4rem; vertical-align: middle; }
+td span.form-field { display: block; margin: 0; }
+td .form-field input[type=text], td .form-field textarea { width: 100% !important; }
 .form-field input[type=text], .form-field textarea, .form-field select { font: inherit; border: 1px solid #555; padding: .15rem .3rem; max-width: 100%; box-sizing: border-box; }
 ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
 .imath { white-space: nowrap; }
@@ -516,6 +519,19 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
         out.insert(0, f'<section class="fair-use-notice" data-a11y="added" aria-labelledby="notice-h">'
                       f'<h1 id="notice-h">{NOTICE_HEADING}</h1>{ps}</section>')
     body = "\n".join(_nest_headings(out))
+    if "\ue000" in body:
+        # a fillable form's boxes, at the marks left next to their printed labels (once each; a copy of the text,
+        # such as a Contents entry, gets no box)
+        fields = {f["idx"]: f for f in getattr(doc, "form_fields", None) or []}
+        done = set()
+
+        def put(m):
+            i = int(m.group(1))
+            if i in done or i not in fields:
+                return ""
+            done.add(i)
+            return _form_field_html(fields[i], i, inline=True)
+        body = re.sub("\ue000(\\d+)\ue001", put, body)
     # provenance goes in a comment, not in the reader's text (no content is added that accessibility does not need)
     footer = f'<!-- Accessible version of "{html.escape(doc.source_name)}", remediated {date.today():%Y-%m-%d}. -->'
     if not for_pdf and 'tabindex="0"' in body:
@@ -526,7 +542,7 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             f"{footer}\n</body>\n</html>\n")
 
 
-def _form_field_html(f: dict, n: int) -> str:
+def _form_field_html(f: dict, n: int, inline: bool = False) -> str:
     """One fill-in box of a fillable form, kept fillable: an HTML form control named by the printed text it
     answers (aria-label for screen readers, title for WeasyPrint, which makes it a PDF form field with that
     spoken name). It adds no visible text."""
@@ -553,7 +569,7 @@ def _form_field_html(f: dict, n: int) -> str:
         else:
             ctl = (f'<input type="text" {named} value="{html.escape(f.get("value") or "")}"'
                    f' style="width:{width:.0f}em"{maxlen}>')
-    return f'<div class="form-field">{ctl}</div>'
+    return f'<span class="form-field">{ctl}</span>' if inline else f'<div class="form-field">{ctl}</div>'
 
 
 def _nest_headings(out: list) -> list:

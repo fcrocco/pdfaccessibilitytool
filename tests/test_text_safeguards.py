@@ -1130,9 +1130,9 @@ def test_printed_form_boxes_stay_fillable_and_are_named_by_their_question(tmp_pa
     assert r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
     assert r["form_fields"]["count"] == 5 and r["form_fields"]["kept"] == 3
     h = open(r["outputs"]["html"]).read()
-    labels = re.findall(r'<div class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
+    labels = re.findall(r'<(?:div|span) class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
     assert labels == ["Make a note of the journal entry number", "Your name", "I finished the task"]
-    assert h.index("journal entry number:</p>") < h.index('aria-label="Make a note')
+    assert re.search(r'journal entry number:<span class="form-field"><input[^>]*aria-label="Make a note', h)
     with pikepdf.open(r["outputs"]["pdf"]) as pdf:
         tus = [str(a.get("/TU")) for pg in pdf.pages for a in pg.get("/Annots", []) if a.get("/Subtype") == "/Widget"]
         assert tus == labels
@@ -1177,7 +1177,34 @@ def test_form_row_labels_are_cut_to_each_box(tmp_path):
     r = remediate(path, str(tmp_path / "out"), name="rowform", ai=False)
     assert r["content_check"]["identical"]
     h = open(r["outputs"]["html"]).read()
-    labels = re.findall(r'<div class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
+    labels = re.findall(r'<(?:div|span) class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
     assert labels == ["Your first name and middle initial", "Last name", "Did you receive a digital asset?: Yes",
                       "Did you receive a digital asset?: No", "Single", "You: Yes", "You: No", "Spouse: Yes",
                       "Spouse: No"]
+
+
+def test_upright_two_column_page_is_not_split_as_a_spread():
+    """A single upright page with two text columns is not a spread (its columns are found separately, to read
+    them in order on one page); two pages photographed side by side (wider than tall) are split at the gutter."""
+    from PIL import Image, ImageDraw
+    from pdfa11y.extract_scan import find_gutter
+
+    def page(w, h, cols):
+        im = Image.new("L", (w, h), 255)
+        dr = ImageDraw.Draw(im)
+        for x0, x1 in cols:
+            for y in range(int(h * 0.1), int(h * 0.9), 40):
+                dr.rectangle((x0, y, x1, y + 14), fill=0)
+        return im
+    assert find_gutter(page(1700, 2200, [(150, 800), (900, 1550)])) is None
+    c = find_gutter(page(1700, 2200, [(150, 800), (900, 1550)]), columns=True)   # read as two columns instead
+    assert c is not None and 800 < c < 900
+    g = find_gutter(page(2200, 1700, [(100, 1000), (1200, 2100)]))
+    assert g is not None and 1000 < g < 1200
+
+
+def test_symbol_font_bracket_pieces_become_unicode():
+    """Tall brackets built from Adobe Symbol's private-use pieces read as the Unicode bracket pieces."""
+    from pdfa11y.symbols import fix_text
+    assert fix_text("CMSY10", " 1 0 ") == "⎡ 1 0 ⎤"
+    assert fix_text("Times", "") == "⎣⎦⎜"
