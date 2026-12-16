@@ -1534,8 +1534,9 @@ def _row(L, r, frac=0.4):
     return min(L["bbox"].y1, r.y1) - max(L["bbox"].y0, r.y0) > frac * min(r.height, L["bbox"].height)
 
 
-def _label_left(lines, r, body, widgets, reach=6):
-    """The words printed on the box's row just left of it (not past another box)."""
+def _label_left(lines, r, body, widgets, reach=6, question=False):
+    """The words printed on the box's row just left of it (not past another box). question: words that are
+    another tick box's own label (just right of that box) don't count."""
     best = None
     for L in lines:
         if not _row(L, r):
@@ -1543,7 +1544,9 @@ def _label_left(lines, r, body, widgets, reach=6):
         for bb, t in _span_groups(L, body):
             if bb.x1 <= r.x0 + 4 and r.x0 - bb.x1 < reach * body and (best is None or bb.x1 > best[0].x1):
                 if not any(o.rect.x0 >= bb.x1 - 1 and o.rect.x1 <= r.x0 + 1 and _row(L, o.rect, 0.3)
-                           for o in widgets if o.rect != r):
+                           for o in widgets if o.rect != r) and not (question and any(
+                        o.rect.width <= 16 and o.rect.height <= 16 and o.rect.x1 <= bb.x0 + 2
+                        and bb.x0 - o.rect.x1 < 3 * body and _row(L, o.rect, 0.3) for o in widgets)):
                     best = (bb, t)
     return best[1] if best else ""
 
@@ -1657,9 +1660,9 @@ def _place_form_fields(doc, blocks, page_lines, body) -> int:
             label = ""
             if tick:
                 # named by the words just right of it (with the line above when the words wrap onto the box's
-                # row); a bare "Yes"/"No" also takes the question printed left of the row's boxes
+                # row); a "Yes" or "No" box also takes the question printed before its own boxes
                 right = _label_right(lines, r, body, widgets)
-                if right and len(right) <= 12:
+                if right and re.fullmatch(r"(?i)\s*(yes|no|true|false)\b.{0,20}", right):
                     # the question before this cluster of boxes ("You [] Yes [] No   Spouse [] Yes [] No")
                     ticks = sorted((o.rect for o in widgets if o.rect.width <= 16 and o.rect.height <= 16
                                     and o.rect.x1 <= r.x0 + 1 and min(o.rect.y1, r.y1) - max(o.rect.y0, r.y0) > 0.3 * r.height),
@@ -1671,7 +1674,7 @@ def _place_form_fields(doc, blocks, page_lines, body) -> int:
                         if any(not re.fullmatch(r"(?i)yes|no|y|n|true|false", wd.strip(".:")) for wd in between):
                             break                         # words other than a box's own Yes/No: another question
                         x0 = t.x0
-                    q = _label_left(lines, pymupdf.Rect(x0, r.y0, r.x1, r.y1), body, widgets, reach=60)
+                    q = _label_left(lines, pymupdf.Rect(x0, r.y0, r.x1, r.y1), body, widgets, reach=60, question=True)
                     q = re.sub(r"[\s:]+$", "", q)
                     right = f"{q}: {right}" if q else right
                 label = right or _label_left(lines, r, body, widgets)
