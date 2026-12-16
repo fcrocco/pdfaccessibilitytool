@@ -1184,8 +1184,8 @@ def test_form_row_labels_are_cut_to_each_box(tmp_path):
 
 
 def test_upright_two_column_page_is_not_split_as_a_spread():
-    """A single upright page with two text columns keeps its columns together (no spread split); two pages
-    photographed side by side (wider than tall) are still split at the gutter."""
+    """A single upright page with two text columns is not a spread (its columns are found separately, to read
+    them in order on one page); two pages photographed side by side (wider than tall) are split at the gutter."""
     from PIL import Image, ImageDraw
     from pdfa11y.extract_scan import find_gutter
 
@@ -1197,6 +1197,8 @@ def test_upright_two_column_page_is_not_split_as_a_spread():
                 dr.rectangle((x0, y, x1, y + 14), fill=0)
         return im
     assert find_gutter(page(1700, 2200, [(150, 800), (900, 1550)])) is None
+    c = find_gutter(page(1700, 2200, [(150, 800), (900, 1550)]), columns=True)   # read as two columns instead
+    assert c is not None and 800 < c < 900
     g = find_gutter(page(2200, 1700, [(100, 1000), (1200, 2100)]))
     assert g is not None and 1000 < g < 1200
 

@@ -792,8 +792,11 @@ def pdf_matches_html(pdf_path: str, html_str: str) -> dict:
     for t in soup.select("math"):
         t.decompose()
     heads = [tokens(th.get_text(" ")) for th in soup.select("thead tr")]
-    h = tokens(_visible_text(soup))
-    p = tokens(" ".join(pg.get_text() for pg in pymupdf.open(pdf_path)))
+    # the straight middle pieces of tall brackets, parentheses, braces, and integrals look alike, and a font may
+    # print them with one shared glyph that the PDF's text layer then names by one of them: compared as one
+    same = str.maketrans({c: "\u23aa" for c in "\u239c\u239f\u23a2\u23a5\u23ae"})
+    h = tokens(_visible_text(soup).translate(same))
+    p = tokens(" ".join(pg.get_text() for pg in pymupdf.open(pdf_path)).translate(same))
     sm = SequenceMatcher(None, h, p, autojunk=False)
     dele, ins = [], []
     for op, i1, i2, j1, j2 in sm.get_opcodes():

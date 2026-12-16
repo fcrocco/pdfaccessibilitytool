@@ -41,11 +41,10 @@ def page_image(doc, i) -> Image.Image:
     return Image.open(io.BytesIO(pix.tobytes("png"))).convert("L")
 
 
-def find_gutter(img: Image.Image):
-    """Return x of the gutter if the image is a two-page spread, else None. A spread is wider than tall (two
-    pages side by side); an upright page is never split, so the gap between its two columns isn't taken for a
-    gutter (the columns are read in order by the layout step)."""
-    if img.width < 1.15 * img.height:
+def find_gutter(img: Image.Image, columns: bool = False):
+    """Return x of the gutter if the image is a two-page spread (wider than tall: two pages side by side), else
+    None. columns=True: the same search on an upright page finds the gap between its two text columns."""
+    if (img.width < 1.15 * img.height) != columns:
         return None
     small = ImageOps.autocontrast(img.resize((img.width // 4, img.height // 4)), cutoff=2)
     a = np.asarray(small, dtype=np.uint8)
@@ -231,15 +230,22 @@ def ocr_document(path: str, workers: int = 4):
     spreads = 0
     rotated = 0
     ocr_document.halves = {}
+    ocr_document.column_pages = 0
     ocr_document.deskewed = 0
     for i in range(len(doc)):
         img, ang = orient(page_image(doc, i))
         rotated += ang != 0
         g = find_gutter(img)
+        col = None
+        if g is None:
+            # an upright page in two columns: each column is read on its own, in order (one page, not a spread)
+            col = find_gutter(img, columns=True)
+            g = col
         if g is not None:
             g = refine_gutter(img, g)
         halves = [img] if g is None else [img.crop((0, 0, g, img.height)), img.crop((g, 0, img.width, img.height))]
-        spreads += g is not None
+        spreads += g is not None and col is None
+        ocr_document.column_pages = getattr(ocr_document, "column_pages", 0) + (col is not None)
         for hidx, h in enumerate(halves):
             h, ang = deskew(h)
             ocr_document.deskewed = getattr(ocr_document, "deskewed", 0) + (ang != 0)
