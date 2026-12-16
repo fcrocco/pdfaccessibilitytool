@@ -42,7 +42,11 @@ def page_image(doc, i) -> Image.Image:
 
 
 def find_gutter(img: Image.Image):
-    """Return x of the gutter if the image is a two-page spread, else None."""
+    """Return x of the gutter if the image is a two-page spread, else None. A spread is wider than tall (two
+    pages side by side); an upright page is never split, so the gap between its two columns isn't taken for a
+    gutter (the columns are read in order by the layout step)."""
+    if img.width < 1.15 * img.height:
+        return None
     small = ImageOps.autocontrast(img.resize((img.width // 4, img.height // 4)), cutoff=2)
     a = np.asarray(small, dtype=np.uint8)
     h, w = a.shape

@@ -1181,3 +1181,21 @@ def test_form_row_labels_are_cut_to_each_box(tmp_path):
     assert labels == ["Your first name and middle initial", "Last name", "Did you receive a digital asset?: Yes",
                       "Did you receive a digital asset?: No", "Single", "You: Yes", "You: No", "Spouse: Yes",
                       "Spouse: No"]
+
+
+def test_upright_two_column_page_is_not_split_as_a_spread():
+    """A single upright page with two text columns keeps its columns together (no spread split); two pages
+    photographed side by side (wider than tall) are still split at the gutter."""
+    from PIL import Image, ImageDraw
+    from pdfa11y.extract_scan import find_gutter
+
+    def page(w, h, cols):
+        im = Image.new("L", (w, h), 255)
+        dr = ImageDraw.Draw(im)
+        for x0, x1 in cols:
+            for y in range(int(h * 0.1), int(h * 0.9), 40):
+                dr.rectangle((x0, y, x1, y + 14), fill=0)
+        return im
+    assert find_gutter(page(1700, 2200, [(150, 800), (900, 1550)])) is None
+    g = find_gutter(page(2200, 1700, [(100, 1000), (1200, 2100)]))
+    assert g is not None and 1000 < g < 1200
