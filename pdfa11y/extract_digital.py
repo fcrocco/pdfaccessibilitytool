@@ -709,6 +709,8 @@ def build_document(path: str, source_name: str) -> Document:
                     para = Block("listitem", text=t, html=h, page=pno + 1, ordered=bool(re.match(r"^\s*\d", L["text"])))
                 else:
                     para = Block("para", text=lt, html=lhtml, page=pno + 1)
+                    if page_specs:
+                        para.form_page = True
                     if foot:
                         para.footnote = True
                         para.note_start = id(L) in note_starts
@@ -1454,6 +1456,8 @@ def _classify_headings(blocks, body):
     for b in blocks:
         if b.kind != "para" or "\ue000" in (b.html or ""):      # a form label with its box is not a heading
             continue
+        if getattr(b, "form_page", False) and re.fullmatch(r"\s*\d{1,3}[a-z]?\s*", b.text or ""):
+            continue                                     # a form's line number ("12f") is not a heading
         size = getattr(b, "level_size", body)
         t = b.text
         if len(t) > 110 or len(t) < 2 or t.endswith((".", ",", ";")) and size < body + 2:
