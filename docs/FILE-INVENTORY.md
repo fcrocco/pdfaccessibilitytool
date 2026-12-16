@@ -19,7 +19,6 @@
   - Updated the code to PR 88 (separate arXiv and Marker tick boxes under Math Equations). No files added, moved, or removed. With only the arXiv box ticked, the math reader folder isn't used.
 - **2026-12-15:**
   - Updated the code to PRs 85, 86, and 87 (no files added, moved, or removed).
-- **2026-12-15:**
   - Deleted the pix2tex trial reader (`math-reader/pix2tex-venv`, 1.3 GB). Its test results stay in OneDrive.
   - Updated the code to PR 84. The article's own LaTeX from arXiv is saved with the Marker reading in `data/math_cache` (no new files). The Mac must be able to reach arxiv.org and export.arxiv.org for this (optional: without it, Marker alone is used).
   - Installed pix2tex 0.1.4 in `math-reader/pix2tex-venv` (1.3 GB, its model inside) for a test as a second formula reader. The tool doesn't use it. It's optional and can be deleted.
