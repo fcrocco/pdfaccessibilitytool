@@ -524,7 +524,7 @@ def build_document(path: str, source_name: str) -> Document:
             items.append(Item("line", L["bbox"], pno, L))
 
         ordered = xy_cut(items, cuts=cuts)
-        foot_lines, note_starts = _footnote_lines([it.data for it in items if it.kind == "line"], hrules, body, H, Wp)
+        foot_lines, note_starts, notice_lines = _footnote_lines([it.data for it in items if it.kind == "line"], hrules, body, H, Wp)
         counters["footnotes"] += len(note_starts)
 
         # ---------- turn ordered items into blocks
@@ -615,6 +615,7 @@ def build_document(path: str, source_name: str) -> Document:
                     and gap < size * 0.8 and 0 < L["bbox"].x0 - para.first_x < 5 * size):
                 same_block = True                        # hanging-indent continuation of a list item
             foot = id(L) in foot_lines
+            notice = id(L) in notice_lines
             if (same_block and not foot and para is not None and para.kind == "para" and prev_line is not None
                     and not getattr(para, "footnote", False)):
                 # an indented first line after a short last line starts a new paragraph (books and journals mark
@@ -630,6 +631,8 @@ def build_document(path: str, source_name: str) -> Document:
                 same_block = para is not None and getattr(para, "footnote", False) and id(L) not in note_starts
             elif para is not None and getattr(para, "footnote", False):
                 same_block = False
+            if notice != bool(para is not None and getattr(para, "notice", False)):
+                same_block = False                   # a licence notice under the notes stands alone
             continuing = (para is not None and para.kind in ("para", "listitem") and same_block and not bullet
                           and (foot or abs(size - para.level_size) < 0.5) and para.allbold == allbold)
             if continuing:
@@ -658,6 +661,8 @@ def build_document(path: str, source_name: str) -> Document:
                     if foot:
                         para.footnote = True
                         para.note_start = id(L) in note_starts
+                    if notice:
+                        para.notice = True
                 para.level_size = size
                 para.allbold = allbold
                 para.first_x = L["bbox"].x0
@@ -907,8 +912,8 @@ def _merge_continued(blocks):
             continue
         # footnotes printed between the two halves of a paragraph stay after it: the text joins across them
         prev = next((x for x in reversed(out) if x.kind not in ("figure", "aside")
-                     and not getattr(x, "footnote", False)), None)
-        if (b.kind == "para" and prev is not None and prev.kind == "para" and b.text[:1].islower()
+                     and not getattr(x, "footnote", False) and not getattr(x, "notice", False)), None)
+        if (b.kind == "para" and prev is not None and not getattr(b, "notice", False) and prev.kind == "para" and b.text[:1].islower()
                 and not re.search(r"[.!?:;]$", prev.text.rstrip()) and b.page - prev.page <= 1
                 and not getattr(prev, "allbold", False)):
             m_h = re.search(r"([A-Za-z0-9]+)-$", prev.text)
@@ -1460,7 +1465,7 @@ def _footnote_lines(lines, hrules, body, H, Wp):
     """Footnotes at the foot of a page: the small-type lines under a short rule (a footnote separator, less than
     half the page wide) whose run holds at least one numbered note. A note starts where a line begins with its
     number set smaller than the note's text (or raised). Returns (ids of footnote lines, ids of lines that start
-    a note). Without such a rule nothing is taken: small type elsewhere (captions, table notes) stays as it is."""
+    a note, ids of notice lines such as a licence printed with the notes). Without such a rule nothing is taken: small type elsewhere (captions, table notes) stays as it is."""
     def size(L):
         ss = [s["size"] for s in L["spans"] if s["text"].strip()]
         return max(ss) if ss else body
@@ -1471,7 +1476,7 @@ def _footnote_lines(lines, hrules, body, H, Wp):
             return False
         return sp[0]["size"] < 0.85 * sp[1]["size"] or bool(sp[0]["flags"] & 1)
 
-    foot, starts = set(), set()
+    foot, starts, notices = set(), set(), set()
     for r in hrules:
         if not (25 < r.width < 0.5 * Wp and r.y0 > 0.3 * H):
             continue
@@ -1484,13 +1489,21 @@ def _footnote_lines(lines, hrules, body, H, Wp):
                 break
             run.append(L)
             prev = L
-        # a licence or "Cite this article" notice printed under the notes is not a note
-        run = [L for L in run if not re.match(r"\s*(©|Cite this article|\(c\)\s)", L["text"])]
-        st = [L for L in run if starts_note(L)]
+        # a licence or "Cite this article" notice printed with the notes is not a note: the notice and its
+        # following lines (up to the next numbered note) are set apart
+        kept, notice, in_notice = [], [], False
+        for L in run:
+            if re.match(r"\s*(©|Cite this article|\(c\)\s)", L["text"]):
+                in_notice = True
+            elif starts_note(L):
+                in_notice = False
+            (notice if in_notice else kept).append(L)
+        st = [L for L in kept if starts_note(L)]
         if st:
-            foot |= {id(L) for L in run}
+            foot |= {id(L) for L in kept}
             starts |= {id(L) for L in st}
-    return foot, starts
+            notices |= {id(L) for L in notice}
+    return foot, starts, notices
 
 
 def _join_across_page_notes(blocks):
@@ -1501,15 +1514,18 @@ def _join_across_page_notes(blocks):
     i = 0
     while i < len(out):
         a = out[i]
-        if a.kind == "para" and not getattr(a, "footnote", False) and (a.text or "").strip():
+        if a.kind == "para" and not getattr(a, "footnote", False) and not getattr(a, "notice", False) \
+                and (a.text or "").strip():
             k = i + 1
-            while k < len(out) and out[k].kind == "para" and getattr(out[k], "footnote", False):
+            while k < len(out) and out[k].kind == "para" and (getattr(out[k], "footnote", False)
+                                                              or getattr(out[k], "notice", False)):
                 k += 1
             if k > i + 1 and k < len(out):
                 b = out[k]
                 left = getattr(b, "min_x", None)
                 if all(x.page == a.page for x in out[i + 1:k]) \
-                        and b.kind == "para" and not getattr(b, "footnote", False) and b.page == a.page + 1 and b.text \
+                        and b.kind == "para" and not getattr(b, "footnote", False) and not getattr(b, "notice", False) \
+                        and b.page == a.page + 1 and b.text \
                         and ((left is not None and getattr(b, "nlines", 1) >= 2
                               and b.first_x - left < 0.6 * getattr(b, "level_size", 10))
                              or (getattr(b, "nlines", 1) == 1 and re.match(r"[a-z]", b.text))):

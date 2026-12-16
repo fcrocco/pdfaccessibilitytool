@@ -1055,3 +1055,44 @@ def test_note_cut_at_the_page_foot_goes_on_in_the_next_notes_not_the_text(tmp_pa
     notes = [re.sub(r"<[^>]+>", "", n) for n in re.findall(r'<p class="footnote">(.*?)</p>', h)]
     assert len(notes) == 2 and "letters of Martin Geyer" in notes[0] and "hunting" not in notes[0]
     assert re.search(r"cut at the foot of\s+for hunting", re.sub(r"<[^>]+>", "", h))
+
+
+def test_licence_notice_under_the_notes_stands_alone(tmp_path):
+    """A licence notice printed under the notes ('© The Author(s) ...', two lines) is neither a note nor body text:
+    the next page's text joins the paragraph cut by the page break, and the cut note goes on in the next notes."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    for pg in range(2):
+        p = d.new_page(width=420, height=640)
+        y = 60
+        first = "of the world were treated as equals at court" if pg else "Royal visits to London were planned"
+        p.insert_text((54 if pg else 66, y), first, fontsize=10)
+        for k in range(12):
+            y += 13
+            p.insert_text((54, y), f"line {k} on page {pg + 1} of the long paragraph about the visits", fontsize=10)
+        y += 13
+        p.insert_text((54, y), "and the rulers" if not pg else "and it ends at last.", fontsize=10)
+        p.draw_line((54, 500), (114, 500), width=0.5)
+        if not pg:
+            p.insert_text((63, 512), "1", fontsize=5.3)
+            p.insert_text((66, 512), "See the report on royal visits, London, 1881.", fontsize=8)
+            p.insert_text((63, 524), "2", fontsize=5.3)
+            p.insert_text((66, 524), "On the court see the letters of", fontsize=8)
+            p.insert_text((54, 540), "© The Author(s), 2026. Published by the Press. This is an Open Access article,", fontsize=8)
+            p.insert_text((54, 550), "distributed under the terms of the Creative Commons Attribution licence.", fontsize=8)
+        else:
+            p.insert_text((54, 512), "Martin Geyer, eds, on the royal nation.", fontsize=8)
+            p.insert_text((63, 524), "3", fontsize=5.3)
+            p.insert_text((66, 524), "Ibid., pp. 12-14.", fontsize=8)
+    path = str(tmp_path / "fn3.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="fn3", ai=False)
+    assert r["content_check"]["identical"]
+    h = open(r["outputs"]["html"]).read()
+    plain = re.sub(r"<[^>]+>", "", h)
+    notes = [re.sub(r"<[^>]+>", "", n) for n in re.findall(r'<p class="footnote">(.*?)</p>', h)]
+    assert len(notes) == 3 and "letters of Martin Geyer" in notes[1]
+    assert not any("Creative Commons" in n or "©" in n for n in notes)
+    assert re.search(r"and the rulers\s+of the world", plain)
+    assert re.search(r"Open Access article,\s+distributed under", plain)
