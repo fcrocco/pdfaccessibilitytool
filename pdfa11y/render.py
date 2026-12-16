@@ -76,7 +76,7 @@ dl.meta dd { margin: 0; grid-column: 2; }
 @media print {
   .table-wrap { overflow: visible; }
   .table-wrap.keep { break-inside: avoid; }
-  .table-wrap.wide { page: wide; }
+  .table-wrap.wide { page: wide; break-before: page; break-after: page; }
   .table-wrap.wide table { font-size: .8rem; }
   .table-wrap.wide th, .table-wrap.wide td { padding: .25rem .3rem; }
   caption { break-after: avoid; }

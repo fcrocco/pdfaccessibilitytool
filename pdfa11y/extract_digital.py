@@ -2136,6 +2136,31 @@ PROSE_RUN = re.compile(r"(?<![\w\\])(?=(?:[A-Za-z]{3,}\s+){2}[A-Za-z]{3,})(?=[^=
                        r"[A-Za-z]{3,}\s+[A-Za-z]{3,}\s+[A-Za-z]{3,}\b")
 
 
+def _drop_prose_clusters(band, N, body):
+    """Lines of the band that sit apart from the formula (a gap of half a line or more) and together read as
+    words of a sentence ("... C]: Normalized channel / weight vector." split at each subscript) are prose."""
+    if not band:
+        return band
+    srt = sorted(band, key=lambda L: L["bbox"].y0)
+    clusters, cur, bottom = [], [srt[0]], srt[0]["bbox"].y1
+    for L in srt[1:]:
+        if L["bbox"].y0 > bottom + 0.6 * body:
+            clusters.append(cur); cur = []
+        cur.append(L)
+        bottom = max(bottom, L["bbox"].y1)
+    clusters.append(cur)
+    keep = []
+    for c in clusters:
+        y0, y1 = min(L["bbox"].y0 for L in c), max(L["bbox"].y1 for L in c)
+        text = " ".join(_clean(L["text"]) for L in sorted(c, key=lambda L: (round(L["bbox"].y0 / 4), L["bbox"].x0)))
+        # (or the end of a sentence: a word and its full stop, "weight vector.")
+        if not (y0 < N["bbox"].y1 and y1 > N["bbox"].y0) and (PROSE_RUN.search(text)
+                                                               or re.search(r"\b[a-z]{3,}[.:]$", text)):
+            continue
+        keep += c
+    return keep
+
+
 def _find_equations(page, lines, body):
     """Numbered display equations: a "(n)" line at a column's right edge plus the indented/math lines
     around it. Returns (items, consumed line ids)."""
@@ -2167,6 +2192,7 @@ def _find_equations(page, lines, body):
             # the end of a sentence set beside the formula's first line is prose, not part of it
             band = [L for L in band or [] if not (PROSE_RUN.search(_clean(L["text"]))
                                                   and not (L["bbox"].y0 < N["bbox"].y1 and L["bbox"].y1 > N["bbox"].y0))]
+            band = _drop_prose_clusters(band, N, body)
             if not band:
                 continue
             rect = pymupdf.Rect(N["bbox"])
@@ -2225,6 +2251,12 @@ def _find_equations(page, lines, body):
             for L in seq:
                 if L not in band and L["bbox"].intersects(grow) and mathy(L):
                     band.append(L); rect |= L["bbox"]
+        band = _drop_prose_clusters(band, N, body)
+        if not band:
+            continue
+        rect = pymupdf.Rect(N["bbox"])
+        for L in band:
+            rect |= L["bbox"]
         band.append(N)
         body_rect = pymupdf.Rect(rect.x0 - 2, rect.y0 - 2, N["bbox"].x0 - 4, rect.y1 + 2)
         if body_rect.width < 10 or body_rect.height < 5:
