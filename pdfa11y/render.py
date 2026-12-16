@@ -76,8 +76,12 @@ dl.meta dd { margin: 0; grid-column: 2; }
 @media print {
   .table-wrap { overflow: visible; }
   .table-wrap.keep { break-inside: avoid; }
+  .table-wrap.wide { page: wide; break-before: page; break-after: page; }
+  .table-wrap.wide table { font-size: .8rem; }
+  .table-wrap.wide th, .table-wrap.wide td { padding: .25rem .3rem; }
   caption { break-after: avoid; }
   @page { size: letter; margin: 0.8in 0.8in 0.9in; }
+  @page wide { size: letter landscape; margin: 0.6in 0.6in 0.7in; }
   main { max-width: none; padding: 0; }
   h2 { break-after: avoid; } h3 { break-after: avoid; }
   figure, tr { break-inside: avoid; }
@@ -373,8 +377,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
         elif k == "equation":
             meta = alt_map.get(b.img_id, {})
             num = b.caption
-            speech = meta.get("alt") or f"Equation {num}: {b.text}"
             label = f"Equation {num}"
+            speech = meta.get("alt") or b.text or ""
             # LaTeX drafted by AI is not shown to readers until a person approves it: an AI transcription
             # of an equation could differ from the author's. Until then the original typeset equation is shown.
             reviewed = meta.get("source") != "ai-draft"
@@ -389,7 +393,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 body = mm
             else:
                 # PDF (and fallback): the original typeset equation as an image with spoken alt text
-                alt = label + ": " + speech
+                # the name once ("Equation 20: ..."), even when the spoken text already starts with it
+                alt = speech if speech.startswith(label) else label + ": " + speech
                 img = b.img_bytes if for_pdf else (getattr(b, "preview_png", None) or b.img_bytes)
                 # printed size (points) -> CSS pixels, so the equation reads at the size of the text around it
                 es = getattr(b, "eq_size", None)
@@ -563,8 +568,44 @@ def render_pdf(html_str: str, out_path: str, title: str):
         _tag_inline_formulas()
     if "image/svg+xml" in html_str:
         _svg_as_one_drawing()
-    weasyprint.HTML(string=html_str).write_pdf(out_path, pdf_variant="pdf/ua-1")
+    doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1")
+    wide = _overflowing_tables(doc)
+    if wide:
+        # a table too wide for a portrait page would run off its right edge: print it on a landscape page
+        html_str = _mark_wide_tables(html_str, wide)
+        doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1")
+    doc.write_pdf(out_path, pdf_variant="pdf/ua-1")
     _fix_tags(out_path)
+
+
+def _overflowing_tables(doc) -> set:
+    """Indexes (in document order) of the tables whose laid-out width runs past a page's right margin."""
+    seen, out = [], set()
+    for page in doc.pages:
+        pb = page._page_box
+        right = pb.margin_width() - pb.margin_right + 1
+        stack = [pb]
+        while stack:
+            b = stack.pop()
+            el = getattr(b, "element", None)
+            if type(b).__name__ == "TableBox" and el is not None:
+                if el not in seen:
+                    seen.append(el)
+                if b.position_x + b.margin_width() > right:
+                    out.add(seen.index(el))
+            stack.extend(reversed(getattr(b, "children", []) or []))
+    return out
+
+
+def _mark_wide_tables(html_str: str, wide: set) -> str:
+    """Adds "wide" to the wrapper of each listed table (every document table sits in one wrapper, in order)."""
+    n = -1
+
+    def sub(m):
+        nonlocal n
+        n += 1
+        return f'<div class="table-wrap{m.group(1)} wide"' if n in wide and "wide" not in m.group(1) else m.group(0)
+    return re.sub(r'<div class="table-wrap([^"]*)"', sub, html_str)
 
 
 # table cells stay even when empty: removing one would shift the cells after it into the wrong column

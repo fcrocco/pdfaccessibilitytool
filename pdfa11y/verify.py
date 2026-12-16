@@ -392,14 +392,21 @@ def original_pdf_lines(path: str) -> list:
     out = []
     for pno, page in enumerate(pymupdf.open(path), 1):
         H, W = page.rect.height, page.rect.width
+        lines = []
         for b in page.get_text("rawdict")["blocks"]:
             for l in b.get("lines", []):
                 t = "".join(fix_text(s["font"], span_text_with_spaces(s)) for s in l["spans"])
-                if t.strip():
-                    # 6th: a line running up or down the outer edge of the page (a publisher's download stamp)
-                    x0, x1 = l["bbox"][0], l["bbox"][2]
-                    side = abs(l["dir"][1]) > 0.9 and (x0 > 0.85 * W or x1 < 0.15 * W)
-                    out.append((pno, l["bbox"][1], l["bbox"][3], H, t, side))
+                # a lone punctuation glyph set huge (a 120-pt "-" as a bar beside "RESEARCH PAPER") is decoration
+                if t.strip() and not (len(t.strip()) == 1 and not t.strip().isalnum()
+                                      and max(s_["size"] for s_ in l["spans"]) >= 30):
+                    lines.append((l, t))
+        up = lambda l: abs(l["dir"][1]) > 0.9
+        for l, t in lines:
+            # 6th: a line running up or down the outer edge of the page (a publisher's download stamp)
+            x0, x1 = l["bbox"][0], l["bbox"][2]
+            side = up(l) and (x0 > 0.85 * W or x1 < 0.15 * W)
+            # 7th: the line runs up or down the page (a sideways table): never a running header or footer
+            out.append((pno, l["bbox"][1], l["bbox"][3], H, t, side, up(l)))
     return out
 
 
@@ -427,12 +434,21 @@ def download_stamps(lines) -> set:
     not the article: like a running footer, it is an artifact (and never an attribution notice)."""
     from collections import defaultdict
     norm = lambda t: re.sub(r"\d+", "#", re.sub(r"\s+", " ", t).strip().lower())[:80]
-    pages = defaultdict(set)
+    pages, said = defaultdict(set), set()
     for l in lines:
         if (len(l) > 5 and l[5]) or DOWNLOAD_STAMP_RE.search(l[4]):
             pages[norm(l[4])].add(l[0])
+            if DOWNLOAD_STAMP_RE.search(l[4]):
+                said.add(norm(l[4]))
+    # pages printed sideways (landscape tables): their own edge lines (a caption, notes) run up the edge too
+    chars, upchars = defaultdict(int), defaultdict(int)
+    for l in lines:
+        chars[l[0]] += len(l[4])
+        upchars[l[0]] += len(l[4]) if len(l) > 6 and l[6] else 0
+    sideways = {p for p in chars if upchars[p] >= 0.6 * chars[p]}
     npages = max(1, len({l[0] for l in lines}))
-    keys = {k for k, v in pages.items() if len(v) >= max(2, min(3, 0.3 * npages))}
+    # a stamp says "Downloaded from", or also runs up the edge of an ordinary upright page
+    keys = {k for k, v in pages.items() if len(v) >= max(2, min(3, 0.3 * npages)) and (k in said or v - sideways)}
     return {i for i, l in enumerate(lines) if ((len(l) > 5 and l[5]) or DOWNLOAD_STAMP_RE.search(l[4]))
             and norm(l[4]) in keys}
 
@@ -445,7 +461,7 @@ def _page_artifacts(lines):
     pages = sorted({l[0] for l in lines})
     npages = max(1, len(pages))
     zone, numy = Counter(), Counter()
-    inz = lambda l: l[2] < 0.09 * l[3] or l[1] > 0.85 * l[3]
+    inz = lambda l: (l[2] < 0.09 * l[3] or l[1] > 0.85 * l[3]) and not (len(l) > 6 and l[6])
     edge = lambda l: l[2] < 0.07 * l[3] or l[1] > 0.92 * l[3]
     alone = lambda i, l: not any(j != i and m[0] == l[0] and abs(m[1] - l[1]) < 3 for j, m in enumerate(lines))
     isnum = lambda t: re.fullmatch(r"(page\s*)?#+(\s*(of|/)\s*#+)?", norm(t)) is not None
@@ -647,7 +663,7 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
     cats = Counter()
     art = _page_artifacts(original_lines)
     art -= set(attribution_notices(original_lines, art))     # a copyright notice is content, once
-    kept = []
+    kept, stars = [], []
     for i, l in enumerate(original_lines):
         t = l[4]
         if i in art:
@@ -660,7 +676,10 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         if t2 != t:
             cats["dot leaders (layout)"] += 1
         t3 = re.sub(r"^\s*[" + re.escape(BULLETS) + r"]\s+", "", t2)    # bullets -> <ul>
-        if t3 != t2:
+        if t3 != t2 and t2.lstrip().startswith("*"):
+            stars.append(len(kept))                                     # "* Corresponding author": a note mark,
+            t3 = t2                                                     # a bullet only if the copy made a list
+        elif t3 != t2:
             cats["list bullet → list markup"] += 1
         kept.append(t3)
     # numbered lines that became an <ol>: the browser prints the numbers
@@ -679,6 +698,13 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
                 for t in li.select("[data-a11y-original]"):      # a formula reads as the page printed it
                     t.replace_with(t["data-a11y-original"])
                 li_keys.append(key(li.get_text("")))
+    ul_keys = [key(li.get_text("")) for h_ in htmls for ul in BeautifulSoup(h_, "lxml").find_all("ul")
+               for li in ul.find_all("li", recursive=False)]
+    for k in stars:
+        rest = re.sub(r"^\s*\*\s+", "", kept[k])
+        if any(len(x) >= 2 and (x.startswith(key(rest)) or key(rest).startswith(x)) for x in ul_keys):
+            kept[k] = rest
+            cats["list bullet → list markup"] += 1
     for k, t in enumerate(kept):
         m = re.match(r"^\s*\d{1,2}[.)]\s+", t)
         lk = key(t[m.end():]) if m else ""
@@ -772,6 +798,11 @@ def pdf_matches_html(pdf_path: str, html_str: str) -> dict:
     dc, ic = Counter(w for w, _ in dele), Counter(w for w, _ in ins)
     moved = dc & ic
     dc, ic = dc - moved, ic - moved
+    # header rows repeated on each PDF page a table runs over (before list markers take their numbers, "(n = 7)")
+    for hr in heads:
+        hc = Counter(hr)
+        while hc and all(ic[w] >= c for w, c in hc.items()):
+            ic -= hc
     marker = Counter()
     for w in list(ic):
         if w in ("•", "◦", "▪", "‣", "–") or (w == "." ) or re.fullmatch(r"\d{1,3}", w):
@@ -783,10 +814,6 @@ def pdf_matches_html(pdf_path: str, html_str: str) -> dict:
     for w, c in marker.items():
         take = min(c, budget); allowed[w] = take; budget -= take
     ic -= allowed
-    for hr in heads:
-        hc = Counter(hr)
-        while hc and all(ic[w] >= c for w, c in hc.items()):
-            ic -= hc
     diffs = [{"type": "only in HTML", "token": w, "count": c} for w, c in dc.most_common(40)] + \
             [{"type": "only in PDF", "token": w, "count": c} for w, c in ic.most_common(40)]
     return {"identical": not diffs, "html_tokens": len(h), "pdf_tokens": len(p), "differences": diffs,

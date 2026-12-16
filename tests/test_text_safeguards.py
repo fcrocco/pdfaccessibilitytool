@@ -810,3 +810,142 @@ def test_download_stamp_up_the_page_edge_is_page_furniture(tmp_path):
     assert r["attribution_check"]["ok"], r["attribution_check"]
     # the same words in the middle of one page, sideways, are content
     assert not verify.download_stamps([(1, 100, 400, 800, "Table 2: results by state", True)])
+
+
+def test_sideways_landscape_table_is_kept(tmp_path):
+    """A landscape table printed sideways on a portrait page (with its caption and notes) is read turned upright:
+    its text is in the copy, as a table, and a download stamp up the page edge stays out."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    land = pymupdf.open()
+    lp = land.new_page(width=782, height=595)
+    lp.insert_text((50, 60), "Table 3. Long-run effects of climate change on growth", fontsize=9)
+    rows = [["Measure", "Real GSP", "Per Capita", "Employment", "Per Worker"]] + \
+        [[f"Row {i}", f"-0.0{i}91***", f"(0.0{i}08)", f"0.{i}092", f"-0.{i}245"] for i in range(1, 9)]
+    y = 90
+    for r in rows:
+        for x, c in zip([50, 200, 320, 440, 560], r):
+            lp.insert_text((x, y), c, fontsize=8)
+        y += 18
+    lp.draw_line((45, 78), (700, 78))
+    lp.draw_line((45, y - 10), (700, y - 10))
+    lp.insert_text((50, y + 10), "Notes: standard errors in parentheses; stars mark significance levels.", fontsize=7)
+    d = pymupdf.open()
+    for k in range(3):
+        p = d.new_page(width=595, height=782)
+        if k == 1:
+            p.show_pdf_page(p.rect, land, 0, rotate=90)
+        else:
+            p.insert_text((72, 90), f"Section {k + 1}", fontsize=15)
+            p.insert_text((72, 120), f"Body text of page {k + 1} explains the results in plain words.", fontsize=11)
+        p.insert_text((585, 700), "Downloaded from academic.example.org/ooec/article/doi/10.1093/x/6824397 by A "
+                      "University user on 15 December 2026", fontsize=6, rotate=90)
+    path = str(tmp_path / "side.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="s", ai=False)
+    assert r["content_check"]["identical"], r["content_check"]["unexplained"][:5]
+    h = open(r["outputs"]["html"]).read()
+    assert h.count("<table") == 1 and "-0.0391***" in h and "Notes:" in h and "Downloaded" not in h
+    assert r["allowed_changes_check"]["ok"] and r["pdf_text_check"]["identical"]
+
+
+def test_wide_sideways_table_fits_a_landscape_page_and_running_head_stays_furniture(tmp_path):
+    """A 13-column landscape table read from two sideways pages prints on landscape pages of the accessible PDF
+    (no column runs off the page), and the running head those pages carried still counts as page furniture."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    land = pymupdf.open()
+    lp = land.new_page(width=782, height=595)
+    lp.insert_text((40, 60), "Table 3. Long-run effects of climate change on growth", fontsize=9)
+    rows = [["Measure"] + [f"{k * 10} Year MA" for k in range(2, 14)]] + \
+        [[f"Row {i}"] + [f"-0.{i}{c:02d}1***" for c in range(12)] for i in range(1, 15)]
+    y = 90
+    for r in rows:
+        for j, c in enumerate(r):
+            lp.insert_text((40 + 56 * j, y), c, fontsize=7)
+        y += 18
+    lp.draw_line((35, 78), (760, 78))
+    lp.draw_line((35, y - 10), (760, y - 10))
+    lp.insert_text((40, y + 10), "Notes: standard errors in parentheses.", fontsize=7)
+    d = pymupdf.open()
+    for k in range(11):
+        p = d.new_page(width=595, height=782)
+        if k in (4, 6):
+            p.show_pdf_page(p.rect, land, 0, rotate=90)
+        else:
+            p.insert_text((72, 120), f"Section {k + 1}", fontsize=15)
+            for i in range(8):
+                p.insert_text((72, 150 + 16 * i), f"Body text of page {k + 1} line {i} explains the results.",
+                              fontsize=11)
+        if k % 2 == 0:
+            p.insert_text((250, 40), "Mohaddes et al.", fontsize=8)
+        p.insert_text((540, 40), str(k + 3), fontsize=8)
+    path = str(tmp_path / "wide.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="w", ai=False)
+    assert r["content_check"]["identical"], r["content_check"]["unexplained"][:5]
+    assert r["pdf_text_check"]["identical"]
+    h = open(r["outputs"]["html"]).read()
+    assert h.count("<table") == 2 and "Mohaddes" not in h
+    out = pymupdf.open(r["outputs"]["pdf"])
+    assert any(pg.rect.width > pg.rect.height for pg in out)
+    for pg in out:
+        assert not [w for w in pg.get_text("words") if w[2] > pg.rect.width + 0.5]
+
+
+def _table_page(path, cells, rules, extra_pages=2):
+    import pymupdf
+    d = pymupdf.open()
+    for k in range(extra_pages + 1):
+        p = d.new_page(width=595.3, height=782.4)
+        if k == 1:
+            for x, y, t, bold in cells:
+                p.insert_text((x, y + 6.8), t, fontsize=8, fontname="hebo" if bold else "helv")
+            for y in rules:
+                p.draw_rect(pymupdf.Rect(45.4, y, 549.9, y + 0.6), color=None, fill=(0, 0, 0))
+            y0 = 460
+        else:
+            y0 = 80
+        for i in range(12):
+            p.insert_text((45.4, y0 + 11.45 * i), f"Plain body text of the article, line {i}, explains the method.", fontsize=9)
+    d.save(path)
+
+
+def test_table_with_wrapped_cells_and_cited_references_stays_one_table(tmp_path):
+    """Borderless tables whose cells wrap to a second line ("[B, 128," / "1024]"), whose first column cites
+    references ("[22]"), or whose header label sits over long left-aligned names stay one table, row by row."""
+    from pdfa11y.pipeline import remediate
+    X = [50.3, 113.1, 190.0, 255.3, 307.0, 387.5, 434.2, 505.5]
+    cells = [(45.4, 34.3, "TABLE 2 | Layer settings of the model.", True)]
+    for x, t in zip(X, ["Stage", "Layer type", "Kernel", "Units", "Map size", "Activation", "Output", "Weights"]):
+        cells.append((x, 60, t, True))
+    rows = [("Input stage", "Filter bank", "1 x 15", "64", "[B, 64,", "ReLU", "[B, 64,", "9728"),
+            ("Branch one", "Conv + Conv", "1 x 1,", "32", "[B, 32,", "ReLU", "[B, 32,", "32896"),
+            ("Branch two", "Conv + Conv", "1 x 1,", "64", "[B, 64,", "ReLU", "[B, 64,", "144768"),
+            ("Fusion", "Pool + conv", "1 x 1", "128", "[B, 128,", "Softmax", "[B, 128,", "16512")]
+    y = 77.8
+    for r in rows:
+        for x, t in zip(X, r):
+            cells.append((x, y, t, False))
+        for x, t in ((190.0, "1 x 3"), (307.0, "1024]"), (434.2, "1024]")):
+            cells.append((x, y + 11.45, t, False))
+        y += 25.2
+    cells.append((45.4, 200, "TABLE 3 | Comparison with earlier methods.", True))
+    for x, t in ((50.3, "Reference"), (191.6, "Method"), (331.3, "Accuracy"), (392.4, "Precision"), (453.8, "Recall")):
+        cells.append((x, 224, t, True))
+    y = 238
+    for ref, m, vals in (("[22]", "Deep learning", "90.76 89.23 91.05"), ("[23]", "Deep metric learning", "86.68 85.17 87.02"),
+                         ("[24]", "Convolutional network on short time", "92.63 93.58 91.85"),
+                         ("[26]", "Transfer learning", "85.41 84.06 86.25"), ("This paper", "Our model", "94.31 95.17 93.69")):
+        cells += [(50.3, y, ref, False), (98.8, y, m, False)]
+        cells += [(x, y, v, False) for x, v in zip((340.9, 402.1, 456.9), vals.split())]
+        y += 13.9
+    path = str(tmp_path / "t.pdf")
+    _table_page(path, cells, (49.4, 74.3, 182.0, 215.5, 233.0, 310.0))
+    r = remediate(path, str(tmp_path / "out"), name="t", ai=False)
+    assert r["content_check"]["identical"], r["content_check"]["unexplained"][:5]
+    assert r["pdf_text_check"]["identical"]
+    h = open(r["outputs"]["html"]).read()
+    assert h.count("<table") == 2
+    assert "<td>[B, 128, 1024]</td>" in h and "<td>1 x 1, 1 x 3</td>" in h
+    assert "<td>Convolutional network on short time</td>" in h and ">Method<" in h

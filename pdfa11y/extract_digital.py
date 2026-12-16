@@ -186,10 +186,71 @@ def _render_clip(page, rect, dpi=110):
 
 
 # ------------------------------------------------------------------ main
+STAMP_RE = re.compile(r"^\W*(?:[\d,\s]+)?downloaded\s+from\s+\S+.*\bon\b|\bby guest on\b", re.I)
+
+
+def _sideways_pages(doc) -> dict:
+    """{page index: rotation} for pages printed sideways on a portrait page (a landscape table with its caption
+    and notes): most of their text runs up (or down) the page."""
+    out = {}
+    for pno, page in enumerate(doc):
+        up = down = flat = 0
+        W = page.rect.width
+        for b in page.get_text("dict")["blocks"]:
+            for ln in b.get("lines", []):
+                n = sum(len(sp["text"].strip()) for sp in ln["spans"])
+                dx, dy = ln["dir"]
+                if abs(dy) > 0.9 and (ln["bbox"][0] > 0.85 * W or ln["bbox"][2] < 0.15 * W):
+                    continue                             # a stamp up the page edge, not the page's content
+                if abs(dy) > 0.9:
+                    up, down = (up + n, down) if dy < 0 else (up, down + n)
+                else:
+                    flat += n
+        total = up + down + flat
+        if total >= 100 and max(up, down) >= 0.6 * total:
+            out[pno] = 270 if up >= down else 90
+    return out
+
+
+def _upright_copy(path: str):
+    """A copy of the PDF in which sideways pages are turned upright (as a reader turns the page), so their text
+    and tables are read like any other page. Returns (path to read, {page: rotation}) — the original path when no
+    page is sideways. The copy is only read from; the original stays the reference for every check."""
+    import tempfile
+    src = pymupdf.open(path)
+    turn = _sideways_pages(src)
+    if not turn:
+        src.close()
+        return path, {}
+    out = pymupdf.open()
+    out.insert_pdf(src)
+    for pno, rot in sorted(turn.items()):
+        r = src[pno].rect
+        out.delete_page(pno)
+        page = out.new_page(pno, width=r.height, height=r.width)
+        page.show_pdf_page(page.rect, src, pno, rotate=rot)
+    out.set_metadata(src.metadata or {})
+    try:
+        out.set_toc(src.get_toc())
+    except Exception:                                # noqa: BLE001 - an odd outline: headings are found anyway
+        pass
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix="upright-")
+    os.close(fd)
+    out.save(tmp)
+    out.close()
+    src.close()
+    return tmp, turn
+
+
 def build_document(path: str, source_name: str) -> Document:
+    orig_path = path
+    path, turned = _upright_copy(path)
     doc = pymupdf.open(path)
     plum = pdfplumber.open(path)
     notes = []
+    if turned:
+        notes.append(f"Read {len(turned)} sideways page{'s' if len(turned) != 1 else ''} (landscape tables) turned "
+                     "upright, so their text and tables are kept.")
     DISPOSITIONS.clear()
     npages = len(doc)
 
@@ -198,6 +259,7 @@ def build_document(path: str, source_name: str) -> Document:
     page_lines = []
     page_frames = []
     size_chars = Counter()
+    side_stamps = []
     for pno, page in enumerate(doc):
         d = page.get_text("rawdict", sort=False)
         page_frames.append([(b["bbox"], sum(1 for l in b["lines"] if any(c["c"].strip() for s in l["spans"] for c in s["chars"])))
@@ -208,6 +270,9 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             for l in b["lines"]:
                 if abs(l["dir"][1]) > 0.1:
+                    t_side = "".join(c["c"] for s_ in l["spans"] for c in s_["chars"])
+                    if STAMP_RE.search(t_side):
+                        side_stamps.append((pno, t_side))
                     continue
                 new_spans = []
                 for s in l["spans"]:
@@ -224,6 +289,8 @@ def build_document(path: str, source_name: str) -> Document:
                 if not spans:
                     continue
                 text = "".join(s["text"] for s in spans)
+                if len(text.strip()) == 1 and not text.strip().isalnum() and max(s["size"] for s in spans) >= 30:
+                    continue                             # a huge lone "-" or "|" drawn as a bar: decoration
                 icon_spans = [s for s in spans if ICON_FONTS.search(s["font"]) and not s["text"].strip()]
                 if not text.strip() and not icon_spans:
                     continue
@@ -233,6 +300,19 @@ def build_document(path: str, source_name: str) -> Document:
                     if s["text"].strip():
                         size_chars[round(s["size"], 1)] += len(s["text"])
         page_lines.append(lines)
+    # a publisher's download stamp ("Downloaded from ... by <institution> on <date>") repeated on 2 or more pages:
+    # page furniture added at download time (verify.download_stamps treats it the same way)
+    snorm = lambda t: re.sub(r"\d+", "#", re.sub(r"\s+", " ", t).strip().lower())[:80]
+    stamp_pages = defaultdict(set)
+    for pno, t in side_stamps:
+        stamp_pages[snorm(t)].add(pno)
+    for pno, lines in enumerate(page_lines):
+        for L in lines:
+            if STAMP_RE.search(L["text"]):
+                stamp_pages[snorm(L["text"])].add(pno)
+    stamps = {k for k, v in stamp_pages.items() if len(v) >= 2}
+    if stamps:
+        page_lines = [[L for L in lines if snorm(L["text"]) not in stamps] for lines in page_lines]
     body = size_chars.most_common(1)[0][0] if size_chars else 11
     VOCAB.clear()
     for lines in page_lines:
@@ -250,6 +330,18 @@ def build_document(path: str, source_name: str) -> Document:
             if L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H:
                 seen.add(norm(L["text"]))
         zone_count.update(seen)
+    if turned:
+        # a page read turned upright still carried the running header across its top as printed: count it there
+        with pymupdf.open(orig_path) as od:
+            for pno in turned:
+                H = od[pno].rect.height
+                seen = set()
+                for b in od[pno].get_text("dict")["blocks"]:
+                    for l in b.get("lines", []):
+                        bb = l["bbox"]
+                        if abs(l["dir"][1]) <= 0.1 and (bb[3] < 0.09 * H or bb[1] > 0.85 * H):
+                            seen.add(norm("".join(sp["text"] for sp in l["spans"])))
+                zone_count.update(seen)
     # an equation number such as "(4.227)" can sit in the bottom margin on many pages: it is content, not a footer
     repeated = {k for k, v in zone_count.items() if v >= max(2, 0.4 * npages)
                 and not re.fullmatch(r"\(#+(\.#+)*[a-z]?\)", k)}
@@ -282,7 +374,9 @@ def build_document(path: str, source_name: str) -> Document:
             is_num = re.fullmatch(r"(page\s*)?[#\s]+(\s*of\s*#+)?", nl) is not None
             if inzone and is_num:
                 # a bare number is a page number only when it stands alone on its line
-                if alone and (round(L["bbox"].y0 / 4) in folio_y or (edge and not has_folio)):
+                # ("1 of 13" names itself a page number: beside the journal line on page 1 it still is one)
+                if (alone or (" of " in nl and round(L["bbox"].y0 / 4) in folio_y)) and \
+                        (round(L["bbox"].y0 / 4) in folio_y or (edge and not has_folio)):
                     artifacts += 1
                     continue
             elif inzone and nl in repeated:
@@ -359,7 +453,10 @@ def build_document(path: str, source_name: str) -> Document:
         cols_free = defaultdict(list)
         for L in free:                                   # a table never spans a frame gutter
             cols_free[_side((L["bbox"].x0 + L["bbox"].x1) / 2, cuts)].append(L)
+        parts = []
         for col_lines in cols_free.values():
+            parts += _split_side_by_side(col_lines, hrules, Wp)
+        for col_lines in parts:
             for r, rows, hspans in _aligned_tables(col_lines, body, hrules):
                 table_rects.append(r)
                 cell_rects.append(r)
@@ -843,6 +940,44 @@ def _ov(a0, a1, b0, b1):
     return max(0.0, min(a1, b1) - max(a0, b0))
 
 
+def _split_side_by_side(lines, hrules, W):
+    """Two tables (or a table and the other column's text) side by side, one in each half of the page: their
+    lines share heights, so read together they would mix into one table. When an empty gutter runs down the
+    middle and the drawn rules stop at it (none crosses it), each half is read on its own."""
+    if not lines or not hrules:
+        return [lines]
+    lo, hi = int(0.3 * W), int(0.7 * W)
+    busy = [False] * (hi - lo + 1)
+    for L in lines:
+        for x in range(max(lo, int(L["bbox"].x0)), min(hi, int(L["bbox"].x1)) + 1):
+            busy[x - lo] = True
+    runs, start = [], None
+    for k, b in enumerate(busy + [True]):
+        if not b and start is None:
+            start = k
+        elif b and start is not None:
+            if k - start >= 6:
+                runs.append((lo + start, lo + k))
+            start = None
+    if not runs:
+        return [lines]
+    a, b = min(runs, key=lambda r: abs((r[0] + r[1]) / 2 - W / 2))
+    mid = (a + b) / 2
+    if any(h.x0 < mid - 2 and h.x1 > mid + 2 for h in hrules):
+        return [lines]                                   # a rule across the gutter: one table across the page
+    left = [L for L in lines if L["bbox"].x1 <= mid]
+    right = [L for L in lines if L["bbox"].x0 >= mid]
+    return [left, right] if left and right else [lines]
+
+
+def _bold_row(g):
+    sp = [s for L in g["lines"] for s in L["spans"] if s["text"].strip()]
+    return bool(sp) and all(s["flags"] & 16 or "bold" in s["font"].lower() for s in sp)
+
+
+CAPTION_START = re.compile(r"^\s*(table|fig\.?|figure)\s+\d+", re.I)
+
+
 def _aligned_tables(lines, body, hrules=()):
     """Borderless/booktabs tables: >=3 consecutive rows whose cells fall into shared column intervals
     (works for left-, right- and centre-aligned columns). Header rows above the body may wrap or span
@@ -876,27 +1011,66 @@ def _aligned_tables(lines, body, hrules=()):
             r["rect"] |= L["bbox"]
 
     def prose(r):
-        multi = [c[1].strip() for c in r["cells"] if len(c[1].split()) >= 3]
+        # ("ratio = 16" is a cell of a table, not words of a sentence)
+        multi = [c[1].strip() for c in r["cells"] if len(re.findall(r"[^\W\d_]{2,}", c[1])) >= 3]
         return bool(multi) and sum(1 for t in multi if t[:1].islower()) > 0.3 * len(multi)
 
     found, i = [], 0
     while i < len(rows):
-        if len(rows[i]["cells"]) < 3 or prose(rows[i]):
+        if len(rows[i]["cells"]) < 3 or prose(rows[i]) or CAPTION_START.match(rows[i]["cells"][0][1]):
             i += 1; continue
         group = [rows[i]]
         cols = _merge_iv([(c[0], c[2]) for c in rows[i]["cells"]])
         j = i + 1
+
+        def full(r):
+            hit = sum(1 for c in r["cells"] if any(_ov(c[0], c[2], a, b) > 0 for a, b in cols))
+            return len(r["cells"]) >= 2 and hit >= min(3, len(r["cells"]))
+
+        def wrapped(r, above):
+            # the second line of cells that wrap ("bank)" under "1D conv (filter"): set tight under the row above,
+            # every piece inside a column
+            # (each piece within one column: a line of running text crosses the columns)
+            return len(r["cells"]) <= 2 and r["rect"].y0 - above["rect"].y1 < body * 0.6 and \
+                all(sum(1 for a, b in cols if _ov(c[0], c[2], a, b) > 0) == 1 for c in r["cells"])
+        since_rule = 1
+
+        def rule_between(a, b):
+            gx0 = min(c[0] for c in a["cells"]) if a["cells"] else a["rect"].x0
+            w = max(x1 for _, x1 in cols) - min(x0 for x0, _ in cols)
+            return any(a["rect"].y1 - 2 <= h.y0 <= b["rect"].y0 + 2 and h.width >= 0.6 * w and h.x0 < gx0 + w
+                       for h in hrules)
         while j < len(rows):
             r = rows[j]
-            if r["rect"].y0 - group[-1]["rect"].y1 >= body * 1.5 or prose(r):
+            if r["rect"].y0 - group[-1]["rect"].y1 >= body * 1.5:
                 break
-            hit = sum(1 for c in r["cells"] if any(_ov(c[0], c[2], a, b) > 0 for a, b in cols))
-            if len(r["cells"]) >= 2 and hit >= min(3, len(r["cells"])):
+            if rule_between(group[-1], r):
+                # a rule across the table after several rows is its bottom rule (a footnote follows), not the
+                # header's underline
+                if since_rule >= 4:
+                    break
+                since_rule = 0
+            if prose(r) and not wrapped(r, rows[j - 1]):
+                break
+            if full(r):
                 group.append(r)
+                since_rule += 1
                 cols = _merge_iv(cols + [(c[0], c[2]) for c in r["cells"]])
                 j += 1
-            else:
-                break
+                continue
+            # wrapped lines join only when a full row of the table follows them
+            k = j
+            while k < len(rows) and wrapped(rows[k], rows[k - 1]):
+                k += 1
+            last = rows[k - 1]["rect"] if k > j else None
+            ends = last is not None and any(last.y1 - 2 <= h.y0 <= last.y1 + body * 1.5 and h.x0 < last.x1 and h.x1 > last.x0
+                                            for h in hrules)     # the table's bottom rule right under them
+            if k > j and (ends or k < len(rows) and rows[k]["rect"].y0 - rows[k - 1]["rect"].y1 < body * 1.5
+                          and not prose(rows[k]) and full(rows[k])):
+                group += rows[j:k]
+                j = k
+                continue
+            break
         cols = _columns_by_coverage(group) or cols
         if len(group) < 3 or len(cols) < 3:
             i += 1; continue
@@ -904,37 +1078,73 @@ def _aligned_tables(lines, body, hrules=()):
         if sum(lens) / len(lens) > 30 or sum(1 for x in lens if x > 60) > 0.2 * len(lens) or max(lens) > 90:
             i += 1; continue                             # long running text in columns, not a data table
         # leading text-only rows of a numeric table are header rows
-        numf = lambda g: sum(1 for c in g["cells"] if re.fullmatch(r"[\d.,\u2013\u2212\-+\u00d7%()\s]+", c[1].strip())) / max(1, len(g["cells"]))
+        numf = lambda g: sum(1 for c in g["cells"] if re.search(r"\d", c[1]) and re.fullmatch(r"[\d.,\u2013\u2212\-+\u00d7%()\s]+", c[1].strip())) / max(1, len(g["cells"]))
         inner = []
-        while len(group) > 2 and numf(group[0]) < 0.3 and any(numf(g) >= 0.5 for g in group[1:]):
+        span = cols[-1][1] - cols[0][0]
+        # a rule across most of the table (the header's underline; not the short rule under a column group)
+        ruled = lambda a, b: any(a["rect"].y1 - 2 <= h.y0 <= b["rect"].y0 + 2 and h.x0 < b["rect"].x1 and h.x1 > b["rect"].x0
+                                 and h.width >= 0.6 * span for h in hrules)
+        while len(group) > 2 and numf(group[0]) < 0.3 and any(numf(g) >= 0.5 for g in group[1:]) \
+                and not (inner and ruled(inner[-1], group[0])):   # the header ends at its underline
             inner.append(group.pop(0))
         ncol = len(cols)
 
         def col_of(c):
             return max(range(ncol), key=lambda k: _ov(c[0], c[2], *cols[k]) or -abs((c[0] + c[2]) / 2 - sum(cols[k]) / 2))
-        body_rows = []
+        body_rows, ext = [], [[1e9, -1e9] for _ in range(ncol)]
         for g in group:
             row = [""] * ncol
             for c in g["cells"]:
                 k = col_of(c)
                 row[k] = (row[k] + " " + c[1]).strip()
+                ext[k] = [min(ext[k][0], c[0]), max(ext[k][1], c[2])]
             body_rows.append(row)
+        # a header label centred over a column of left-aligned text ("Method" over long method names) can
+        # look like a column of its own: one cell, inside the span of the column beside it -> that column
+        for k in range(ncol - 1, 0, -1):
+            filled = [ri for ri, r in enumerate(body_rows) if r[k]]
+            if len(filled) <= 1 and len(body_rows) >= 3 and not (filled and body_rows[filled[0]][k - 1]) and \
+                    ext[k - 1][0] <= (cols[k][0] + cols[k][1]) / 2 <= ext[k - 1][1]:
+                if filled:
+                    body_rows[filled[0]][k - 1] = body_rows[filled[0]][k]
+                for r in body_rows:
+                    del r[k]
+                cols[k - 1] = [cols[k - 1][0], max(cols[k - 1][1], cols[k][1])]
+                del cols[k]
+                del ext[k]
+                ncol -= 1
         # continuation lines: a row with only 1-2 cells directly under a full row continues its cells
         merged_rows = []
         for g, row in zip(group, body_rows):
             filled = sum(1 for c in row if c)
-            if merged_rows and filled <= 2 and filled < ncol - 1 and not row[0] and \
-                    g["rect"].y0 - merged_rows[-1][1].y1 < body * 0.6:
+            # (a first-column label that wraps, "DAM channel / attention", only when set as tight as wrapped lines)
+            gap = g["rect"].y0 - merged_rows[-1][1].y1 if merged_rows else 0
+            # (a bold line under plain ones is a section head inside the table, "Structure", not a continuation)
+            # (up to half the columns: "attention | ratio = 16 | 1024]" finishes three cells of the row above)
+            if merged_rows and filled <= max(2, ncol // 2 - 1) and filled < ncol - 1 and gap < body * 0.6 and \
+                    (not row[0] or gap < body * 0.4) and not (_bold_row(g) and not _bold_row(merged_rows[-1][2])) and \
+                    not any(merged_rows[-1][1].y1 - 2 <= h.y0 <= g["rect"].y0 + 2 and h.x0 < g["rect"].x1 and h.x1 > g["rect"].x0
+                            for h in hrules):                # never across a drawn rule (the header's underline)
                 prev = merged_rows[-1][0]
                 for k in range(ncol):
                     if row[k]:
                         prev[k] = (prev[k] + " " + row[k]).strip()
-                merged_rows[-1] = (prev, merged_rows[-1][1] | g["rect"])
+                merged_rows[-1] = (prev, merged_rows[-1][1] | g["rect"], merged_rows[-1][2])
             else:
-                merged_rows.append((row, pymupdf.Rect(g["rect"])))
-        body_rows = [r for r, _ in merged_rows]
+                merged_rows.append((row, pymupdf.Rect(g["rect"]), g))
+        body_rows = [r for r, _, _ in merged_rows]
         refnums = sum(1 for r in body_rows for c in r if re.fullmatch(r"\[\d+\]", c))
-        if len(body_rows) < 3 or refnums >= 2 or max(len(c) for r in body_rows for c in r) > 150:
+        cells_all = [c for r in body_rows for c in r if c]
+        nums = sum(1 for c in cells_all if re.fullmatch(r"[\d.,\u2013\u2212\-+%()\s]+", c))
+        # cited references in a results table ("[22] | Deep learning | 90.76 ...") are not a reference list
+        reflist = refnums >= 2 and nums < 0.3 * len(cells_all)
+        # a column of numbers or counts in most rows makes it a table even when another column holds long
+        # quoted responses ("Example responses" beside their counts)
+        numcol = any(sum(1 for r in body_rows if re.fullmatch(r"[\d.,%()\-\u2212\s]+", r[k] or "x")) >= 0.6 * len(body_rows)
+                     for k in range(ncol))
+        # bullets down the first column: a bulleted list whose items wrap, not a table (a dash is an empty cell)
+        bulleted = sum(1 for r in body_rows if re.fullmatch(r"[•◦▪‣●■](\s*[•◦▪‣●■])*", (r[0] or "").strip())) >= 0.5 * len(body_rows)
+        if len(body_rows) < 3 or reflist or bulleted or max(len(c) for r in body_rows for c in r) > (600 if numcol else 150):
             i += 1; continue                             # two-column reference list / wrapped prose, not a table
         rect = pymupdf.Rect(group[0]["rect"])
         for g in group:
@@ -947,12 +1157,26 @@ def _aligned_tables(lines, body, hrules=()):
             if not (-body * 1.6 <= top - r["rect"].y1 < body * 1.6):
                 break
             c0 = r["cells"]
+            # (a one-piece line that starts left of the table's first column is its caption, set flush left)
             if (len(c0) == 1 and (c0[0][2] - c0[0][0]) > 0.5 * rect.width) or re.match(r"^\s*table\s+\d+", c0[0][1], re.I) \
-                    or prose(r):
+                    or (prose(r) and not all(sum(1 for a, b in cols if _ov(c[0], c[2], a, b) > 0) == 1 for c in c0)) \
+                    or (len(c0) == 1 and c0[0][0] < cols[0][0] - 3 and c0[0][2] > cols[1][0]):
                 break
             hrows.insert(0, r)
             rect |= r["rect"]
             top = r["rect"].y0
+        # rows between the header's underline and the first full row ("Personnel", a group label) are body rows
+        cut = next((k for k in range(len(hrows) - 1, 0, -1) if ruled(hrows[k - 1], hrows[k])), None)
+        if cut is not None and not inner:
+            lead = []
+            for g in hrows[cut:]:
+                row = [""] * ncol
+                for c in g["cells"]:
+                    k = col_of(c)
+                    row[k] = (row[k] + " " + c[1]).strip()
+                lead.append(row)
+            body_rows = lead + body_rows
+            hrows = hrows[:cut]
         hrows = hrows + inner
         merged_h = []
         for r in hrows:
@@ -1005,7 +1229,7 @@ def _header_spans(hrows, cols, hrules=()):
     """Header rows -> [[(text, first_col, colspan), ...], ...], wrapped rows merged."""
     ncol = len(cols)
     centers = [(a + b) / 2 for a, b in cols]
-    out = []
+    out, inside = [], set()                              # (header row, column) of labels inside one column
     for ri, r in enumerate(hrows):
         cells = r["cells"]
         row = []
@@ -1018,7 +1242,16 @@ def _header_spans(hrows, cols, hrules=()):
                          and h.width < 0.9 * (cols[-1][1] - cols[0][0])), None)
             if rule is not None:
                 cov = [k for k in range(ncol) if rule.x0 - 3 <= centers[k] <= rule.x1 + 3] or cov
+            elif lower_has_more and len(cells) > 1 and (
+                    (len(cov) == 1 and not any(_ov(x0, x1, *cols[k]) > 0 for k in range(ncol) if k != cov[0]))
+                    or any(abs((x0 + x1) / 2 - (o[0] + o[2]) / 2) < 0.25 * max(x1 - x0, o[2] - o[0])
+                           or abs(x0 - o[0]) < 2 for o in (hrows[ri + 1]["cells"] if ri + 1 < len(hrows) else []))):
+                # (stacked straight over a label of the next line: "Accuracy" over "(%)")
+                cov = [min(range(ncol), key=lambda k: abs(centers[k] - (x0 + x1) / 2))] if len(cov) != 1 else cov
+                inside.add((ri, cov[0]))
             elif lower_has_more and len(cells) > 1:
+                # (a label sitting inside one column is the top line of that column's own header, "Accuracy"
+                # over "(%)", not a label for a group of columns)
                 # group label: take the columns nearer to it than to its neighbouring labels
                 mids = [(c[0] + c[2]) / 2 for c in cells]
                 me = mids[ci]
@@ -1042,13 +1275,20 @@ def _header_spans(hrows, cols, hrules=()):
                 byk[k][0] = byk[k][0] + " " + t
             elif k not in byk:
                 byk[k] = [t, k, sp]
+            elif sp > 1 and byk[k][2] == 1 and k - 1 in byk:
+                # a two-word label ("Historical Norm:") split over two columns ran into a group label ("20 Year MA"):
+                # the word goes back to its first half, the group label keeps its columns
+                byk[k - 1][0] = byk[k - 1][0] + " " + byk[k][0]
+                byk[k] = [t, k, sp]
+            else:
+                byk[k][0] = byk[k][0] + " " + t          # never lose a label: it joins the one already there
         row = sorted(byk.values(), key=lambda v: v[1])
         out.append(row)
     # group-label rows: a label reaches to where the next label starts
-    for row in out:
+    for ri, row in enumerate(out):
         if len(row) < ncol and len(row) > 1:
             for a, b2 in zip(row, row[1:]):
-                if a[1] + a[2] < b2[1]:
+                if a[1] + a[2] < b2[1] and (ri, a[1]) not in inside:
                     a[2] = b2[1] - a[1]
     merged = []
     for row in out:
@@ -1319,6 +1559,8 @@ def _strip_controls(blocks):
                 setattr(b, f, sub(v))
         b.items = fix(b.items)
         b.rows = fix(b.rows)
+        if getattr(b, "header_spans", None):              # header cells too ("\x02θ\x04˜Tit(m)+" read as header)
+            b.header_spans = fix(b.header_spans)
         if getattr(b, "caption_html", None):
             b.caption_html = sub(b.caption_html)
     return blocks
@@ -1889,6 +2131,36 @@ def _stream_text(band, N):
     return " ".join(t for _, t in sorted(pieces, key=lambda p: p[0]))
 
 
+# three plain words in a row, one of them 5+ letters ("feature extraction stage"): words of a sentence, not a formula
+PROSE_RUN = re.compile(r"(?<![\w\\])(?=(?:[A-Za-z]{3,}\s+){2}[A-Za-z]{3,})(?=[^=+×/]*[A-Za-z]{5,})"
+                       r"[A-Za-z]{3,}\s+[A-Za-z]{3,}\s+[A-Za-z]{3,}\b")
+
+
+def _drop_prose_clusters(band, N, body):
+    """Lines of the band that sit apart from the formula (a gap of half a line or more) and together read as
+    words of a sentence ("... C]: Normalized channel / weight vector." split at each subscript) are prose."""
+    if not band:
+        return band
+    srt = sorted(band, key=lambda L: L["bbox"].y0)
+    clusters, cur, bottom = [], [srt[0]], srt[0]["bbox"].y1
+    for L in srt[1:]:
+        if L["bbox"].y0 > bottom + 0.6 * body:
+            clusters.append(cur); cur = []
+        cur.append(L)
+        bottom = max(bottom, L["bbox"].y1)
+    clusters.append(cur)
+    keep = []
+    for c in clusters:
+        y0, y1 = min(L["bbox"].y0 for L in c), max(L["bbox"].y1 for L in c)
+        text = " ".join(_clean(L["text"]) for L in sorted(c, key=lambda L: (round(L["bbox"].y0 / 4), L["bbox"].x0)))
+        # (or the end of a sentence: a word and its full stop, "weight vector.")
+        if not (y0 < N["bbox"].y1 and y1 > N["bbox"].y0) and (PROSE_RUN.search(text)
+                                                               or re.search(r"\b[a-z]{3,}[.:]$", text)):
+            continue
+        keep += c
+    return keep
+
+
 def _find_equations(page, lines, body):
     """Numbered display equations: a "(n)" line at a column's right edge plus the indented/math lines
     around it. Returns (items, consumed line ids)."""
@@ -1917,6 +2189,10 @@ def _find_equations(page, lines, body):
     for N in nums:
         if one_col:
             band = bands.get(id(N))
+            # the end of a sentence set beside the formula's first line is prose, not part of it
+            band = [L for L in band or [] if not (PROSE_RUN.search(_clean(L["text"]))
+                                                  and not (L["bbox"].y0 < N["bbox"].y1 and L["bbox"].y1 > N["bbox"].y0))]
+            band = _drop_prose_clusters(band, N, body)
             if not band:
                 continue
             rect = pymupdf.Rect(N["bbox"])
@@ -1945,9 +2221,22 @@ def _find_equations(page, lines, body):
 
         prose_blocks = {L["block"] for L in col_lines if L["bbox"].width > 0.7 * cw}
 
+        cy = lambda R: (R.y0 + R.y1) / 2
+        # other equation numbers in this column: a line nearer one of them belongs to that equation (a stack of
+        # short equations, each with its own number, is split between them)
+        peers = [M for M in nums if M is not N and M in col_lines]
+
         def mathy(L):
-            return L is not N and L["bbox"].width < 0.7 * cw and L["block"] not in prose_blocks \
-                and not EQNO.fullmatch(_clean(L["text"]))
+            if L is N or L["bbox"].width >= 0.7 * cw or L["block"] in prose_blocks or EQNO.fullmatch(_clean(L["text"])):
+                return False
+            d = abs(cy(L["bbox"]) - cy(N["bbox"]))
+            if any(abs(cy(L["bbox"]) - cy(M["bbox"])) < d for M in peers):
+                return False
+            # a set-in heading or the end of a sentence above or below ("...: Normalized channel weight vector.")
+            # is prose, not part of the formula, unless it shares the number's line
+            if PROSE_RUN.search(_clean(L["text"])) and not (L["bbox"].y0 < N["bbox"].y1 and L["bbox"].y1 > N["bbox"].y0):
+                return False
+            return True
 
         seq = col_lines
         band = [L for L in col_lines if mathy(L) and L["bbox"].y1 > N["bbox"].y0 - 2.5 * body
@@ -1962,6 +2251,12 @@ def _find_equations(page, lines, body):
             for L in seq:
                 if L not in band and L["bbox"].intersects(grow) and mathy(L):
                     band.append(L); rect |= L["bbox"]
+        band = _drop_prose_clusters(band, N, body)
+        if not band:
+            continue
+        rect = pymupdf.Rect(N["bbox"])
+        for L in band:
+            rect |= L["bbox"]
         band.append(N)
         body_rect = pymupdf.Rect(rect.x0 - 2, rect.y0 - 2, N["bbox"].x0 - 4, rect.y1 + 2)
         if body_rect.width < 10 or body_rect.height < 5:
