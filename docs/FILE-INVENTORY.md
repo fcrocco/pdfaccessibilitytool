@@ -2,7 +2,7 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 15, 2026, 11:30 AM Central time. The tool's code is at commit 042efe2 (PR 84).
+**Last updated:** December 16, 2026. The tool's code is at PR 88.
 
 ## Summary
 
@@ -15,6 +15,10 @@
 
 ## Changes Log
 
+- **2026-12-16:**
+  - Updated the code to PR 88 (separate arXiv and Marker tick boxes under Math Equations). No files added, moved, or removed. With only the arXiv box ticked, the math reader folder isn't used.
+- **2026-12-15:**
+  - Updated the code to PRs 85, 86, and 87 (no files added, moved, or removed).
 - **2026-12-15:**
   - Deleted the pix2tex trial reader (`math-reader/pix2tex-venv`, 1.3 GB). Its test results stay in OneDrive.
   - Updated the code to PR 84. The article's own LaTeX from arXiv is saved with the Marker reading in `data/math_cache` (no new files). The Mac must be able to reach arxiv.org and export.arxiv.org for this (optional: without it, Marker alone is used).
