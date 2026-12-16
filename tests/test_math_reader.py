@@ -493,3 +493,22 @@ def test_arxiv_alone_without_marker(tmp_path, monkeypatch):
     # with arXiv unticked too, nothing is read
     monkeypatch.setenv("MATH_ARXIV", "0")
     assert not mr.enabled() and pipeline.start_math_reading(pdf, str(tmp_path / "o2"), None, False) is None
+
+
+@needs_node
+def test_display_arrows_and_big_glyphs_built_from_pieces():
+    """Labelled and long arrows printed as dashes and a head (−−→), hook arrows as ↩→, tall brackets from a font
+    that stores them as " and #, and a □ that is the formula's own: all match. A misread still doesn't."""
+    cases = [
+        (True, r"0 \rightarrow H^2(P) \xrightarrow{p^*} H^2(S) \xrightarrow{\int} H^0(P) \rightarrow 0.",
+         "0 →𝐻2(𝑃) 𝑝∗ −−→𝐻2(𝑆) ∫ −→𝐻0(𝑃) →0."),
+        (False, r"0 \rightarrow H^2(P) \xrightarrow{P^*} H^2(S) \rightarrow 0.", "0 →𝐻2(𝑃) 𝑝∗ −−→𝐻2(𝑆) →0."),
+        (True, r"d E_H : T|_H \longrightarrow D|_H", "𝑑𝐸𝐻: 𝑇|𝐻−→𝐷|𝐻"),
+        (True, r"D \hookrightarrow Q \hookrightarrow Q \rightarrow D", "𝐷↩→𝑄↩→𝑄→𝐷"),
+        (True, r"(z_1, z_2) \mapsto \left[ \frac{z_1}{z_2} : 1 \right].", "(𝑧1, 𝑧2) ↦→ \" 𝑧1 𝑧2 : 1 # ."),
+        (True, r"\square : P \rightarrow P; f \mapsto r^5 f", "□: 𝑃→𝑃; 𝑓↦→𝑟5 𝑓"),
+        (False, r"a \rightarrow b", "𝑎−→𝑏"),                      # dashes with no long arrow in the LaTeX
+    ]
+    conv = mr.convert([c[1] for c in cases])
+    for (want, latex, printed), c in zip(cases, conv):
+        assert mr.display_matches(latex, c["mathml"], printed) is want, latex
