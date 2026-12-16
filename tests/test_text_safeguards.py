@@ -1136,3 +1136,40 @@ def test_printed_form_boxes_stay_fillable_and_are_named_by_their_question(tmp_pa
     with pikepdf.open(r["outputs"]["pdf"]) as pdf:
         tus = [str(a.get("/TU")) for pg in pdf.pages for a in pg.get("/Annots", []) if a.get("/Subtype") == "/Widget"]
         assert tus == labels
+
+
+def test_form_row_labels_are_cut_to_each_box(tmp_path):
+    """On a form row with several labels in one text line, each box takes only the words over it; a bare Yes or
+    No box also takes the question printed before the row's boxes; a form tool's field path is never a name."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((40, 80), "Tax Worksheet", fontsize=16)
+    p.insert_text((40, 120), "Your first name and middle initial", fontsize=7)
+    p.insert_text((300, 120), "Last name", fontsize=7)
+    p.draw_line((40, 140), (560, 140), width=0.5)
+    p.insert_text((40, 170), "Did you receive a digital asset?", fontsize=9)
+    p.draw_rect(pymupdf.Rect(400, 162, 408, 170), width=0.5)
+    p.insert_text((412, 170), "Yes", fontsize=9)
+    p.draw_rect(pymupdf.Rect(440, 162, 448, 170), width=0.5)
+    p.insert_text((452, 170), "No", fontsize=9)
+    p.draw_rect(pymupdf.Rect(40, 192, 48, 200), width=0.5)
+    p.insert_text((52, 200), "Single", fontsize=9)
+    def add(kind, name, rect):
+        w = pymupdf.Widget()
+        w.field_type, w.field_name, w.rect = kind, name, pymupdf.Rect(rect)
+        p.add_widget(w)
+    add(pymupdf.PDF_WIDGET_TYPE_TEXT, "f1_01", (40, 124, 290, 139))
+    add(pymupdf.PDF_WIDGET_TYPE_TEXT, "f1_02", (300, 124, 560, 139))
+    add(pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "c1_1", (400, 162, 408, 170))
+    add(pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "c1_2", (440, 162, 448, 170))
+    add(pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "topmostSubform[0].Page1[0].c1_3[0]", (40, 192, 48, 200))
+    path = str(tmp_path / "rowform.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="rowform", ai=False)
+    assert r["content_check"]["identical"]
+    h = open(r["outputs"]["html"]).read()
+    labels = re.findall(r'<div class="form-field"><(?:input|select|textarea)[^>]*aria-label="([^"]*)"', h)
+    assert labels == ["Your first name and middle initial", "Last name", "Did you receive a digital asset?: Yes",
+                      "Did you receive a digital asset?: No", "Single"]
