@@ -449,7 +449,10 @@ def build_document(path: str, source_name: str) -> Document:
         cols_free = defaultdict(list)
         for L in free:                                   # a table never spans a frame gutter
             cols_free[_side((L["bbox"].x0 + L["bbox"].x1) / 2, cuts)].append(L)
+        parts = []
         for col_lines in cols_free.values():
+            parts += _split_side_by_side(col_lines, hrules, Wp)
+        for col_lines in parts:
             for r, rows, hspans in _aligned_tables(col_lines, body, hrules):
                 table_rects.append(r)
                 cell_rects.append(r)
@@ -933,6 +936,44 @@ def _ov(a0, a1, b0, b1):
     return max(0.0, min(a1, b1) - max(a0, b0))
 
 
+def _split_side_by_side(lines, hrules, W):
+    """Two tables (or a table and the other column's text) side by side, one in each half of the page: their
+    lines share heights, so read together they would mix into one table. When an empty gutter runs down the
+    middle and the drawn rules stop at it (none crosses it), each half is read on its own."""
+    if not lines or not hrules:
+        return [lines]
+    lo, hi = int(0.3 * W), int(0.7 * W)
+    busy = [False] * (hi - lo + 1)
+    for L in lines:
+        for x in range(max(lo, int(L["bbox"].x0)), min(hi, int(L["bbox"].x1)) + 1):
+            busy[x - lo] = True
+    runs, start = [], None
+    for k, b in enumerate(busy + [True]):
+        if not b and start is None:
+            start = k
+        elif b and start is not None:
+            if k - start >= 6:
+                runs.append((lo + start, lo + k))
+            start = None
+    if not runs:
+        return [lines]
+    a, b = min(runs, key=lambda r: abs((r[0] + r[1]) / 2 - W / 2))
+    mid = (a + b) / 2
+    if any(h.x0 < mid - 2 and h.x1 > mid + 2 for h in hrules):
+        return [lines]                                   # a rule across the gutter: one table across the page
+    left = [L for L in lines if L["bbox"].x1 <= mid]
+    right = [L for L in lines if L["bbox"].x0 >= mid]
+    return [left, right] if left and right else [lines]
+
+
+def _bold_row(g):
+    sp = [s for L in g["lines"] for s in L["spans"] if s["text"].strip()]
+    return bool(sp) and all(s["flags"] & 16 or "bold" in s["font"].lower() for s in sp)
+
+
+CAPTION_START = re.compile(r"^\s*(table|fig\.?|figure)\s+\d+", re.I)
+
+
 def _aligned_tables(lines, body, hrules=()):
     """Borderless/booktabs tables: >=3 consecutive rows whose cells fall into shared column intervals
     (works for left-, right- and centre-aligned columns). Header rows above the body may wrap or span
@@ -966,27 +1007,52 @@ def _aligned_tables(lines, body, hrules=()):
             r["rect"] |= L["bbox"]
 
     def prose(r):
-        multi = [c[1].strip() for c in r["cells"] if len(c[1].split()) >= 3]
+        # ("ratio = 16" is a cell of a table, not words of a sentence)
+        multi = [c[1].strip() for c in r["cells"] if len(re.findall(r"[^\W\d_]{2,}", c[1])) >= 3]
         return bool(multi) and sum(1 for t in multi if t[:1].islower()) > 0.3 * len(multi)
 
     found, i = [], 0
     while i < len(rows):
-        if len(rows[i]["cells"]) < 3 or prose(rows[i]):
+        if len(rows[i]["cells"]) < 3 or prose(rows[i]) or CAPTION_START.match(rows[i]["cells"][0][1]):
             i += 1; continue
         group = [rows[i]]
         cols = _merge_iv([(c[0], c[2]) for c in rows[i]["cells"]])
         j = i + 1
+
+        def full(r):
+            hit = sum(1 for c in r["cells"] if any(_ov(c[0], c[2], a, b) > 0 for a, b in cols))
+            return len(r["cells"]) >= 2 and hit >= min(3, len(r["cells"]))
+
+        def wrapped(r, above):
+            # the second line of cells that wrap ("bank)" under "1D conv (filter"): set tight under the row above,
+            # every piece inside a column
+            # (each piece within one column: a line of running text crosses the columns)
+            return len(r["cells"]) <= 2 and r["rect"].y0 - above["rect"].y1 < body * 0.6 and \
+                all(sum(1 for a, b in cols if _ov(c[0], c[2], a, b) > 0) == 1 for c in r["cells"])
         while j < len(rows):
             r = rows[j]
-            if r["rect"].y0 - group[-1]["rect"].y1 >= body * 1.5 or prose(r):
+            if r["rect"].y0 - group[-1]["rect"].y1 >= body * 1.5:
                 break
-            hit = sum(1 for c in r["cells"] if any(_ov(c[0], c[2], a, b) > 0 for a, b in cols))
-            if len(r["cells"]) >= 2 and hit >= min(3, len(r["cells"])):
+            if prose(r) and not wrapped(r, rows[j - 1]):
+                break
+            if full(r):
                 group.append(r)
                 cols = _merge_iv(cols + [(c[0], c[2]) for c in r["cells"]])
                 j += 1
-            else:
-                break
+                continue
+            # wrapped lines join only when a full row of the table follows them
+            k = j
+            while k < len(rows) and wrapped(rows[k], rows[k - 1]):
+                k += 1
+            last = rows[k - 1]["rect"] if k > j else None
+            ends = last is not None and any(last.y1 - 2 <= h.y0 <= last.y1 + body * 1.5 and h.x0 < last.x1 and h.x1 > last.x0
+                                            for h in hrules)     # the table's bottom rule right under them
+            if k > j and (ends or k < len(rows) and rows[k]["rect"].y0 - rows[k - 1]["rect"].y1 < body * 1.5
+                          and not prose(rows[k]) and full(rows[k])):
+                group += rows[j:k]
+                j = k
+                continue
+            break
         cols = _columns_by_coverage(group) or cols
         if len(group) < 3 or len(cols) < 3:
             i += 1; continue
@@ -994,37 +1060,72 @@ def _aligned_tables(lines, body, hrules=()):
         if sum(lens) / len(lens) > 30 or sum(1 for x in lens if x > 60) > 0.2 * len(lens) or max(lens) > 90:
             i += 1; continue                             # long running text in columns, not a data table
         # leading text-only rows of a numeric table are header rows
-        numf = lambda g: sum(1 for c in g["cells"] if re.fullmatch(r"[\d.,\u2013\u2212\-+\u00d7%()\s]+", c[1].strip())) / max(1, len(g["cells"]))
+        numf = lambda g: sum(1 for c in g["cells"] if re.search(r"\d", c[1]) and re.fullmatch(r"[\d.,\u2013\u2212\-+\u00d7%()\s]+", c[1].strip())) / max(1, len(g["cells"]))
         inner = []
-        while len(group) > 2 and numf(group[0]) < 0.3 and any(numf(g) >= 0.5 for g in group[1:]):
+        span = cols[-1][1] - cols[0][0]
+        # a rule across most of the table (the header's underline; not the short rule under a column group)
+        ruled = lambda a, b: any(a["rect"].y1 - 2 <= h.y0 <= b["rect"].y0 + 2 and h.x0 < b["rect"].x1 and h.x1 > b["rect"].x0
+                                 and h.width >= 0.6 * span for h in hrules)
+        while len(group) > 2 and numf(group[0]) < 0.3 and any(numf(g) >= 0.5 for g in group[1:]) \
+                and not (inner and ruled(inner[-1], group[0])):   # the header ends at its underline
             inner.append(group.pop(0))
         ncol = len(cols)
 
         def col_of(c):
             return max(range(ncol), key=lambda k: _ov(c[0], c[2], *cols[k]) or -abs((c[0] + c[2]) / 2 - sum(cols[k]) / 2))
-        body_rows = []
+        body_rows, ext = [], [[1e9, -1e9] for _ in range(ncol)]
         for g in group:
             row = [""] * ncol
             for c in g["cells"]:
                 k = col_of(c)
                 row[k] = (row[k] + " " + c[1]).strip()
+                ext[k] = [min(ext[k][0], c[0]), max(ext[k][1], c[2])]
             body_rows.append(row)
+        # a header label centred over a column of left-aligned text ("Method" over long method names) can
+        # look like a column of its own: one cell, inside the span of the column beside it -> that column
+        for k in range(ncol - 1, 0, -1):
+            filled = [ri for ri, r in enumerate(body_rows) if r[k]]
+            if len(filled) == 1 and len(body_rows) >= 3 and not body_rows[filled[0]][k - 1] and \
+                    ext[k - 1][0] <= (cols[k][0] + cols[k][1]) / 2 <= ext[k - 1][1]:
+                body_rows[filled[0]][k - 1] = body_rows[filled[0]][k]
+                for r in body_rows:
+                    del r[k]
+                cols[k - 1] = [cols[k - 1][0], max(cols[k - 1][1], cols[k][1])]
+                del cols[k]
+                del ext[k]
+                ncol -= 1
         # continuation lines: a row with only 1-2 cells directly under a full row continues its cells
         merged_rows = []
         for g, row in zip(group, body_rows):
             filled = sum(1 for c in row if c)
-            if merged_rows and filled <= 2 and filled < ncol - 1 and not row[0] and \
-                    g["rect"].y0 - merged_rows[-1][1].y1 < body * 0.6:
+            # (a first-column label that wraps, "DAM channel / attention", only when set as tight as wrapped lines)
+            gap = g["rect"].y0 - merged_rows[-1][1].y1 if merged_rows else 0
+            # (a bold line under plain ones is a section head inside the table, "Structure", not a continuation)
+            # (up to half the columns: "attention | ratio = 16 | 1024]" finishes three cells of the row above)
+            if merged_rows and filled <= max(2, ncol // 2 - 1) and filled < ncol - 1 and gap < body * 0.6 and \
+                    (not row[0] or gap < body * 0.4) and not (_bold_row(g) and not _bold_row(merged_rows[-1][2])) and \
+                    not any(merged_rows[-1][1].y1 - 2 <= h.y0 <= g["rect"].y0 + 2 and h.x0 < g["rect"].x1 and h.x1 > g["rect"].x0
+                            for h in hrules):                # never across a drawn rule (the header's underline)
                 prev = merged_rows[-1][0]
                 for k in range(ncol):
                     if row[k]:
                         prev[k] = (prev[k] + " " + row[k]).strip()
-                merged_rows[-1] = (prev, merged_rows[-1][1] | g["rect"])
+                merged_rows[-1] = (prev, merged_rows[-1][1] | g["rect"], merged_rows[-1][2])
             else:
-                merged_rows.append((row, pymupdf.Rect(g["rect"])))
-        body_rows = [r for r, _ in merged_rows]
+                merged_rows.append((row, pymupdf.Rect(g["rect"]), g))
+        body_rows = [r for r, _, _ in merged_rows]
         refnums = sum(1 for r in body_rows for c in r if re.fullmatch(r"\[\d+\]", c))
-        if len(body_rows) < 3 or refnums >= 2 or max(len(c) for r in body_rows for c in r) > 150:
+        cells_all = [c for r in body_rows for c in r if c]
+        nums = sum(1 for c in cells_all if re.fullmatch(r"[\d.,\u2013\u2212\-+%()\s]+", c))
+        # cited references in a results table ("[22] | Deep learning | 90.76 ...") are not a reference list
+        reflist = refnums >= 2 and nums < 0.3 * len(cells_all)
+        # a column of numbers or counts in most rows makes it a table even when another column holds long
+        # quoted responses ("Example responses" beside their counts)
+        numcol = any(sum(1 for r in body_rows if re.fullmatch(r"[\d.,%()\-\u2212\s]+", r[k] or "x")) >= 0.6 * len(body_rows)
+                     for k in range(ncol))
+        # bullets down the first column: a bulleted list whose items wrap, not a table (a dash is an empty cell)
+        bulleted = sum(1 for r in body_rows if re.fullmatch(r"[•◦▪‣●■](\s*[•◦▪‣●■])*", (r[0] or "").strip())) >= 0.5 * len(body_rows)
+        if len(body_rows) < 3 or reflist or bulleted or max(len(c) for r in body_rows for c in r) > (600 if numcol else 150):
             i += 1; continue                             # two-column reference list / wrapped prose, not a table
         rect = pymupdf.Rect(group[0]["rect"])
         for g in group:
@@ -1037,12 +1138,26 @@ def _aligned_tables(lines, body, hrules=()):
             if not (-body * 1.6 <= top - r["rect"].y1 < body * 1.6):
                 break
             c0 = r["cells"]
+            # (a one-piece line that starts left of the table's first column is its caption, set flush left)
             if (len(c0) == 1 and (c0[0][2] - c0[0][0]) > 0.5 * rect.width) or re.match(r"^\s*table\s+\d+", c0[0][1], re.I) \
-                    or prose(r):
+                    or (prose(r) and not all(sum(1 for a, b in cols if _ov(c[0], c[2], a, b) > 0) == 1 for c in c0)) \
+                    or (len(c0) == 1 and c0[0][0] < cols[0][0] - 3 and c0[0][2] > cols[1][0]):
                 break
             hrows.insert(0, r)
             rect |= r["rect"]
             top = r["rect"].y0
+        # rows between the header's underline and the first full row ("Personnel", a group label) are body rows
+        cut = next((k for k in range(len(hrows) - 1, 0, -1) if ruled(hrows[k - 1], hrows[k])), None)
+        if cut is not None and not inner:
+            lead = []
+            for g in hrows[cut:]:
+                row = [""] * ncol
+                for c in g["cells"]:
+                    k = col_of(c)
+                    row[k] = (row[k] + " " + c[1]).strip()
+                lead.append(row)
+            body_rows = lead + body_rows
+            hrows = hrows[:cut]
         hrows = hrows + inner
         merged_h = []
         for r in hrows:
@@ -1132,6 +1247,13 @@ def _header_spans(hrows, cols, hrules=()):
                 byk[k][0] = byk[k][0] + " " + t
             elif k not in byk:
                 byk[k] = [t, k, sp]
+            elif sp > 1 and byk[k][2] == 1 and k - 1 in byk:
+                # a two-word label ("Historical Norm:") split over two columns ran into a group label ("20 Year MA"):
+                # the word goes back to its first half, the group label keeps its columns
+                byk[k - 1][0] = byk[k - 1][0] + " " + byk[k][0]
+                byk[k] = [t, k, sp]
+            else:
+                byk[k][0] = byk[k][0] + " " + t          # never lose a label: it joins the one already there
         row = sorted(byk.values(), key=lambda v: v[1])
         out.append(row)
     # group-label rows: a label reaches to where the next label starts
@@ -1409,6 +1531,8 @@ def _strip_controls(blocks):
                 setattr(b, f, sub(v))
         b.items = fix(b.items)
         b.rows = fix(b.rows)
+        if getattr(b, "header_spans", None):              # header cells too ("\x02θ\x04˜Tit(m)+" read as header)
+            b.header_spans = fix(b.header_spans)
         if getattr(b, "caption_html", None):
             b.caption_html = sub(b.caption_html)
     return blocks

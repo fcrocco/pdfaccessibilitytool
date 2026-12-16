@@ -93,9 +93,6 @@ dl.meta dd { margin: 0; grid-column: 2; }
 """
 
 
-WIDE_TABLE_COLUMNS = 9       # tables this wide get a landscape page in the PDF (13 number columns overflow portrait)
-
-
 def _b64(png: bytes) -> str:
     mime = "image/svg+xml" if png.lstrip()[:1] == b"<" else "image/png"
     return f"data:{mime};base64," + base64.b64encode(png).decode()
@@ -313,8 +310,6 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             label = (b.caption.split(".")[0] if b.caption else (title_row + " table") if title_row else
                      (_sentence(last_heading) + " table") if last_heading else "Data table")
             small = " keep" if len(rows) <= 24 else ""
-            if len(keep) >= WIDE_TABLE_COLUMNS:
-                small += " wide"                                # printed on a landscape page so every column fits
             t = [f'<div class="table-wrap{small}" role="region" tabindex="0" aria-label="{html.escape(label)}"><table>']
             cap_text = b.caption or title_row or _intro_caption(last_para) or (_sentence(last_heading) if last_heading else "")
             if cap_text:
@@ -573,8 +568,44 @@ def render_pdf(html_str: str, out_path: str, title: str):
         _tag_inline_formulas()
     if "image/svg+xml" in html_str:
         _svg_as_one_drawing()
-    weasyprint.HTML(string=html_str).write_pdf(out_path, pdf_variant="pdf/ua-1")
+    doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1")
+    wide = _overflowing_tables(doc)
+    if wide:
+        # a table too wide for a portrait page would run off its right edge: print it on a landscape page
+        html_str = _mark_wide_tables(html_str, wide)
+        doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1")
+    doc.write_pdf(out_path, pdf_variant="pdf/ua-1")
     _fix_tags(out_path)
+
+
+def _overflowing_tables(doc) -> set:
+    """Indexes (in document order) of the tables whose laid-out width runs past a page's right margin."""
+    seen, out = [], set()
+    for page in doc.pages:
+        pb = page._page_box
+        right = pb.margin_width() - pb.margin_right + 1
+        stack = [pb]
+        while stack:
+            b = stack.pop()
+            el = getattr(b, "element", None)
+            if type(b).__name__ == "TableBox" and el is not None:
+                if el not in seen:
+                    seen.append(el)
+                if b.position_x + b.margin_width() > right:
+                    out.add(seen.index(el))
+            stack.extend(reversed(getattr(b, "children", []) or []))
+    return out
+
+
+def _mark_wide_tables(html_str: str, wide: set) -> str:
+    """Adds "wide" to the wrapper of each listed table (every document table sits in one wrapper, in order)."""
+    n = -1
+
+    def sub(m):
+        nonlocal n
+        n += 1
+        return f'<div class="table-wrap{m.group(1)} wide"' if n in wide and "wide" not in m.group(1) else m.group(0)
+    return re.sub(r'<div class="table-wrap([^"]*)"', sub, html_str)
 
 
 # table cells stay even when empty: removing one would shift the cells after it into the wrong column
