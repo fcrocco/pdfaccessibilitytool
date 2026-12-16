@@ -972,3 +972,52 @@ def test_table_with_no_rows_is_left_out():
     doc = Document(title="t", lang="en", blocks=[Block("para", text="Hello.", html="Hello."), Block("table", rows=[])],
                    source_name="t.pdf", source_kind="born-digital")
     assert "<table" not in render.render_html(doc, {}, {})
+
+
+def test_fillable_form_fields_are_counted(tmp_path):
+    """A fillable form's boxes can't be kept in the copy yet: they are counted so the report can say so."""
+    import pymupdf
+    from pdfa11y.pipeline import form_fields
+    d = pymupdf.open()
+    p = d.new_page()
+    p.insert_text((72, 72), "Your name", fontsize=11)
+    w = pymupdf.Widget()
+    w.field_type, w.field_name, w.rect = pymupdf.PDF_WIDGET_TYPE_TEXT, "name", pymupdf.Rect(150, 60, 350, 80)
+    p.add_widget(w)
+    path = str(tmp_path / "form.pdf")
+    d.save(path)
+    assert form_fields(path) == {"count": 1, "kinds": {"text": 1}}
+    assert form_fields(str(tmp_path / "missing.pdf"))["count"] == 0
+
+
+def test_footnotes_under_a_rule_are_separate_and_the_paragraph_continues(tmp_path):
+    """Footnotes under a short rule (small type, each starting with a smaller number) become one paragraph each,
+    after the paragraph they interrupt; the text cut by the page break is joined when the next page starts at the
+    margin (a new paragraph would be indented)."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    p = d.new_page(width=420, height=640)
+    y = 60
+    for k in range(14):
+        p.insert_text((66 if k == 0 else 54, y), f"line {k} of the long paragraph about royal visits to London", fontsize=10)
+        y += 13
+    p.insert_text((54, y), "the last line on this page is cut by", fontsize=10)
+    p.draw_line((54, 520), (114, 520), width=0.5)
+    p.insert_text((63, 532), "1", fontsize=5.3)
+    p.insert_text((66, 532), "See the report on royal visits, London, 1881, and the", fontsize=8)
+    p.insert_text((54, 542), "later correspondence on precedence.", fontsize=8)
+    p.insert_text((63, 554), "2", fontsize=5.3)
+    p.insert_text((66, 554), "Ibid., pp. 12-14.", fontsize=8)
+    p2 = d.new_page(width=420, height=640)
+    p2.insert_text((54, 60), "the page break and goes on with more words here", fontsize=10)
+    p2.insert_text((54, 73), "and it ends at last.", fontsize=10)
+    path = str(tmp_path / "fn.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="fn", ai=False)
+    assert r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
+    h = open(r["outputs"]["html"]).read()
+    notes = re.findall(r'<p class="footnote">(.*?)</p>', h)
+    assert len(notes) == 2 and notes[1].endswith("Ibid., pp. 12-14.")
+    assert re.search(r"cut by\s+the page break", re.sub(r"<[^>]+>", "", h))
+    assert h.index("and it ends at last.") < h.index('<p class="footnote">')

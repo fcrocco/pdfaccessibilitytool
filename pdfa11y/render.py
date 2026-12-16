@@ -55,6 +55,7 @@ nav.contents h2 { border: 0; margin: .2rem 0 .4rem; padding: 0; font-size: 1.1re
    own ("1. Introduction"), and a numbered list would show and read "1. 1. Introduction" */
 nav.contents ol { margin: 0 0 .4rem; list-style: none; padding-left: 0; }
 ol.refs { list-style: none; padding-left: 0; font-size: .95rem; }
+p.footnote { font-size: .9rem; margin-left: 1.5rem; }
 ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
 .imath { white-space: nowrap; }
 .imath-block { display: block; white-space: normal; overflow-x: auto; max-width: 100%; }
@@ -297,7 +298,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             ptxt = re.sub(r"\[\^(\w{1,3})\]", r"<sup>\1</sup>", ptxt)        # note references from a fixes file
             if getattr(b, "label", None):
                 ptxt = f'<span class="label" data-a11y="added">{html.escape(b.label)}:</span> ' + ptxt
-            cls = ' class="attribution"' if getattr(b, "attribution", False) else ""
+            cls = ' class="attribution"' if getattr(b, "attribution", False) else \
+                ' class="footnote"' if getattr(b, "footnote", False) else ""
             out.append(f"<p{cls}>{ptxt}</p>")
             last_para = b.text or ""
         elif k == "aside":

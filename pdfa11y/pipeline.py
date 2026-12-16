@@ -202,6 +202,22 @@ def gather_images(doc, icons: dict, ocr: bool = False):
     return images, contexts, kinds
 
 
+def form_fields(src) -> dict:
+    """The fill-in boxes of a fillable form (text boxes, check boxes, and the like). The copy can't keep them yet,
+    so the report says so: a student would otherwise get a form that can no longer be filled in."""
+    import pymupdf
+    kinds = {}
+    try:
+        with pymupdf.open(src) as d:
+            for pg in d:
+                for w in pg.widgets() or []:
+                    k = (w.field_type_string or "Other").lower()
+                    kinds[k] = kinds.get(k, 0) + 1
+    except Exception:                                 # noqa: BLE001 - a damaged form just isn't counted
+        pass
+    return {"count": sum(kinds.values()), "kinds": kinds}
+
+
 def start_math_reading(src, outdir, math_json, scanned):
     """Start the slow part of math reading (the math-reading program, minutes on a long paper) at once, so it runs
     alongside extraction, alt text, and the rest; read_math() waits for it before the formulas are placed.
@@ -487,6 +503,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "name": name, "source": os.path.basename(src), "title": doc.title, "kind": doc.source_kind,
         "before": before, "after_pdf": after, "axe": axe, "pdf_structure": struct, "fidelity": fid,
         "ocr_before": before["info"].get("word_validity"), "ocr_after": ocr_after,
+        "form_fields": form_fields(src),
         "notes": doc.notes, "alts": {k: {kk: vv for kk, vv in v.items()} for k, v in alts.items()},
         "alt_kinds": kinds, "contexts": contexts,
         "low_conf_words": getattr(doc, "low_conf_words", [])[:80],

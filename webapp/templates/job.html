@@ -73,6 +73,9 @@
   {% else %}
   <p>The audit found no problems in the original PDF.</p>
   {% endif %}
+  {% if result.form_fields and result.form_fields.count %}
+  <div class="panel panel-warn" role="note"><p><strong>This PDF is a fillable form.</strong> It has {{ result.form_fields.count }} fill-in box{{ '' if result.form_fields.count == 1 else 'es' }}, and the accessible copies can't keep them yet, so students can't fill in the copies. Give students the original form as well, or a version made in a form tool.</p></div>
+  {% endif %}
   {% if result.notes %}
   <h3>Changes Made</h3>
   <ul>{% for n in result.notes %}<li>{{ n }}</li>{% endfor %}</ul>

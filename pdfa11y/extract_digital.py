@@ -524,6 +524,8 @@ def build_document(path: str, source_name: str) -> Document:
             items.append(Item("line", L["bbox"], pno, L))
 
         ordered = xy_cut(items, cuts=cuts)
+        foot_lines, note_starts = _footnote_lines([it.data for it in items if it.kind == "line"], hrules, body, H, Wp)
+        counters["footnotes"] += len(note_starts)
 
         # ---------- turn ordered items into blocks
         para = None
@@ -612,8 +614,14 @@ def build_document(path: str, source_name: str) -> Document:
             if (not same_block and para is not None and para.kind == "listitem" and prev_line is not None
                     and gap < size * 0.8 and 0 < L["bbox"].x0 - para.first_x < 5 * size):
                 same_block = True                        # hanging-indent continuation of a list item
+            foot = id(L) in foot_lines
+            if foot:                                 # a footnote: its own paragraph, never joined to the text
+                bullet = None
+                same_block = para is not None and getattr(para, "footnote", False) and id(L) not in note_starts
+            elif para is not None and getattr(para, "footnote", False):
+                same_block = False
             continuing = (para is not None and para.kind in ("para", "listitem") and same_block and not bullet
-                          and abs(size - para.level_size) < 0.5 and para.allbold == allbold)
+                          and (foot or abs(size - para.level_size) < 0.5) and para.allbold == allbold)
             if continuing:
                 m_h = re.search(r"([A-Za-z0-9]+)-$", para.text)
                 m_n = re.match(r"([A-Za-z0-9]+)", lt)
@@ -625,6 +633,7 @@ def build_document(path: str, source_name: str) -> Document:
                     para.html += " " + lhtml
                     para.text += " " + lt
                 para.nlines = getattr(para, "nlines", 1) + 1
+                para.min_x = min(getattr(para, "min_x", L["bbox"].x0), L["bbox"].x0)
                 para.lines_html.append(lhtml)
                 para.max_w = max(para.max_w, L["bbox"].width)
             else:
@@ -635,6 +644,9 @@ def build_document(path: str, source_name: str) -> Document:
                     para = Block("listitem", text=t, html=h, page=pno + 1, ordered=bool(re.match(r"^\s*\d", L["text"])))
                 else:
                     para = Block("para", text=lt, html=lhtml, page=pno + 1)
+                    if foot:
+                        para.footnote = True
+                        para.note_start = id(L) in note_starts
                 para.level_size = size
                 para.allbold = allbold
                 para.first_x = L["bbox"].x0
@@ -671,6 +683,7 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _letterspaced(blocks)
     blocks = _merge_continued(blocks)
     blocks = _classify_headings(blocks, body)
+    blocks = _join_across_page_notes(blocks)
     blocks = _join_across_footnotes(blocks)
     blocks = _group_lists(blocks)
     blocks = _continue_refs(blocks)
@@ -1418,6 +1431,74 @@ def _group_lists(blocks):
 
 
 _NOTE_CUE = re.compile(r"^\s*(\*|†|‡|§|\d{1,2}\s|E-mail|https?:|©|\d{4}-\d{3}[\dX]/|Received|Available online)")
+
+
+def _footnote_lines(lines, hrules, body, H, Wp):
+    """Footnotes at the foot of a page: the small-type lines under a short rule (a footnote separator, less than
+    half the page wide) whose run holds at least one numbered note. A note starts where a line begins with its
+    number set smaller than the note's text (or raised). Returns (ids of footnote lines, ids of lines that start
+    a note). Without such a rule nothing is taken: small type elsewhere (captions, table notes) stays as it is."""
+    def size(L):
+        ss = [s["size"] for s in L["spans"] if s["text"].strip()]
+        return max(ss) if ss else body
+
+    def starts_note(L):
+        sp = [s for s in L["spans"] if s["text"].strip()]
+        if len(sp) < 2 or not re.fullmatch(r"\s*(\d{1,3}|[*†‡§])\s*", sp[0]["text"]):
+            return False
+        return sp[0]["size"] < 0.85 * sp[1]["size"] or bool(sp[0]["flags"] & 1)
+
+    foot, starts = set(), set()
+    for r in hrules:
+        if not (25 < r.width < 0.5 * Wp and r.y0 > 0.3 * H):
+            continue
+        cand = sorted((L for L in lines if L["bbox"].y0 > r.y1 - 1 and L["bbox"].x0 >= r.x0 - 4
+                       and id(L) not in foot), key=lambda L: L["bbox"].y0)
+        run, prev = [], None
+        for L in cand:
+            if size(L) > 0.92 * body or (prev is None and L["bbox"].y0 - r.y1 > 2.5 * body) \
+                    or (prev is not None and L["bbox"].y0 - prev["bbox"].y1 > 2 * body):
+                break
+            run.append(L)
+            prev = L
+        st = [L for L in run if starts_note(L)]
+        if st:
+            foot |= {id(L) for L in run}
+            starts |= {id(L) for L in st}
+    return foot, starts
+
+
+def _join_across_page_notes(blocks):
+    """A paragraph cut by a page break, with that page's footnotes printed in between: the text on the next page
+    continues it when its first line starts at the left edge of the text (a new paragraph is indented). The two
+    halves are joined and the footnotes follow the paragraph, so a sentence is no longer split by notes."""
+    out = list(blocks)
+    i = 0
+    while i < len(out):
+        a = out[i]
+        if a.kind == "para" and not getattr(a, "footnote", False) and (a.text or "").strip():
+            k = i + 1
+            while k < len(out) and out[k].kind == "para" and getattr(out[k], "footnote", False):
+                k += 1
+            if k > i + 1 and k < len(out):
+                b = out[k]
+                left = getattr(b, "min_x", None)
+                if all(x.page == a.page for x in out[i + 1:k]) \
+                        and b.kind == "para" and not getattr(b, "footnote", False) and b.page == a.page + 1 and b.text \
+                        and left is not None and getattr(b, "nlines", 1) >= 2 \
+                        and b.first_x - left < 0.6 * getattr(b, "level_size", 10):
+                    ta = a.text.rstrip()
+                    w1 = re.findall(r"(\w+)-$", ta)
+                    m2 = re.match(r"\w+", b.text)
+                    if w1 and m2 and not _keep_hyphen(w1[0], m2.group(0)):
+                        a.text = ta[:-1] + b.text
+                        a.html = re.sub(r"-\s*((?:</[a-z]+>)*)\s*$", r"\1", (a.html or "").rstrip()) + (b.html or "")
+                    else:
+                        a.text = ta + " " + b.text
+                        a.html = (a.html or "").rstrip() + " " + (b.html or "")
+                    out = out[:i + 1] + out[i + 1:k] + out[k + 1:]      # the notes now follow the paragraph
+        i += 1
+    return out
 
 
 def _join_across_footnotes(blocks):
