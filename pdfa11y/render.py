@@ -348,7 +348,9 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                            else f"<li><span{orig}>{text}</span></li>")
             out.append('<nav class="toc" aria-label="Table of contents"><ol>' + "".join(lis) + "</ol></nav>")
         elif k == "table":
-            rows = b.rows
+            rows = [r for r in b.rows if r]
+            if not rows:                                  # nothing found in it: no table to write
+                continue
             ncol = max(len(r) for r in rows)
             is_html = getattr(b, "html_cells", False)
             # drop columns that are empty everywhere
@@ -774,6 +776,11 @@ def _fix_tags(path):
         return bool(keep)
 
     has_content(root)
+    if "/K" not in root:                             # nothing tagged at all (a document with no text or pictures)
+        if changed:
+            pdf.save(path)
+        pdf.close()
+        return
     changed += _merge_line_spans(pdf)
     changed += _unwrap_single_child_groups(pdf)
     changed += _heading_text_in_heading_tag(pdf)

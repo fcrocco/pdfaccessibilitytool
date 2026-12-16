@@ -949,3 +949,26 @@ def test_table_with_wrapped_cells_and_cited_references_stays_one_table(tmp_path)
     assert h.count("<table") == 2
     assert "<td>[B, 128, 1024]</td>" in h and "<td>1 x 1, 1 x 3</td>" in h
     assert "<td>Convolutional network on short time</td>" in h and ">Method<" in h
+
+
+def test_page_of_drawn_ink_only_becomes_a_picture(tmp_path):
+    """Handwritten notes in digital ink (drawn strokes, no text, no pictures) don't crash the PDF step: each page's
+    drawing is kept as one picture that needs a description."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    p = d.new_page()
+    for k in range(20):
+        p.draw_bezier((50 + k * 10, 100), (80 + k * 10, 60), (90 + k * 10, 160), (100 + k * 10, 120), width=1.5)
+    path = str(tmp_path / "ink.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="ink", ai=False)
+    assert r["pdf_structure"]["figures"] == 1 and r["content_check"]["identical"]
+
+
+def test_table_with_no_rows_is_left_out():
+    from pdfa11y import render
+    from pdfa11y.model import Block, Document
+    doc = Document(title="t", lang="en", blocks=[Block("para", text="Hello.", html="Hello."), Block("table", rows=[])],
+                   source_name="t.pdf", source_kind="born-digital")
+    assert "<table" not in render.render_html(doc, {}, {})

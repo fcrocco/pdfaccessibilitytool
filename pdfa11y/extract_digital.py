@@ -489,6 +489,18 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             png = _render_clip(page, r, dpi=110)
             items.append(Item("figure", r, pno, {"png": png}))
+        # a page with no text and no pictures, only drawn lines (handwriting in digital ink, a diagram): the drawing
+        # itself is the content, so it becomes one picture that needs a description, instead of an empty page
+        if not lines and not any(it.kind == "figure" and it.page == pno for it in items):
+            drawn = [d_["rect"] for d_ in page.get_drawings() if d_["rect"].width > 1 or d_["rect"].height > 1]
+            if len(drawn) >= 5:
+                r = pymupdf.Rect()
+                for d_ in drawn:
+                    r |= d_
+                r = (r + (-6, -6, 6, 6)) & page.rect
+                if r.width > 20 and r.height > 20:
+                    items.append(Item("figure", r, pno, {"png": _render_clip(page, r, dpi=150)}))
+                    counters["drawn_pages"] += 1
 
         # emoji / symbol-font glyphs that extract as blanks -> inline icons
         for L in lines:

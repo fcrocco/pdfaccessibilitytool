@@ -86,7 +86,8 @@ def pdf_structure_check(pdf_path: str) -> dict:
             empty += 1                  # what YuJa Panorama reports as "The tag is empty"
         return content
 
-    rec(pdf.Root.StructTreeRoot.K)
+    if "/K" in pdf.Root.StructTreeRoot:
+        rec(pdf.Root.StructTreeRoot.K)
     skips = sum(1 for a, b in zip(headings, headings[1:]) if b > a + 1) + (1 if headings and headings[0] != 1 else 0)
     meta = pdf.open_metadata()
     return {"tags": dict(counts.most_common(14)), "figures": fig_total, "figures_with_alt": fig_alt,
@@ -181,7 +182,8 @@ def reading_order_jumps(pdf_path: str) -> list:
         if "/K" in e:
             walk(e.K, e.get("/Pg", pg), th or s == "/TH", row)
 
-    walk(root.K, None, False, None)
+    if "/K" in root:
+        walk(root.K, None, False, None)
     boxes, text = {}, {}
     from .audit import map_page_ranges
     for key, box, t in map_page_ranges(pdf_path, _mcid_boxes, len(pdf.pages)):
