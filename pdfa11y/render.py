@@ -55,6 +55,7 @@ nav.contents h2 { border: 0; margin: .2rem 0 .4rem; padding: 0; font-size: 1.1re
    own ("1. Introduction"), and a numbered list would show and read "1. 1. Introduction" */
 nav.contents ol { margin: 0 0 .4rem; list-style: none; padding-left: 0; }
 ol.refs { list-style: none; padding-left: 0; font-size: .95rem; }
+p.footnote { font-size: .9rem; margin-left: 1.5rem; }
 ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
 .imath { white-space: nowrap; }
 .imath-block { display: block; white-space: normal; overflow-x: auto; max-width: 100%; }
@@ -297,7 +298,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             ptxt = re.sub(r"\[\^(\w{1,3})\]", r"<sup>\1</sup>", ptxt)        # note references from a fixes file
             if getattr(b, "label", None):
                 ptxt = f'<span class="label" data-a11y="added">{html.escape(b.label)}:</span> ' + ptxt
-            cls = ' class="attribution"' if getattr(b, "attribution", False) else ""
+            cls = ' class="attribution"' if getattr(b, "attribution", False) else \
+                ' class="footnote"' if getattr(b, "footnote", False) else ""
             out.append(f"<p{cls}>{ptxt}</p>")
             last_para = b.text or ""
         elif k == "aside":
@@ -348,7 +350,9 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                            else f"<li><span{orig}>{text}</span></li>")
             out.append('<nav class="toc" aria-label="Table of contents"><ol>' + "".join(lis) + "</ol></nav>")
         elif k == "table":
-            rows = b.rows
+            rows = [r for r in b.rows if r]
+            if not rows:                                  # nothing found in it: no table to write
+                continue
             ncol = max(len(r) for r in rows)
             is_html = getattr(b, "html_cells", False)
             # drop columns that are empty everywhere
@@ -774,6 +778,11 @@ def _fix_tags(path):
         return bool(keep)
 
     has_content(root)
+    if "/K" not in root:                             # nothing tagged at all (a document with no text or pictures)
+        if changed:
+            pdf.save(path)
+        pdf.close()
+        return
     changed += _merge_line_spans(pdf)
     changed += _unwrap_single_child_groups(pdf)
     changed += _heading_text_in_heading_tag(pdf)

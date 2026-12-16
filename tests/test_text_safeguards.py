@@ -949,3 +949,150 @@ def test_table_with_wrapped_cells_and_cited_references_stays_one_table(tmp_path)
     assert h.count("<table") == 2
     assert "<td>[B, 128, 1024]</td>" in h and "<td>1 x 1, 1 x 3</td>" in h
     assert "<td>Convolutional network on short time</td>" in h and ">Method<" in h
+
+
+def test_page_of_drawn_ink_only_becomes_a_picture(tmp_path):
+    """Handwritten notes in digital ink (drawn strokes, no text, no pictures) don't crash the PDF step: each page's
+    drawing is kept as one picture that needs a description."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    p = d.new_page()
+    for k in range(20):
+        p.draw_bezier((50 + k * 10, 100), (80 + k * 10, 60), (90 + k * 10, 160), (100 + k * 10, 120), width=1.5)
+    path = str(tmp_path / "ink.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="ink", ai=False)
+    assert r["pdf_structure"]["figures"] == 1 and r["content_check"]["identical"]
+
+
+def test_table_with_no_rows_is_left_out():
+    from pdfa11y import render
+    from pdfa11y.model import Block, Document
+    doc = Document(title="t", lang="en", blocks=[Block("para", text="Hello.", html="Hello."), Block("table", rows=[])],
+                   source_name="t.pdf", source_kind="born-digital")
+    assert "<table" not in render.render_html(doc, {}, {})
+
+
+def test_fillable_form_fields_are_counted(tmp_path):
+    """A fillable form's boxes can't be kept in the copy yet: they are counted so the report can say so."""
+    import pymupdf
+    from pdfa11y.pipeline import form_fields
+    d = pymupdf.open()
+    p = d.new_page()
+    p.insert_text((72, 72), "Your name", fontsize=11)
+    w = pymupdf.Widget()
+    w.field_type, w.field_name, w.rect = pymupdf.PDF_WIDGET_TYPE_TEXT, "name", pymupdf.Rect(150, 60, 350, 80)
+    p.add_widget(w)
+    path = str(tmp_path / "form.pdf")
+    d.save(path)
+    assert form_fields(path) == {"count": 1, "kinds": {"text": 1}}
+    assert form_fields(str(tmp_path / "missing.pdf"))["count"] == 0
+
+
+def test_footnotes_under_a_rule_are_separate_and_the_paragraph_continues(tmp_path):
+    """Footnotes under a short rule (small type, each starting with a smaller number) become one paragraph each,
+    after the paragraph they interrupt; the text cut by the page break is joined when the next page starts at the
+    margin (a new paragraph would be indented)."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    p = d.new_page(width=420, height=640)
+    y = 60
+    for k in range(14):
+        p.insert_text((66 if k == 0 else 54, y), f"line {k} of the long paragraph about royal visits to London", fontsize=10)
+        y += 13
+    p.insert_text((54, y), "the last line on this page is cut by", fontsize=10)
+    p.draw_line((54, 520), (114, 520), width=0.5)
+    p.insert_text((63, 532), "1", fontsize=5.3)
+    p.insert_text((66, 532), "See the report on royal visits, London, 1881, and the", fontsize=8)
+    p.insert_text((54, 542), "later correspondence on precedence.", fontsize=8)
+    p.insert_text((63, 554), "2", fontsize=5.3)
+    p.insert_text((66, 554), "Ibid., pp. 12-14.", fontsize=8)
+    p2 = d.new_page(width=420, height=640)
+    p2.insert_text((54, 60), "the page break and goes on with more words here", fontsize=10)
+    p2.insert_text((54, 73), "and it ends at last.", fontsize=10)
+    path = str(tmp_path / "fn.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="fn", ai=False)
+    assert r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
+    h = open(r["outputs"]["html"]).read()
+    notes = re.findall(r'<p class="footnote">(.*?)</p>', h)
+    assert len(notes) == 2 and notes[1].endswith("Ibid., pp. 12-14.")
+    assert re.search(r"cut by\s+the page break", re.sub(r"<[^>]+>", "", h))
+    assert h.index("and it ends at last.") < h.index('<p class="footnote">')
+
+
+def test_note_cut_at_the_page_foot_goes_on_in_the_next_notes_not_the_text(tmp_path):
+    """A note cut off at the bottom of a page continues at the top of the next page's notes, never in the next
+    page's body text; the body text cut by the same page break joins its own paragraph."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    for pg in range(2):
+        p = d.new_page(width=420, height=640)
+        y = 60
+        first = "for hunting and more words about the court" if pg else "Royal visits to London were planned"
+        p.insert_text((54 if pg else 66, y), first, fontsize=10)
+        for k in range(12):
+            y += 13
+            p.insert_text((54, y), f"line {k} on page {pg + 1} of the long paragraph about the visits", fontsize=10)
+        y += 13
+        p.insert_text((54, y), "and this sentence is cut at the foot of" if not pg else "and it ends at last.", fontsize=10)
+        p.draw_line((54, 520), (114, 520), width=0.5)
+        if not pg:
+            p.insert_text((63, 532), "5", fontsize=5.3)
+            p.insert_text((66, 532), "See the report on royal visits, London, 1881, and the letters of", fontsize=8)
+        else:
+            p.insert_text((54, 532), "Martin Geyer, eds, on the royal nation.", fontsize=8)
+            p.insert_text((63, 544), "6", fontsize=5.3)
+            p.insert_text((66, 544), "Ibid., pp. 12-14.", fontsize=8)
+    path = str(tmp_path / "fn2.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="fn2", ai=False)
+    assert r["content_check"]["identical"]
+    h = open(r["outputs"]["html"]).read()
+    notes = [re.sub(r"<[^>]+>", "", n) for n in re.findall(r'<p class="footnote">(.*?)</p>', h)]
+    assert len(notes) == 2 and "letters of Martin Geyer" in notes[0] and "hunting" not in notes[0]
+    assert re.search(r"cut at the foot of\s+for hunting", re.sub(r"<[^>]+>", "", h))
+
+
+def test_licence_notice_under_the_notes_stands_alone(tmp_path):
+    """A licence notice printed under the notes ('© The Author(s) ...', two lines) is neither a note nor body text:
+    the next page's text joins the paragraph cut by the page break, and the cut note goes on in the next notes."""
+    import pymupdf
+    from pdfa11y.pipeline import remediate
+    d = pymupdf.open()
+    for pg in range(2):
+        p = d.new_page(width=420, height=640)
+        y = 60
+        first = "of the world were treated as equals at court" if pg else "Royal visits to London were planned"
+        p.insert_text((54 if pg else 66, y), first, fontsize=10)
+        for k in range(12):
+            y += 13
+            p.insert_text((54, y), f"line {k} on page {pg + 1} of the long paragraph about the visits", fontsize=10)
+        y += 13
+        p.insert_text((54, y), "and the rulers" if not pg else "and it ends at last.", fontsize=10)
+        p.draw_line((54, 500), (114, 500), width=0.5)
+        if not pg:
+            p.insert_text((63, 512), "1", fontsize=5.3)
+            p.insert_text((66, 512), "See the report on royal visits, London, 1881.", fontsize=8)
+            p.insert_text((63, 524), "2", fontsize=5.3)
+            p.insert_text((66, 524), "On the court see the letters of", fontsize=8)
+            p.insert_text((54, 540), "© The Author(s), 2026. Published by the Press. This is an Open Access article,", fontsize=8)
+            p.insert_text((54, 550), "distributed under the terms of the Creative Commons Attribution licence.", fontsize=8)
+        else:
+            p.insert_text((54, 512), "Martin Geyer, eds, on the royal nation.", fontsize=8)
+            p.insert_text((63, 524), "3", fontsize=5.3)
+            p.insert_text((66, 524), "Ibid., pp. 12-14.", fontsize=8)
+    path = str(tmp_path / "fn3.pdf")
+    d.save(path)
+    r = remediate(path, str(tmp_path / "out"), name="fn3", ai=False)
+    assert r["content_check"]["identical"]
+    h = open(r["outputs"]["html"]).read()
+    plain = re.sub(r"<[^>]+>", "", h)
+    notes = [re.sub(r"<[^>]+>", "", n) for n in re.findall(r'<p class="footnote">(.*?)</p>', h)]
+    assert len(notes) == 3 and "letters of Martin Geyer" in notes[1]
+    assert not any("Creative Commons" in n or "©" in n for n in notes)
+    assert re.search(r"and the rulers\s+of the world", plain)
+    assert re.search(r"Open Access article,\s+distributed under", plain)

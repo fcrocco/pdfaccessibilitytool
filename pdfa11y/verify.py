@@ -86,7 +86,8 @@ def pdf_structure_check(pdf_path: str) -> dict:
             empty += 1                  # what YuJa Panorama reports as "The tag is empty"
         return content
 
-    rec(pdf.Root.StructTreeRoot.K)
+    if "/K" in pdf.Root.StructTreeRoot:
+        rec(pdf.Root.StructTreeRoot.K)
     skips = sum(1 for a, b in zip(headings, headings[1:]) if b > a + 1) + (1 if headings and headings[0] != 1 else 0)
     meta = pdf.open_metadata()
     return {"tags": dict(counts.most_common(14)), "figures": fig_total, "figures_with_alt": fig_alt,
@@ -181,7 +182,8 @@ def reading_order_jumps(pdf_path: str) -> list:
         if "/K" in e:
             walk(e.K, e.get("/Pg", pg), th or s == "/TH", row)
 
-    walk(root.K, None, False, None)
+    if "/K" in root:
+        walk(root.K, None, False, None)
     boxes, text = {}, {}
     from .audit import map_page_ranges
     for key, box, t in map_page_ranges(pdf_path, _mcid_boxes, len(pdf.pages)):
@@ -557,13 +559,17 @@ def _reconcile_runs(rd, ri, joins, maxlen=6, orig_tok=None, out_tok=None):
             srt.setdefault("".join(sorted(k)), []).append(e)
     used_d, used_i = set(), set()
     moved = layout = 0
-    for seg in sorted(segs(R), key=lambda s: -len(s)):
+    # moved stretches of 3 or more tokens first, then everything as before (exact or layout matches), so a moved
+    # stretch is never split up by a loose match that takes some of its tokens (and leaves a lone "-" behind)
+    order = sorted(segs(R), key=lambda s: -len(s))
+    for loose, seg in [(False, s) for s in order if len(s) >= 3] + [(True, s) for s in order]:
         if any(i in used_d for _, i in seg):
             continue
         key = "".join(w for w, _ in seg)
         hy = any(w in joins for w, _ in seg) or "-" in key
-        opts = exact.get(key, []) + (nohy.get(key.replace("-", ""), []) if hy else []) + \
-            (srt.get("".join(sorted(key)), []) if not key.isalpha() and len(key) >= 3 else [])
+        opts = exact.get(key, []) + ((nohy.get(key.replace("-", ""), []) if hy else []) +
+                                     (srt.get("".join(sorted(key)), []) if not key.isalpha() and len(key) >= 3 else [])
+                                     if loose else [])
         for e in opts:
             if any(i in used_i for _, i in e):
                 continue
