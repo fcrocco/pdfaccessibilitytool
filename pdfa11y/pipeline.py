@@ -203,8 +203,9 @@ def gather_images(doc, icons: dict, ocr: bool = False):
 
 
 def form_fields(src) -> dict:
-    """The fill-in boxes of a fillable form (text boxes, check boxes, and the like). The copy can't keep them yet,
-    so the report says so: a student would otherwise get a form that can no longer be filled in."""
+    """The fill-in boxes of a fillable form (text boxes, check boxes, and the like), counted by kind. The copies keep
+    the boxes that are printed on the page (extract_digital._place_form_fields); the report says how many, so the
+    person checks their names."""
     import pymupdf
     kinds = {}
     try:
@@ -503,7 +504,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "name": name, "source": os.path.basename(src), "title": doc.title, "kind": doc.source_kind,
         "before": before, "after_pdf": after, "axe": axe, "pdf_structure": struct, "fidelity": fid,
         "ocr_before": before["info"].get("word_validity"), "ocr_after": ocr_after,
-        "form_fields": form_fields(src),
+        "form_fields": dict(form_fields(src), kept=sum(len(getattr(b, "fields", None) or []) for b in doc.blocks)),
         "notes": doc.notes, "alts": {k: {kk: vv for kk, vv in v.items()} for k, v in alts.items()},
         "alt_kinds": kinds, "contexts": contexts,
         "low_conf_words": getattr(doc, "low_conf_words", [])[:80],

@@ -711,6 +711,10 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _toc_tables(blocks)
     blocks = _drop_toc_leaders(blocks)
     blocks = _strip_controls(blocks)
+    nfields = _place_form_fields(doc, blocks, page_lines, body)
+    if nfields:
+        notes.append(f"Kept {nfields} fill-in box{'es' if nfields != 1 else ''} of the form fillable, each named by the "
+                     "text printed beside or above it.")
     if counters_glob["symbols"]:
         notes.append(f"Repaired {counters_glob['symbols']} math/symbol glyphs that the PDF mapped to the wrong characters "
                      "(e.g., ‘ð’→‘(’, ‘¼’→‘=’, ‘b’→‘β’, ‘C@O’→‘C=O’).")
@@ -1504,6 +1508,213 @@ def _footnote_lines(lines, hrules, body, H, Wp):
             starts |= {id(L) for L in st}
             notices |= {id(L) for L in notice}
     return foot, starts, notices
+
+
+_JUNK_FIELD_NAME = re.compile(r"(undefined|untitled|text|field|check ?box|button|radio|choice)[\s_]*\d*", re.I)
+
+
+def _span_groups(L, body):
+    """A line's words in groups split at wide gaps (a form row holds several labels on one text line)."""
+    groups = []
+    for sp in L["spans"]:
+        if not sp["text"].strip():
+            continue
+        bb = pymupdf.Rect(sp["bbox"])
+        if groups and bb.x0 - groups[-1][0].x1 < 1.5 * body:
+            gap = bb.x0 - groups[-1][0].x1 > 0.15 * body and not groups[-1][1].endswith(" ") \
+                and not sp["text"].startswith(" ")
+            groups[-1][0] |= bb
+            groups[-1][1] += (" " if gap else "") + sp["text"]
+        else:
+            groups.append([bb, sp["text"]])
+    return [(bb, _clean(t).strip()) for bb, t in groups if _clean(t).strip(" _.")]
+
+
+def _row(L, r, frac=0.4):
+    return min(L["bbox"].y1, r.y1) - max(L["bbox"].y0, r.y0) > frac * min(r.height, L["bbox"].height)
+
+
+def _label_left(lines, r, body, widgets, reach=6, question=False):
+    """The words printed on the box's row just left of it (not past another box). question: words that are
+    another tick box's own label (just right of that box) don't count."""
+    best = None
+    for L in lines:
+        if not _row(L, r):
+            continue
+        for bb, t in _span_groups(L, body):
+            if bb.x1 <= r.x0 + 4 and r.x0 - bb.x1 < reach * body and (best is None or bb.x1 > best[0].x1):
+                if not any(o.rect.x0 >= bb.x1 - 1 and o.rect.x1 <= r.x0 + 1 and _row(L, o.rect, 0.3)
+                           for o in widgets if o.rect != r) and not (question and any(
+                        o.rect.width <= 16 and o.rect.height <= 16 and o.rect.x1 <= bb.x0 + 2
+                        and bb.x0 - o.rect.x1 < 3 * body and _row(L, o.rect, 0.3) for o in widgets)):
+                    best = (bb, t)
+    return best[1] if best else ""
+
+
+def _label_above(lines, r, body):
+    """The words printed just above the box, within its width (the question over an answer line, or a cell's
+    small label over its box)."""
+    best = None
+    for L in lines:
+        if not (L["bbox"].y1 <= r.y0 + 3 and r.y0 - L["bbox"].y1 < 2.5 * body):
+            continue
+        parts = [(bb, t) for bb, t in _span_groups(L, body) if bb.x0 < r.x1 and bb.x1 > r.x0 - 2]
+        if parts and (best is None or L["bbox"].y1 > best[0]):
+            best = (L["bbox"].y1, " ".join(t for _, t in parts))
+    return best[1] if best else ""
+
+
+def _label_right(lines, r, body, widgets):
+    """The words just right of a tick box, with the line above them when they wrap onto the box's row."""
+    hit = None
+    for L in lines:
+        if not _row(L, r, 0.3):
+            continue
+        for bb, t in _span_groups(L, body):
+            if bb.x0 >= r.x1 - 2 and bb.x0 - r.x1 < 3 * body and (hit is None or bb.x0 < hit[1].x0):
+                hit = (L, bb, t)
+    if not hit:
+        return ""
+    L, bb, t = hit[0], hit[1], hit[2]
+    out = [t]
+    top = bb
+    for _ in range(2):          # wrapped label: lines just above that start at the same x, with no box of their own
+        up = [(L2, bb2, t2) for L2 in lines if 0 <= top.y0 - L2["bbox"].y1 < 0.6 * body
+              for bb2, t2 in _span_groups(L2, body) if abs(bb2.x0 - bb.x0) < 2]
+        if not up or any(_row(up[0][0], o.rect, 0.3) and o.rect.x1 <= bb.x0 + 2 and bb.x0 - o.rect.x1 < 3 * body
+                         for o in widgets if o.rect != r):
+            break
+        out.insert(0, up[0][2])
+        top = up[0][1]
+    return " ".join(out)
+
+
+def _place_form_fields(doc, blocks, page_lines, body) -> int:
+    """The fill-in boxes of a fillable form (text boxes, check boxes, option buttons, drop-down lists) stay fillable.
+    Each box is named by the printed text it answers, cut to the words that belong to it (a form row holds several
+    labels): a tick box by the words right of it (a bare Yes/No with the question), any other box by the words just
+    left of it on its row, or else by the words just above it within its width (the question over an answer line,
+    a cell's label over its box). The form's own name for the box is used only when no printed text fits and it is
+    a real name (not 'undefined', 'Text1', or a form tool's path). Left out: boxes not printed on the page (no box,
+    line, cell, underscores, or border), boxes laid over a running header or footer, hidden and read-only boxes.
+    Each box is kept after the block that is printed above it (b.fields). Returns how many were kept."""
+    kept = 0
+    last_label = None
+    # a box at the same place on 3 or more pages, in the top or bottom margin, is part of the page furniture
+    spots = Counter()
+    for page in doc:
+        try:
+            for w in page.widgets() or []:
+                if w.rect.y0 > 0.89 * page.rect.height or w.rect.y1 < 0.08 * page.rect.height:
+                    spots[tuple(round(v / 4) for v in w.rect)] += 1
+                    spots[re.sub(r"[\d_\s]+", "", w.field_name or "")] += 1
+        except Exception:                                 # noqa: BLE001
+            pass
+    for pno, page in enumerate(doc):
+        H = page.rect.height
+        try:
+            widgets = list(page.widgets() or [])
+        except Exception:                                 # noqa: BLE001 - a damaged form just isn't kept
+            continue
+        lines = [L for L in page_lines[pno] if not re.fullmatch(r"[\s_.]*", L["text"])]
+        drawn = [d["rect"] for d in page.get_drawings()]
+        # every printed word, running headers and footers included (page_lines has them taken out)
+        words = [pymupdf.Rect(wd[:4]) for wd in page.get_text("words") if wd[4].strip("_.")]
+
+        def over_text(r):
+            return any((wb & r).get_area() > 0.4 * wb.get_area() for wb in words if wb.get_area() > 0)
+        unders = [L["bbox"] for L in page_lines[pno] if re.search(r"_{4,}", L["text"])]
+
+        def shown(r):
+            """The box is printed on the page: a drawn box or answer line, a line of underscores, or a border of
+            its own. Form tools also drop invisible boxes over ordinary text; those are not kept."""
+            near = pymupdf.Rect(r.x0 - 3, r.y0 - 3, r.x1 + 3, r.y1 + 4)
+            if any(near.contains(d) or (d.height < 3 and d.width > 0.5 * r.width and near.intersects(d))
+                   or (abs(d.x0 - r.x0) < 3 and abs(d.x1 - r.x1) < 3 and abs(d.y0 - r.y0) < 3 and abs(d.y1 - r.y1) < 3)
+                   for d in drawn):
+                return True
+            if any(near.intersects(u) for u in unders):
+                return True
+            # an empty table cell: a rule along its bottom, with no printed words under the box
+            if not over_text(r):
+                for d in drawn:
+                    if d.height < 3 and min(d.x1, r.x1) - max(d.x0, r.x0) > 0.5 * r.width and r.y1 - 4 < d.y0 < r.y1 + 8:
+                        return True
+            return bool((w.border_width or 0) > 0 and w.border_color)
+        for w in sorted(widgets, key=lambda w: (round(w.rect.y0), w.rect.x0)):
+            r = w.rect
+            if r.is_empty or (w.field_flags or 0) & 1 or (getattr(w, "field_display", 0) or 0) == 1:
+                continue
+            margin = r.y0 > 0.89 * H or r.y1 < 0.08 * H
+            if margin and (spots[tuple(round(v / 4) for v in r)] >= 3 or over_text(r)
+                           or spots[re.sub(r"[\d_\s]+", "", w.field_name or "")] >= 3):
+                continue                                  # a box laid over the running header or footer
+
+            kind = {"Text": "text", "CheckBox": "checkbox", "RadioButton": "radio", "ComboBox": "select",
+                    "ListBox": "select"}.get(w.field_type_string)
+            if kind is None:
+                continue
+            if not shown(r):
+                continue
+            tick = r.width <= 16 and r.height <= 16 or kind in ("checkbox", "radio")   # a box to tick
+            label = ""
+            if tick:
+                # named by the words just right of it (with the line above when the words wrap onto the box's
+                # row); a "Yes" or "No" box also takes the question printed before its own boxes
+                right = _label_right(lines, r, body, widgets)
+                if right and re.fullmatch(r"(?i)\s*(yes|no|true|false)\b.{0,20}", right):
+                    # the question before this cluster of boxes ("You [] Yes [] No   Spouse [] Yes [] No")
+                    ticks = sorted((o.rect for o in widgets if o.rect.width <= 16 and o.rect.height <= 16
+                                    and o.rect.x1 <= r.x0 + 1 and min(o.rect.y1, r.y1) - max(o.rect.y0, r.y0) > 0.3 * r.height),
+                                   key=lambda t: -t.x0)
+                    x0 = r.x0
+                    for t in ticks:
+                        between = [wb[4] for wb in page.get_text("words")
+                                   if wb[0] >= t.x1 - 1 and wb[2] <= x0 + 1 and min(wb[3], r.y1) - max(wb[1], r.y0) > 0]
+                        if any(not re.fullmatch(r"(?i)yes|no|y|n|true|false", wd.strip(".:")) for wd in between):
+                            break                         # words other than a box's own Yes/No: another question
+                        x0 = t.x0
+                    q = _label_left(lines, pymupdf.Rect(x0, r.y0, r.x1, r.y1), body, widgets, reach=60, question=True)
+                    q = re.sub(r"[\s:]+$", "", q)
+                    right = f"{q}: {right}" if q else right
+                label = right or _label_left(lines, r, body, widgets)
+            else:
+                label = _label_left(lines, r, body, widgets) or _label_above(lines, r, body)
+            label = re.sub(r"^[\s•\u2022\uf0b7\-–]+|[\s_.:]+$", "", label)
+            name = (w.field_label or w.field_name or "").strip()
+            printed = bool(label)
+            if not label and name and not _JUNK_FIELD_NAME.fullmatch(name) and not re.search(r"[\[\]]", name):
+                label = re.sub(r"_\d+$", "", name)
+            if margin and not printed:
+                continue                                  # a box in the margin with no printed words of its own
+            if not label:
+                label = "Check box" if tick else "Answer box"
+            label = label[:120]
+            if printed and not tick and last_label and last_label[0] == label and last_label[1] == pno \
+                    and 0 <= r.y0 - last_label[2] < 3 * body and abs(r.x0 - last_label[3]) < 2 * body:
+                label = label + " (continued)"                  # a second answer line under the same question
+            last_label = (label.removesuffix(" (continued)"), pno, r.y1, r.x0) if printed and not tick else None
+            f = {"kind": kind, "label": label, "name": w.field_name or f"field-{pno}-{kept}",
+                 "value": w.field_value if isinstance(w.field_value, str) else "",
+                 "width": r.width, "lines": max(1, round(r.height / (1.6 * body))) if w.field_flags & 4096 else 1,
+                 "maxlen": w.text_maxlen or 0, "page": pno + 1, "y": r.y0}
+            if kind == "select":
+                f["options"] = [o if isinstance(o, str) else o[-1] for o in (w.choice_values or [])]
+            if kind == "radio":
+                f["on"] = w.on_state() or "Yes"
+            # after the last block printed above it on this page (or the last block of an earlier page)
+            host = None
+            for b in blocks:
+                if b.page > pno + 1:
+                    break
+                by = getattr(b, "y", None)
+                if b.page < pno + 1 or by is None or by <= r.y0 + 1:
+                    host = b
+            if host is None:
+                continue
+            host.fields = getattr(host, "fields", []) + [f]
+            kept += 1
+    return kept
 
 
 def _join_across_page_notes(blocks):
