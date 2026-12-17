@@ -130,8 +130,11 @@ def _composite_figures(page, lines, body, H):
         labels = [L for L in lines_in if small(L) or len(L["text"].strip()) <= 3]
         drawn = [r for r in draws if ins(r)]
         bwords = [pymupdf.Rect(w[:4]) for w in page.get_text("words") if ins(pymupdf.Rect(w[:4]))]
-        if max(len(labels), len(bwords)) < 3 or not (len(pics) >= 2 or len(drawn) >= 20) or \
-                len(labels) < 0.6 * len(lines_in):
+        # (a figure whose labels are drawn as shapes has no text at all: many drawn pieces or several pictures
+        # above a figure caption, with no line of text among them, is the figure)
+        drawn_only = not lines_in and not bwords and (len(drawn) >= 100 or len(pics) >= 2)
+        if not drawn_only and (max(len(labels), len(bwords)) < 3 or not (len(pics) >= 2 or len(drawn) >= 20) or
+                               len(labels) < 0.6 * len(lines_in)):
             continue
         # turned labels (an axis title set sideways) are not among the page's lines: their text is in the picture too
         turned = []
@@ -159,22 +162,36 @@ def _composite_figures(page, lines, body, H):
 def _accents_onto_letters(spans):
     """A hat (or other accent) that math typesetting places as its own piece just before the letter it sits
     over ("^" then "U" for U-hat): the accent goes after that letter, where Unicode expects a combining mark,
-    so the letter and its accent read and print as one."""
+    so the letter and its accent read and print as one. Some fonts store the accent at the end of the piece
+    before ("=" + hat, then " U"): it moves the same way when nothing it could belong to precedes it (a sign,
+    a bracket, or a space) and the next letter starts right where that piece ends."""
     out = [dict(s_) for s_ in spans]
     for k in range(len(out) - 1):
-        a, b = out[k], out[k + 1]
-        t = a["text"].strip()
-        if len(t) != 1 or not unicodedata.combining(t) or not b["text"].strip():
+        a = out[k]
+        at = a["text"].rstrip()
+        if not at or not unicodedata.combining(at[-1]):
             continue
-        ax = (a["bbox"][0] + a["bbox"][2]) / 2
-        if not (b["bbox"][0] - 1 <= ax <= b["bbox"][0] + 0.8 * b["size"]):
-            continue
+        t = at[-1]
+        prev = at[:-1].rstrip()
+        if prev and (prev[-1].isalnum() or unicodedata.combining(prev[-1])) and at[:-1] == prev:
+            continue                                     # the accent belongs to the letter before it
+        j = k + 1
+        if not out[j]["text"].strip() and j + 1 < len(out):
+            j += 1                                       # (a space set as its own piece)
+        b = out[j]
         bt = b["text"]
         i = len(bt) - len(bt.lstrip())
-        if not bt[i].isalpha():
+        if i >= len(bt) or i > 1 or not bt[i].isalpha():
+            continue
+        if len(at) == 1 and j == k + 1:
+            ax = (a["bbox"][0] + a["bbox"][2]) / 2
+            if not (b["bbox"][0] - 1 <= ax <= b["bbox"][0] + 0.8 * b["size"]):
+                continue
+        elif not -1 <= out[k + 1]["bbox"][0] - a["bbox"][2] <= 1.5:
             continue
         b["text"] = bt[:i + 1] + t + bt[i + 1:]
-        a["text"] = a["text"].replace(t, "", 1)
+        cut = a["text"].rfind(t)
+        a["text"] = a["text"][:cut] + a["text"][cut + 1:]
     return out
 
 
@@ -3008,7 +3025,7 @@ def _captions(blocks):
     while i < len(blocks):
         b = blocks[i]
         t = b.text or ""
-        if b.kind == "para" and re.match(r"^(fig\.?|figure)\s*\d+", t, re.I):
+        if b.kind == "para" and re.match(r"^(?:(?:extended\s+data|supplementary)\s+)?(fig\.?|figure)\s*\d+", t, re.I):
             # nearest figure on same page without a caption, prefer the one before
             cand = [x for x in out[::-1] if x.kind == "figure" and x.page == b.page and not x.caption]
             if not cand:
