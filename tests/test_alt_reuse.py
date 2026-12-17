@@ -93,3 +93,10 @@ def test_dividers_are_decorative_but_boxes_are_not():
     assert _is_rule(png(300, 40))                # flat colour bar
     assert not _is_rule(png(100, 80))            # flat colour box: may be a colour key
     assert not _is_rule(png(800, 30, 255, True))  # long banner with marks in it
+
+
+def test_decorative_in_other_words():
+    from pdfa11y.alt_text import parse_reply, _plain_speech
+    assert parse_reply('{"alt": "Decorative zigzag divider."}', "figure")["decorative"]
+    assert not parse_reply('{"alt": "Arrow bar showing the years 1400 to 1500"}', "figure")["decorative"]
+    assert _plain_speech("x plus varepsilon") == "x plus epsilon"

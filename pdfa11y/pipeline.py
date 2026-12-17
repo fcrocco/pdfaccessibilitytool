@@ -511,30 +511,26 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     # optional cover page "About this accessible copy" (fair use notice), only when asked for
     doc.notice = allowed_changes.fair_use_notice(scanned) if notice else None
 
-    # ---- alt text, in two rounds: pictures and icons now (while math reading runs), then only the display
-    # equations that math reading couldn't read. An equation read as math is spoken from its own math, so a
-    # description of its picture would be thrown away (owner's choice, 12-17: math first).
+    # ---- math reading first (admin switch): inline formulas proven against the page become MathML / Formula tags.
+    # It runs beside extraction; the AI waits for it, because the owner's Mac can't hold the math reader and the
+    # picture model in memory at once (pictures sent while it ran failed, 12-17). Then only the display equations
+    # math reading couldn't read go to the AI: one read as math is spoken from its own math (owner's choice).
+    math_info = read_math(src, doc, outdir, name, math_json, scanned, started=math_started)
+    lap("formulas")
+
+    # ---- alt text
     from .providers import NoAI, from_env
     provider = from_env() if ai else NoAI()
     images, contexts, kinds = gather_images(doc, icons, ocr=provider.name != "none")
+    read_as_math = {b.img_id for b in doc.blocks if b.kind == "equation" and (getattr(b, "math", None) or {}).get("speech")}
+    images = {k: v for k, v in images.items() if k not in read_as_math}
     ai_log: list = []
     on = provider.name != "none"
     icon_text = {k: w for k, png in images.items() if on and kinds.get(k) == "icon" and len(png or b"") < 2048
                  for w in [icon_words(png)] if w}
     fp, reuse = alt_cache_get(src) if on else ("", None)
-    first = {k: v for k, v in images.items() if kinds.get(k) != "equation"}
-    alts = alt_text.resolve(first, alt_json, contexts, kinds, provider=provider, ai_log=ai_log, reuse=reuse,
+    alts = alt_text.resolve(images, alt_json, contexts, kinds, provider=provider, ai_log=ai_log, reuse=reuse,
                             icon_text=icon_text)
-    lap("picture descriptions")
-
-    # ---- math reading (admin switch): inline formulas proven against the page become MathML / Formula tags
-    math_info = read_math(src, doc, outdir, name, math_json, scanned, started=math_started)
-    lap("formulas")
-    read_as_math = {b.img_id for b in doc.blocks if b.kind == "equation" and (getattr(b, "math", None) or {}).get("speech")}
-    rest = {k: v for k, v in images.items() if kinds.get(k) == "equation" and k not in read_as_math}
-    if rest:
-        alts.update(alt_text.resolve(rest, alt_json, contexts, kinds, provider=provider, ai_log=ai_log, reuse=reuse,
-                                     icon_text=icon_text))
     if on:
         alt_cache_put(fp, reuse)
     with open(os.path.join(outdir, f"{name}_ai_log.json"), "w") as f:
@@ -543,7 +539,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                    "model": getattr(provider, "model", ""), "requests": ai_log,
                    "icons_named_by_their_words": len(icon_text),
                    "equations_read_as_math_not_sent": len(read_as_math)}, f, indent=1)
-    lap("equation descriptions")
+    lap("picture descriptions")
     if math_info:                     # math reading is AI too: it goes in the AI use log
         p = os.path.join(outdir, f"{name}_ai_log.json")
         log = json.load(open(p))

@@ -122,6 +122,7 @@ _TEX_WORDS = {"cdot": "times", "times": "times", "pm": "plus or minus", "infty":
 def _plain_speech(t: str) -> str:
     """The spoken form must be words a screen reader can say: LaTeX code that leaked into it (backslash
     commands, braces, dollar signs) is turned into plain words; "\\alpha" becomes "alpha"."""
+    t = re.sub(r"(?<![A-Za-z])var(epsilon|theta|phi|rho|sigma|pi|kappa)(?![A-Za-z])", r"\1", t)
     if not re.search(r"\\[A-Za-z]+|\$|[{}]|\^|_", t):
         return t
     t = t.replace("$", "")
@@ -132,6 +133,16 @@ def _plain_speech(t: str) -> str:
     t = re.sub(r"_", " sub ", t)
     t = re.sub(r"[{}\\]", " ", t)
     return re.sub(r"\s+", " ", t).strip()
+
+
+_DECOR = re.compile(r"^(?:a |an )?decorative\b[\w\s,-]{0,60}\b(?:divider|line|rule|border|bar|ornament|flourish|"
+                    r"separator|frame|pattern|zigzag|stripe|swirl|band|banner background)s?\.?$", re.I)
+
+
+def _says_decorative(alt: str) -> bool:
+    """A short reply that names the picture as a decorative divider, border, or ornament ("Decorative divider
+    line") is the model saying it is decorative in other words."""
+    return bool(_DECOR.match(alt.strip())) and len(alt.split()) <= 8
 
 
 def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
@@ -161,7 +172,7 @@ def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
         alt = str(js.get("alt") or "").strip()
         if not alt:
             raise BadReply("the reply had no alt text")
-        if alt.upper().rstrip(".") == "DECORATIVE":
+        if alt.upper().rstrip(".") == "DECORATIVE" or _says_decorative(alt):
             return {"alt": "", "decorative": True}
         out = {"alt": alt, "decorative": False}
         desc = str(js.get("description") or "").strip()
@@ -170,6 +181,8 @@ def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
         return out
     if "```" in t or len(t) > 600:
         raise BadReply("the reply wasn't in the expected form")
+    if _says_decorative(t):
+        return {"alt": "", "decorative": True}
     return {"alt": t, "decorative": False}
 
 
