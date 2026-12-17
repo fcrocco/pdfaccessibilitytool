@@ -466,7 +466,15 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     os.makedirs(outdir, exist_ok=True)
     name = name or os.path.splitext(os.path.basename(src))[0]
     t0 = time.time()
+    steps, _lap_at = {}, [time.time()]
+
+    def lap(step):
+        # seconds each step took (result "step_seconds"): where a long document spends its time
+        now = time.time()
+        steps[step] = round(steps.get(step, 0) + now - _lap_at[0], 1)
+        _lap_at[0] = now
     before = audit_pdf(src)
+    lap("check the original")
     scanned = before["info"].get("scanned_pages", 0) >= 0.5 * before["info"]["pages"]
 
     # the math-reading program takes minutes: start it now, alongside everything else
@@ -484,6 +492,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         extract_digital.ICON_STORE.clear()
         doc = extract_digital.build_document(src, os.path.basename(src))
         icons = dict(extract_digital.ICON_STORE)
+    lap("read the original")
 
     # ---- reviewer corrections ("wrong": "right"), applied as whole-text replacements
     applied_fixes = apply_fixes(doc, fixes) if fixes else 0
@@ -498,6 +507,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     if scanned and allowed_changes.meaningful_title(doc.meta.get("title", "")):
         doc.title = doc.meta["title"]          # the work's own title, as its PDF names it (attribution)
     notices = keep_attribution(doc, orig_lines)
+    lap("independent reading for the checks")
     # optional cover page "About this accessible copy" (fair use notice), only when asked for
     doc.notice = allowed_changes.fair_use_notice(scanned) if notice else None
 
@@ -520,6 +530,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                    "model": getattr(provider, "model", ""), "requests": ai_log,
                    "icons_named_by_their_words": len(icon_text)}, f, indent=1)
 
+    lap("picture descriptions")
     # ---- math reading (admin switch): inline formulas proven against the page become MathML / Formula tags
     math_info = read_math(src, doc, outdir, name, math_json, scanned, started=math_started)
     if math_info:                     # math reading is AI too: it goes in the AI use log
@@ -542,33 +553,42 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         with open(p, "w") as f:
             json.dump(log, f, indent=1)
 
+    lap("formulas")
     # ---- render
     html_str = render.render_html(doc, alts, icons)
+    lap("build the web page")
     html_path = os.path.join(outdir, f"{name}_accessible.html")
     pdf_path = os.path.join(outdir, f"{name}_accessible.pdf")
     with open(html_path, "w") as f:
         f.write(html_str)
     # ---- content fidelity: the copy must say what the original says (see verify.content_check)
     content = verify.content_check(orig_lines, html_str, doc.dispositions, doc.corrections)
+    lap("content check")
 
     # ---- final check: every change is on the itemized list of allowed accessibility changes
     allowed = allowed_changes.check(html_str, doc.dispositions, doc.corrections, scanned, content, notice=doc.notice)
 
     has_math = any(b.kind == "equation" for b in doc.blocks) or bool(getattr(doc, "math", None))
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
+    lap("allowed-changes check")
     render.render_pdf(pdf_html, pdf_path, doc.title)
+    lap("build the PDF")
     pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
+    lap("PDF text check")
     attribution = allowed_changes.attribution_check(src, doc, html_str, pdf_path, notices)
     # every picture on the original's pages is in both copies, unchanged (or an allowed page-layout difference)
     images_kept = verify.image_check(src, html_str, pdf_path, scanned, getattr(doc, "composite_figures", ()))
+    lap("picture check")
 
     # ---- verify (independent of the remediation code paths)
     axe = verify.axe_html(html_path, os.path.join(outdir, f"{name}_axe.json"), os.path.join(outdir, f"{name}_html_view.png"))
-    after = audit_pdf(pdf_path)
+    lap("web page accessibility check (axe)")
+    after = audit_pdf(pdf_path, own_output=True)
     struct = verify.pdf_structure_check(pdf_path)
     fid = None if scanned else verify.fidelity(src, verify.html_visible_text(html_str))
     from .audit import ocr_quality
     ocr_after = ocr_quality(verify.html_visible_text(html_str)) if scanned else None
+    lap("PDF structure checks")
 
     result = {
         "name": name, "source": os.path.basename(src), "title": doc.title, "kind": doc.source_kind,
@@ -587,6 +607,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "outputs": {"html": html_path, "pdf": pdf_path},
         "lms": verify.lms_checks(html_str),
         "seconds": round(time.time() - t0, 1),
+        "step_seconds": steps,
         "ai": {"allowed": ai, "provider": provider.name, "requests": len(ai_log)},
         "math": math_info,
         "blocks": {k: sum(1 for b in doc.blocks if b.kind == k) for k in

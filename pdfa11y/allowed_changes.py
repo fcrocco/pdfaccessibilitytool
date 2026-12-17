@@ -68,6 +68,7 @@ LAYOUT_DISPOSITIONS = {
     "scanner specks in the notes",
     "OCR of a picture's labels (the picture is kept as an image)",
     "text inside a figure (part of the picture)",
+    "drop shadow (the same words printed again behind a title)",
 }
 SCAN_CORRECTIONS = {
     "OCR cleanup (specks, look-alike characters)",
@@ -113,8 +114,8 @@ def _heading_texts(soups) -> set:
     out = set()
     for s in soups:
         for h in s.find_all(re.compile(r"^h[1-6]$")):
-            t = _norm(h.get_text(" "))
-            out.add(t)
+            out.add(_norm(h.get_text(" ")))
+            out.add(_norm(h.get_text()))     # as a contents link shows it: "i3", not "i 3" (subscripts)
     return out
 
 
