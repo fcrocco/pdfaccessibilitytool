@@ -1483,6 +1483,8 @@ def _classify_headings(blocks, body):
             continue
         if getattr(b, "form_page", False) and re.fullmatch(r"\s*\d{1,3}[a-z]?\s*", b.text or ""):
             continue                                     # a form's line number ("12f") is not a heading
+        if re.search(r"=\s*$", b.text or "") or not re.search(r"[^\W\d_]{2,}", b.text or ""):
+            continue                                     # a piece of an equation ("A =", "Y 0") is not a heading
         size = getattr(b, "level_size", body)
         t = b.text
         if len(t) > 110 or len(t) < 2 or t.endswith((".", ",", ";")) and size < body + 2:
