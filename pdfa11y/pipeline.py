@@ -589,6 +589,14 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
 
     # ---- render
     html_str = render.render_html(doc, alts, icons)
+    from . import language
+    lang_note = f"Marked the document's language as {language.NAMES.get(doc.lang, doc.lang)}"
+    parts = getattr(doc, "lang_parts", {}) or {}
+    if parts:
+        lang_note += (", and " + ", ".join(f"{n} passage{'s' if n != 1 else ''} in {language.NAMES.get(c, c)}"
+                                            for c, n in sorted(parts.items(), key=lambda x: -x[1]))
+                      + " with their own language, so screen readers pronounce them right")
+    doc.notes.append(lang_note + ".")
     lap("build the web page")
     html_path = os.path.join(outdir, f"{name}_accessible.html")
     pdf_path = os.path.join(outdir, f"{name}_accessible.pdf")
@@ -628,6 +636,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "before": before, "after_pdf": after, "axe": axe, "pdf_structure": struct, "fidelity": fid,
         "ocr_before": before["info"].get("word_validity"), "ocr_after": ocr_after,
         "form_fields": dict(form_fields(src), kept=len(getattr(doc, "form_fields", None) or [])),
+        "language": {"main": doc.lang, "parts": getattr(doc, "lang_parts", {}) or {}},
         "table_suspects": [dict(sp, table=_table_name(b))
                            for b in doc.blocks for sp in (getattr(b, "scan_suspects", None) or [])],
         "notes": doc.notes, "alts": {k: {kk: vv for kk, vv in v.items()} for k, v in alts.items()},
