@@ -2939,6 +2939,7 @@ def _captions(blocks):
         # a short title set right above a table that has none ("Derived parameters", a second part of Table 2)
         nb = blocks[i + 1] if i + 1 < len(blocks) else None
         if b.kind == "para" and nb is not None and nb.kind == "table" and not nb.caption and nb.page == b.page \
+                and not getattr(b, "form_page", False) and "\ue000" not in (b.html or "") \
                 and 0 < len(t.split()) <= 8 and not re.search(r"[.:;,]\s*$", t) and t[:1].isupper():
             nb.caption = t
             i += 1
