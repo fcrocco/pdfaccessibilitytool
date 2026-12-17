@@ -2296,6 +2296,113 @@ def _label_right(lines, r, body, widgets):
     return " ".join(out), (L, first)
 
 
+_ROW_NUM = re.compile(r"^\(?\d{1,2}[).]\s*|^\([a-z]\)\s*")
+
+
+def _grid_labels(lines, widgets, body) -> dict:
+    """A grid of boxes under numbered column headings ("Dependent 1  Dependent 2  Dependent 3"), with each row's
+    question printed at the left ("(1) First name", "(7) Credits"). Each box is named by its column, its row, and,
+    for a tick box, its own words to the right, including words that wrap below ("Dependent 2, Credits: Child tax
+    credit"). A tick box left of the grid, on the grid's rows, is named by the words printed left of it ("If more
+    than four dependents, see instructions and check here"). Returns id(widget) -> label."""
+    heads = []
+    for L in lines:
+        m = re.fullmatch(r"\s*(.*\S)\s+(\d{1,2})\s*", L["text"])
+        if m and len(m.group(1)) <= 30:
+            heads.append((m.group(1), int(m.group(2)), L))
+    best = []
+    for stem in {h[0] for h in heads}:
+        row = sorted((h for h in heads if h[0] == stem), key=lambda h: h[2]["bbox"].x0)
+        for h in row:
+            same = [g for g in row if abs(g[2]["bbox"].y0 - h[2]["bbox"].y0) < 2]
+            nums = [g[1] for g in same]
+            if len(same) >= 3 and nums == list(range(nums[0], nums[0] + len(nums))) and len(same) > len(best):
+                best = same
+    if not best:
+        return {}
+    cx = [(h[2]["bbox"].x0 + h[2]["bbox"].x1) / 2 for h in best]
+    step = (cx[-1] - cx[0]) / (len(cx) - 1)
+    left, right = cx[0] - step / 2, cx[-1] + step / 2
+    top = max(h[2]["bbox"].y1 for h in best)
+    inside = sorted((w for w in widgets if w.rect.y0 >= top - 1 and left - 4 <= w.rect.x0 and w.rect.x1 <= right + 4),
+                    key=lambda w: w.rect.y0)
+    if not inside:
+        return {}
+    # the grid ends at the first gap of more than 2.5 lines between its rows of boxes
+    bottom = inside[0].rect.y1
+    for w in inside:
+        if w.rect.y0 - bottom > 2.5 * body:
+            break
+        bottom = max(bottom, w.rect.y1)
+    inside = [w for w in inside if w.rect.y1 <= bottom + 1]
+    # row questions: text left of the grid, split where a numbered line starts ("(5) Check if lived with you ...")
+    lefts = sorted((L for L in lines if L["bbox"].x1 <= left + 2 and top - 1 <= L["bbox"].y0 <= bottom + 2
+                    and L["bbox"].x0 >= left - 0.45 * (right - left)), key=lambda L: L["bbox"].y0)
+    starts = [L["bbox"].x0 for L in lefts if _ROW_NUM.match(L["text"].strip())]
+    if len(starts) < 2:
+        return {}
+    qx = statistics.median(starts)       # the column of row questions; text further left is a side note
+
+    def split(ls):
+        bl = []
+        for L in ls:
+            if not bl or _ROW_NUM.match(L["text"].strip()) or L["bbox"].y0 - bl[-1][-1]["bbox"].y1 > 0.6 * body:
+                bl.append([L])
+            else:
+                bl[-1].append(L)
+        return bl
+    numbered = [b for b in split([L for L in lefts if L["bbox"].x0 >= qx - 3])
+                if _ROW_NUM.match(b[0]["text"].strip())]
+    blocks = split([L for L in lefts if L["bbox"].x0 < qx - 3])
+    if len(numbered) < 2:
+        return {}
+
+    def question(r):
+        cy = (r.y0 + r.y1) / 2
+        for k, b in enumerate(numbered):
+            y0 = b[0]["bbox"].y0 - 3
+            y1 = numbered[k + 1][0]["bbox"].y0 - 3 if k + 1 < len(numbered) else bottom + 2
+            if y0 <= cy < y1:
+                return re.sub(r"\s+", " ", _ROW_NUM.sub("", " ".join(L["text"].strip() for L in b))).strip(" :")
+        return ""
+    out = {}
+    for w in inside:
+        r = w.rect
+        col = min(range(len(cx)), key=lambda i: abs((r.x0 + r.x1) / 2 - cx[i]) if left <= (r.x0 + r.x1) / 2 <= right else 1e9)
+        head = f"{best[col][0]} {best[col][1]}"
+        q = question(r)
+        if not q:
+            continue
+        lab = f"{head}, {q}"
+        if w.field_type_string in ("CheckBox", "RadioButton") or (r.width <= 16 and r.height <= 16):
+            own = [L for L in lines if 0 <= L["bbox"].x0 - r.x1 < 3 * body and L["bbox"].y0 >= r.y0 - 3
+                   and L["bbox"].y0 < r.y1 + 3 * body]
+            words = []
+            if own:
+                x0 = min(own, key=lambda L: (round(L["bbox"].y0), L["bbox"].x0))["bbox"].x0
+                y = None
+                for L in sorted((L for L in own if abs(L["bbox"].x0 - x0) < 2), key=lambda L: L["bbox"].y0):
+                    if y is not None and (L["bbox"].y0 - y > 0.6 * body or
+                                          any(o is not w and abs(o.rect.x0 - r.x0) < 2 and o.rect.y0 < L["bbox"].y1
+                                              and o.rect.y1 > L["bbox"].y0 for o in widgets)):
+                        break                     # the next box's words start here
+                    words.append(L["text"].strip())
+                    y = L["bbox"].y1
+            if words:
+                lab += ": " + re.sub(r"\s+", " ", " ".join(words)).strip(" .")
+        out[id(w)] = lab
+    # a tick box just left of the grid, on its rows: the words printed left of it, read as one block
+    for w in widgets:
+        r = w.rect
+        if id(w) in out or r.x1 > left + 2 or not (top <= r.y0 <= bottom) or r.width > 16:
+            continue
+        for b in blocks:
+            if b[0]["bbox"].y0 <= r.y1 and b[-1]["bbox"].y1 >= r.y0 - 2 \
+                    and all(L["bbox"].x1 <= r.x0 + 2 for L in b if L["bbox"].y1 > r.y0 + 1):    # lines on its row
+                out[id(w)] = re.sub(r"\s+", " ", " ".join(L["text"].strip() for L in b)).strip(" .")
+    return out
+
+
 def _form_specs(doc, page_lines, body) -> list:
     """The fill-in boxes of a fillable form (text boxes, check boxes, option buttons, drop-down lists) stay fillable.
     Each box is named by the printed text it answers, cut to the words that belong to it (a form row holds several
@@ -2346,6 +2453,7 @@ def _form_specs(doc, page_lines, body) -> list:
                 if head:
                     for i, c in enumerate(chain):
                         col_labels[id(c)] = f"{re.sub(r'[\s:]+$', '', head)}, row {i + 1}"
+        grid = _grid_labels(lines, widgets, body)
         drawn = [d["rect"] for d in page.get_drawings()]
         # every printed word, running headers and footers included (page_lines has them taken out)
         page_words = page.get_text("words")
@@ -2428,6 +2536,8 @@ def _form_specs(doc, page_lines, body) -> list:
                 if not label:
                     label, L0 = _label_above(lines, r, body)
                 anchor = (L0, label) if L0 else None
+            if id(w) in grid:
+                label = grid[id(w)]           # a box in a grid of numbered columns: "<column>, <row>: <own words>"
             label = re.sub(r"^[\s•\u2022\uf0b7\-–]+|[\s_.:]+$", "", label)
             name = (w.field_label or w.field_name or "").strip()
             printed = bool(label)
