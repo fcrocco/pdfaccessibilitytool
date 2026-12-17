@@ -512,3 +512,41 @@ def test_display_arrows_and_big_glyphs_built_from_pieces():
     conv = mr.convert([c[1] for c in cases])
     for (want, latex, printed), c in zip(cases, conv):
         assert mr.display_matches(latex, c["mathml"], printed) is want, latex
+
+
+@needs_node
+def test_sharp_read_as_hash_or_natural_is_tried_as_sharp_where_the_page_prints_it():
+    # the reader writes the page's ♯ as "#" (\#) or as \natural: tried as \sharp, used only where the page shows ♯
+    doc = doc_with("is E<sub>t</sub>V <sup>♯</sup> <sub>t+1</sub>, and <em>n</em><sup>♯</sup><sub>t</sub> with "
+                   "<em>m</em><sup>♮</sup> here, but <em>k</em><sup>b</sup> there.")
+    md = "is $E_t V_{t+1}^\\#$, and $n_t^\\natural$ with $m^\\natural$ here, but $k^\\#$ there."
+    counts = mr.apply(doc, {1: md})
+    used = {f["read_latex"]: f["latex"] for f in doc.math.values()}
+    assert used["E_t V_{t+1}^\\#"] == "E_t V_{t+1}^\\sharp"
+    assert used["n_t^\\natural"] == "n_t^\\sharp"
+    assert used["m^\\natural"] == "m^\\natural"                    # the page prints ♮: the reading as written
+    assert "k^\\#" not in used and counts["not_matched"] == 1      # neither # nor ♯ is printed: refused
+    assert mr.lookalike_variants("V_t^\\# + a^\\natural")[0] == "V_t^\\sharp + a^\\sharp"
+    assert mr.lookalike_variants("x^\\naturalx") == []             # not a command of its own: left alone
+    # display equations: the same variant, also only when the page's marks match it
+    good = Block("equation", text="βkπEt ˜V ♯ t+1 = 0.", page=2, caption="20")
+    bad = Block("equation", text="βkπEt ˜V t+1 = 0.", page=2, caption="21")
+    d = Document("t", "en", [good, bad], "t.pdf", "born-digital")
+    c = mr.apply_display(d, {2: "$$\\beta k_\\pi E_t\\tilde{V}_{t+1}^\\# = 0. \\quad (20)$$ "
+                                "$$\\beta k_\\pi E_t\\tilde{V}_{t+1}^\\# = 0. \\quad (21)$$"})
+    assert c["used"] == 1 and good.math["latex"].endswith("^\\sharp = 0.") and not getattr(bad, "math", None)
+
+
+@needs_node
+def test_accent_stored_before_its_letter_in_plain_text_is_math():
+    # a PDF that prints the formula in plain upright letters, with the accent stored as its own character
+    # before the letter (˜V, ˆX): the accent is the sign of math, and each accent must still be there
+    doc = doc_with("since ˜V and ˆX1t/ ˜X1t are given, but V and X1t/X1t also.")
+    md = "since $\\tilde{V}$ and $\\hat{X}_{1t}/\\tilde{X}_{1t}$ are given, but $\\tilde{V}$ and $\\hat{X}_{1t}/\\hat{X}_{1t}$ also."
+    counts = mr.apply(doc, {1: md})
+    assert counts["used"] == 2 and counts["not_matched"] == 2
+    used = [f["orig_text"] for f in doc.math.values()]
+    assert used == ["˜V", "ˆX1t/ ˜X1t"]
+    # the wrong accent (a hat where the page has a tilde) is still refused
+    doc2 = doc_with("since ˜V is given.")
+    assert mr.apply(doc2, {1: "since $\\hat{V}$ is given."})["used"] == 0
