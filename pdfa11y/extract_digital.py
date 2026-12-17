@@ -10,6 +10,7 @@ import hashlib
 import os
 import html
 import re
+import statistics
 import unicodedata
 from collections import Counter, defaultdict
 
@@ -70,6 +71,16 @@ def xy_cut(items, depth=0, cuts=()):
         if g > 1.5 and g > best:
             best, at = g, k
         bottom = max(bottom, it.bbox.y1)
+    # a margin note beside a column, where no row gap clear of the note separates them: read the note on
+    # its own (a gap that leaves the note whole is cut first)
+    note = _sidebar_cut(items, vcuts)
+    if note and at is not None:
+        gap_y = ys[at].bbox.y0
+        if not min(o.bbox.y0 for o in note) < gap_y < max(o.bbox.y1 for o in note):
+            note = None
+    if note:
+        rest = xy_cut([o for o in items if o not in note], depth + 1, cuts)
+        return _insert_note(rest, sorted(note, key=lambda o: (o.bbox.y0, o.bbox.x0)))
     if at is None:
         # no clear gap, e.g. a full-width table touching the columns above it: split where the
         # item that spans a known column boundary starts or ends, so the columns stay apart
@@ -84,6 +95,95 @@ def xy_cut(items, depth=0, cuts=()):
                     return xy_cut(above, depth + 1, cuts) + xy_cut(below, depth + 1, cuts)
         return sorted(items, key=lambda it: (round(it.bbox.y0 / 3), it.bbox.x0))
     return xy_cut(ys[:at], depth + 1, cuts) + xy_cut(ys[at:], depth + 1, cuts)
+
+
+def _sidebar(side, other):
+    """A short note in the margin beside a tall column of text (a textbook's "MAIN IDEA" question, a
+    vocabulary box): a narrow stack of at least 3 lines in smaller type, a clear gutter (10 pt or more) from the column,
+    and lines that don't sit on the column's lines the way a label sits beside its value or an equation
+    number beside its equation. Read on its own, not line by line into the column (which splits the
+    column's words: "civ-" + "achievements" + "ilizations")."""
+    if len(side) < 3 or len(other) < 3:
+        return False
+    sx0, sx1 = min(i.bbox.x0 for i in side), max(i.bbox.x1 for i in side)
+    ox0, ox1 = min(i.bbox.x0 for i in other), max(i.bbox.x1 for i in other)
+    gap = ox0 - sx1 if sx1 <= ox0 else sx0 - ox1
+    if gap < 10 or (sx1 - sx0) > 0.7 * (ox1 - ox0):
+        return False
+
+    def size(i):
+        ss = [sp["size"] for sp in i.data.get("spans", ()) if sp["text"].strip()] if isinstance(i.data, dict) else []
+        return statistics.median(ss) if ss else 0
+    # set in smaller type than the column beside it (a box or column of the same type is part of the layout)
+    if statistics.median(size(i) for i in side) >= 0.95 * statistics.median(size(o) for o in other):
+        return False
+    top, bot = min(i.bbox.y0 for i in side), max(i.bbox.y1 for i in side)
+    beside = [o for o in other if o.bbox.y1 > top and o.bbox.y0 < bot]
+    if len(beside) < 3:
+        return False
+    mids = [(o.bbox.y0 + o.bbox.y1) / 2 for o in beside]
+    level = sum(1 for i in side if any(abs((i.bbox.y0 + i.bbox.y1) / 2 - m) < 1.5 for m in mids))
+    return level < 0.8 * len(side)
+
+
+def _sidebar_cut(items, vcuts=()):
+    """Take out a margin note (see _sidebar) that sits in a gutter beside a column, to be read on its own.
+    A picture behind the note (the box of a "MAIN IDEA" label) or below it may reach across the gutter, but
+    no line of text beside the note, or just above or below it, may. Only where no clear gutter runs down the
+    whole part (vcuts), which the usual column cut handles. Returns the note's items or None."""
+    lines = [it for it in items if it.kind == "line"]
+    if len(lines) < 6:
+        return None
+    for c in sorted({round(L.bbox.x1 + 5) for L in lines} | {round(L.bbox.x0 - 5) for L in lines}):
+        if any(abs(c - v) < 15 for v in vcuts):
+            continue                          # a clear gutter down the whole part: the usual column cut handles it
+        for left_note in (True, False):
+            side = [L for L in lines if (L.bbox.x1 <= c if left_note else L.bbox.x0 >= c)]
+            side.sort(key=lambda L: L.bbox.y0)
+            # stacks of lines on that side, one at a time
+            stacks, cur = [], []
+            for L in side:
+                if cur and L.bbox.y0 - max(o.bbox.y1 for o in cur) > 1.5 * L.bbox.height:
+                    stacks.append(cur); cur = []
+                cur.append(L)
+            if cur:
+                stacks.append(cur)
+            for note in stacks:
+                top, bot = min(o.bbox.y0 for o in note), max(o.bbox.y1 for o in note)
+                nx0, nx1 = min(o.bbox.x0 for o in note), max(o.bbox.x1 for o in note)
+                h = max(o.bbox.height for o in note)
+                # a longer line of the same block just above or below: the stack is only part of a block
+                if any(o not in note and o.bbox.x0 < nx1 and (o.bbox.x1 > c if left_note else o.bbox.x0 < c)
+                       and o.bbox.x1 > nx0 and (top - 1.2 * h < o.bbox.y1 <= top + 2 or bot - 2 <= o.bbox.y0 < bot + 1.2 * h)
+                       for o in lines):
+                    continue
+                band = [o for o in items if o not in note and o.bbox.y1 > top + 2 and o.bbox.y0 < bot - 2]
+                other = [o for o in band if o.kind == "line"]
+                if any((o.bbox.x0 < nx1 - 0.5 and o.bbox.x1 > nx0 + 0.5) if o.kind == "line" else
+                       (o.bbox.x0 < nx1 - 0.5 and o.bbox.x1 > nx0 + 0.5 and
+                        not (o.bbox.x0 <= nx0 + 2 and o.bbox.x1 >= nx1 - 2 and o.bbox.y0 <= top + 2 and o.bbox.y1 >= bot - 2)
+                        and (o.bbox.x1 > c + 2 if left_note else o.bbox.x0 < c - 2))
+                       for o in band):
+                    continue
+                if not _sidebar(note, other):
+                    continue
+                return note
+    return None
+
+
+def _insert_note(rest, note):
+    """Put a margin note where it is printed: before the first item at or below its top, unless that item
+    carries on a paragraph (a line right under the line before it, in the same column); then after that
+    paragraph."""
+    top = note[0].bbox.y0
+
+    def continues(prev, it):
+        return prev.kind == it.kind == "line" and abs(prev.bbox.x0 - it.bbox.x0) < 20 \
+            and 0 <= it.bbox.y0 - prev.bbox.y1 < 0.6 * max(it.bbox.height, 1) and it.bbox.y0 > prev.bbox.y0
+    k = next((k for k, it in enumerate(rest) if it.bbox.y0 >= top - 2), len(rest))
+    while 0 < k < len(rest) and continues(rest[k - 1], rest[k]):
+        k += 1
+    return rest[:k] + note + rest[k:]
 
 
 def _has_hgap(items):
@@ -1019,6 +1119,7 @@ def build_document(path: str, source_name: str) -> Document:
                 blocks.append(Block("figure", img_bytes=it.data["png"], img_id=hashlib.sha1(it.data["png"]).hexdigest()[:12],
                                     page=pno + 1, review_note=ctx[:300]))
                 blocks[-1].y = it.bbox.y0
+                blocks[-1].rect = pymupdf.Rect(it.bbox)
                 counters["figures"] += 1
                 prev_line = None
                 continue
@@ -1087,6 +1188,7 @@ def build_document(path: str, source_name: str) -> Document:
                 para.max_x1 = max(getattr(para, "max_x1", 0), L["bbox"].x1)
                 para.lines_html.append(lhtml)
                 para.max_w = max(para.max_w, L["bbox"].width)
+                para.rect = pymupdf.Rect(para.rect) | L["bbox"]
             else:
                 flush()
                 if bullet:
@@ -1109,6 +1211,7 @@ def build_document(path: str, source_name: str) -> Document:
                 para.lines_html = [lhtml]
                 para.max_w = L["bbox"].width
                 para.y = L["bbox"].y0
+                para.rect = pymupdf.Rect(L["bbox"])
             prev_line = L
         flush()
 
@@ -1915,6 +2018,22 @@ def _place_asides(blocks, pageno, ordered, margin_items):
     blocks[:] = rest[:first] + seq + rest[first:]
 
 
+def _never_heading(t: str) -> bool:
+    """Text that is never a heading, whatever its type: a line that carries on a sentence (starts in lower
+    case or with a comma), a list item ("•Hohokam"), a line of a quotation (opens or closes with quote marks),
+    or a scrap of a word set letter by letter or along a curve ("NIT", "A,AN", ", AFR")."""
+    t = t.strip()
+    if not t or t[0].islower() or t[0] in ",;:.)]}•▪◦‣–-" or t[0] in "“\"‘'" or t.endswith(("”", "\"", ".’", "’”")):
+        return True
+    letters = re.sub(r"[^A-Za-zÀ-ÿ]", "", t)
+    return len(letters) <= 3 and not re.search(r"[\d=]", t) and not re.fullmatch(r"[IVXLC]+\.?", t) \
+        and (letters.isupper() or re.search(r"[,;]", t) is not None)
+
+
+def _inside(a, r, tol=2):
+    return a.x0 >= r.x0 - tol and a.y0 >= r.y0 - tol and a.x1 <= r.x1 + tol and a.y1 <= r.y1 + tol
+
+
 def _classify_headings(blocks, body):
     cands = []
     # a column label of a numbered series ("Dependent 4" after "Dependent 1  Dependent 2  Dependent 3"): the others
@@ -1925,6 +2044,10 @@ def _classify_headings(blocks, body):
             " ".join(str(c) for row in (getattr(b, "rows", None) or []) for c in (row or []))
         for m in re.finditer(r"\b([A-Z][a-z]+) (\d{1,2})\b", txt):
             series.setdefault((b.page, m.group(1)), set()).add(m.group(2))
+    figs = {}
+    for b in blocks:
+        if b.kind == "figure" and getattr(b, "rect", None) is not None:
+            figs.setdefault(b.page, []).append(b.rect)
     for b in blocks:
         if b.kind != "para" or "\ue000" in (b.html or ""):      # a form label with its box is not a heading
             continue
@@ -1939,6 +2062,9 @@ def _classify_headings(blocks, body):
         size = getattr(b, "level_size", body)
         t = b.text
         if len(t) > 110 or len(t) < 2 or t.endswith((".", ",", ";")) and size < body + 2:
+            continue
+        if _never_heading(t) or size < body + 1.4 and any(
+                getattr(b, "rect", None) is not None and _inside(b.rect, r) for r in figs.get(b.page, ())):
             continue
         nlines = getattr(b, "nlines", 1)
         caps = sum(c.isupper() for c in t if c.isalpha()) > 0.9 * max(1, sum(c.isalpha() for c in t))
