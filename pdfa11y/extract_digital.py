@@ -500,6 +500,11 @@ def build_document(path: str, source_name: str) -> Document:
                 table_rects.append(r)
                 cell_rects.append(r)
                 items.append(Item("table", r, pno, {"rows": rows, "hspans": hspans}))
+            rest = [L for L in col_lines if not any(L["bbox"].intersects(tr) for tr in table_rects)]
+            for r, rows, hspans in _definition_tables(rest, body):
+                table_rects.append(r)
+                cell_rects.append(r)
+                items.append(Item("table", r, pno, {"rows": rows, "hspans": hspans}))
 
         small_imgs = [pymupdf.Rect(i["bbox"]) for i in page.get_image_info() if pymupdf.Rect(i["bbox"]).height < 2.4 * body]
         lines = _merge_baseline_fragments(lines, table_rects, Wp, margin_mode, small_imgs, cuts)
@@ -1312,6 +1317,56 @@ def _aligned_tables(lines, body, hrules=()):
             i = j; continue                              # equations or a matrix set out in columns, not a table
         hspans = _header_spans(hrows, cols, hrules) if hrows else None
         found.append((rect, body_rows, hspans))
+        i = j
+    return found
+
+
+DEFINED = re.compile(r"=\s*[\u2212\-]?\d")
+
+
+def _definition_tables(lines, body):
+    """Two-column tables of symbols and their meanings ("parameter | meaning", then "a1 = 0.4 | expenditure
+    share of good 1"): a header of two short words set apart, then at least three rows whose left cell
+    defines a value and whose right cell, starting under the second header word, explains it."""
+    ls = sorted(lines, key=lambda L: (L["bbox"].y0, L["bbox"].x0))
+    found, i = [], 0
+    while i < len(ls) - 1:
+        h0, h1 = ls[i], ls[i + 1]
+        words = [h0["text"].strip(), h1["text"].strip()]
+        if not (abs(h0["bbox"].y0 - h1["bbox"].y0) < 2 and h1["bbox"].x0 - h0["bbox"].x1 > 0.6 * body
+                and all(re.fullmatch(r"[A-Za-z][A-Za-z-]{1,15}", w) for w in words)):
+            i += 1; continue
+        x0, x1 = h0["bbox"].x0, h1["bbox"].x0
+        rect = h0["bbox"] | h1["bbox"]
+        left, right, j = [], [], i + 2
+        while j < len(ls):
+            L = ls[j]; bb = L["bbox"]
+            if bb.y0 - rect.y1 > 1.5 * body or bb.x0 < x0 - 4:
+                break                                    # a gap, or a line set further left: the table has ended
+            (left if bb.x0 < x1 - 4 else right).append(L)
+            rect |= bb
+            j += 1
+        # each defining line ("= 0.4436") starts a row; the lines just above it (raised pieces) belong to it
+        body_rows, pend = [], []
+        for L in left:
+            pend.append(L)
+            if DEFINED.search(L["text"]):
+                body_rows.append({"l": pend, "r": [], "y": (pend[0]["bbox"].y0 + L["bbox"].y1) / 2,
+                                  "top": pend[0]["bbox"].y0})
+                pend = []
+        if len(body_rows) < 3 or pend or (right and abs(min(L["bbox"].x0 for L in right) - x1) > 6):
+            i += 1; continue
+        k = 0
+        for L in right:                                  # a meaning goes with the row it starts beside
+            yc = (L["bbox"].y0 + L["bbox"].y1) / 2
+            if L["bbox"].x0 < x1 + 6 or not body_rows[k]["r"]:
+                k = max([n for n, r in enumerate(body_rows) if r["top"] - 2 <= yc] or [0])
+            body_rows[k]["r"].append(L)                  # (a lowered piece further right stays with its line)
+        if any(not r["r"] for r in body_rows):
+            i += 1; continue
+        txt = lambda Ls: " ".join(L["text"].strip() for L in Ls)
+        found.append((rect, [words] + [[txt(r["l"]), txt(sorted(r["r"], key=lambda L: (L["bbox"].y0, L["bbox"].x0)))]
+                                       for r in body_rows], None))
         i = j
     return found
 
