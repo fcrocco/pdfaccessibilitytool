@@ -1308,10 +1308,35 @@ def _aligned_tables(lines, body, hrules=()):
             else:
                 merged_h.append(r)
         hrows = merged_h
+        if _math_display(body_rows + [[c[1] for c in r["cells"]] for r in hrows]):
+            i = j; continue                              # equations or a matrix set out in columns, not a table
         hspans = _header_spans(hrows, cols, hrules) if hrows else None
         found.append((rect, body_rows, hspans))
         i = j
     return found
+
+
+EQ_NUMBER = re.compile(r"\((?:[A-Z]\.?)?\d{1,3}(?:\.\d{1,3})?[a-z]?\)")
+BRACKET_PIECES = set(chr(c) for c in range(0x239B, 0x23B4))
+
+
+def _math_display(rows):
+    """Rows laid out in columns that are display math, not a table: equation numbers ("(B12)", "(103)") as
+    cells, drawn bracket pieces of a matrix, or cells that are only an equals sign ("B =", "=")."""
+    cells = [c.strip() for r in rows for c in r if c and c.strip()]
+    if not cells:
+        return False
+    # (an equation number ends a row that holds an equation; "(1)" over a column of a results table does not)
+    eqnum = 0
+    for r in rows:
+        filled = [c.strip() for c in r if c and c.strip()]
+        if len(filled) >= 2 and EQ_NUMBER.fullmatch(filled[-1]) and any("=" in c for c in filled[:-1]):
+            eqnum += 1
+    pieces = sum(1 for c in cells if any(ch in BRACKET_PIECES for ch in c))
+    equals = sum(1 for c in cells if re.fullmatch(r"\S{0,6}\s*=|=", c))
+    # a matrix: most entries are bare 0, 1 or -1 (a data table's numbers are counts, values, and decimals)
+    unit = sum(1 for c in cells if re.fullmatch(r"[\u2212\-]?[01]", c))
+    return eqnum >= 1 or pieces >= 1 or equals >= 1 or (len(cells) >= 9 and unit >= 0.5 * len(cells))
 
 
 def _columns_by_coverage(group):
@@ -1458,6 +1483,8 @@ def _classify_headings(blocks, body):
             continue
         if getattr(b, "form_page", False) and re.fullmatch(r"\s*\d{1,3}[a-z]?\s*", b.text or ""):
             continue                                     # a form's line number ("12f") is not a heading
+        if re.search(r"=\s*$", b.text or "") or not re.search(r"[^\W\d_]{2,}", b.text or ""):
+            continue                                     # a piece of an equation ("A =", "Y 0") is not a heading
         size = getattr(b, "level_size", body)
         t = b.text
         if len(t) > 110 or len(t) < 2 or t.endswith((".", ",", ";")) and size < body + 2:
