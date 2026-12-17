@@ -371,6 +371,12 @@ def _context_codes(alt: str, ctx: str) -> str:
                  (re.search(r"[A-Za-z]", w) or c.isdigit()) and     # a plain number never becomes letters
                  all(a == b or frozenset((a.upper(), b.upper())) in _LOOKALIKE or frozenset((a, b)) in _LOOKALIKE
                      for a, b in zip(w, c))}
+        if not cands and w.isdigit() and len(w) >= 5:
+            # a long number read with a digit too many or too few ("40000000" for "4000000")
+            cands = {c for c in words if c.isdigit() and abs(len(c) - len(w)) == 1 and
+                     any(a[:k] + a[k + 1:] == b and a[k] == a[k - 1 if k else k + 1]
+                         for a, b in ((max(c, w, key=len), min(c, w, key=len)),)
+                         for k in range(len(a)))}
         return cands.pop() if len(cands) == 1 else w
     return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9]{3,}(?![A-Za-z0-9])", fix, alt)
 
