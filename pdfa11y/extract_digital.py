@@ -2085,6 +2085,33 @@ def _never_heading(t: str) -> bool:
         and (letters.isupper() or re.search(r"[,;]", t) is not None)
 
 
+def _join_stacked_titles(blocks):
+    """A bold title printed on two stacked lines ("Tax and" over "Credits") is one title: the first line ends on
+    a word like "and" or "the", and the line just under it starts a new word in capitals, in the same type."""
+    out, gone = [], set()
+    paras = [b for b in blocks if b.kind == "para" and getattr(b, "rect", None) is not None and b.text]
+    for b in blocks:
+        if id(b) in gone:
+            continue
+        w = (b.text or "").split()
+        if b.kind == "para" and getattr(b, "allbold", False) and getattr(b, "rect", None) is not None \
+                and 2 <= len(w) <= 6 and w[-1] in _OPEN_ENDS:
+            r, h = b.rect, max(b.rect.height, 4)
+            nxt = [o for o in paras if o is not b and id(o) not in gone and o.page == b.page
+                   and getattr(o, "allbold", False) and abs(getattr(o, "level_size", 0) - getattr(b, "level_size", 0)) < 0.5
+                   and -2 <= o.rect.y0 - r.y1 < 0.6 * h and abs(o.rect.x0 - r.x0) < 4
+                   and o.text.strip()[:1].isupper() and len(o.text.split()) <= 6]
+            if nxt:
+                o = nxt[0]
+                b.text = b.text.rstrip() + " " + o.text.strip()
+                b.html = (b.html or "").rstrip() + " " + (o.html or "")
+                b.rect = pymupdf.Rect(b.rect) | o.rect
+                b.nlines = getattr(b, "nlines", 1) + getattr(o, "nlines", 1)
+                gone.add(id(o))
+        out.append(b)
+    return [b for b in out if id(b) not in gone]
+
+
 def _line_of_paragraph(b, others) -> bool:
     """A one-line piece that is really a line of a paragraph or list item set line by line in a box: the line
     just under it, in the same column, carries on its sentence (starts in lower case), or the line just above it
@@ -2121,6 +2148,7 @@ def _classify_headings(blocks, body):
     for b in blocks:
         if b.kind == "figure" and getattr(b, "rect", None) is not None:
             figs.setdefault(b.page, []).append(b.rect)
+    blocks = _join_stacked_titles(blocks)
     lines_on = {}
     for b in blocks:
         if b.kind in ("para", "listitem") and getattr(b, "rect", None) is not None and b.text:
