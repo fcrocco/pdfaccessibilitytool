@@ -1027,13 +1027,22 @@ def build_document(path: str, source_name: str) -> Document:
                     items.append(Item("figure", r, pno, {"png": _render_clip(page, r, dpi=150)}))
                     counters["drawn_pages"] += 1
 
-        # emoji / symbol-font glyphs that extract as blanks -> inline icons
+        # emoji / symbol-font glyphs that extract as blanks -> inline icons. The key names the glyph itself (its
+        # number in the font), so different symbols of one font get their own description, and the same symbol
+        # used again shares one
+        glyphs = None
         for L in lines:
             for s in L["spans"]:
                 if ICON_FONTS.search(s["font"]) and not s["text"].strip():
                     r = pymupdf.Rect(s["bbox"])
+                    if glyphs is None:
+                        glyphs = _icon_glyphs(page)
+                    gids = [g for gr, g in glyphs if r.contains(pymupdf.Point((gr.x0 + gr.x1) / 2, (gr.y0 + gr.y1) / 2))]
+                    gkey = "#g" + "-".join(map(str, gids[:4])) if gids else ""
                     png = _render_clip(page, r, dpi=200)
-                    L.setdefault("inline", []).append((r, png, f"{s['font'].split('+')[-1]}#{s['color']:06x}"))
+                    if _blank_png(png):
+                        continue    # a plain space in a symbol font (the symbol beside it is real text): nothing drawn
+                    L.setdefault("inline", []).append((r, png, f"{s['font'].split('+')[-1]}#{s['color']:06x}{gkey}"))
                     counters["glyph_icons"] += 1
 
         # text lines (excluding those read into table cells; text inside a table's outline but in
@@ -1353,6 +1362,35 @@ def _script_kind(s, main):
     if dy > 0.08 * main["size"]:
         return "sub"
     return None
+
+
+def _blank_png(png: bytes) -> bool:
+    """True if nothing is drawn in the middle of the picture (one flat colour; ink only at the very edges is
+    the neighbouring character's)."""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(png)).convert("L")
+        w, h = im.size
+        x0, x1 = max(int(w * 0.2), 2), min(int(w * 0.8), w - 2)   # a narrow space: also skip 2 edge columns
+        if x1 <= x0:
+            return True
+        lo, hi = im.crop((x0, 0, x1, h)).getextrema()
+        return hi - lo < 24
+    except Exception:
+        return False
+
+
+def _icon_glyphs(page):
+    """(rect, glyph number) for every character drawn in an emoji or symbol font on the page."""
+    out = []
+    try:
+        for t in page.get_texttrace():
+            if ICON_FONTS.search(t.get("font", "")):
+                out += [(pymupdf.Rect(c[3]), c[1]) for c in t["chars"]]
+    except Exception:
+        pass
+    return out
 
 
 def _line_html(L, links, hl_rects):
