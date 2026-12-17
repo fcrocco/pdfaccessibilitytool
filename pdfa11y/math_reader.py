@@ -512,8 +512,12 @@ def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool 
         styled = [(k, getattr(kp, "style", None)) for k, kp in zip(inner, kposs)]
         # a double-struck letter (the page's blackboard font stores a plain "L") is math even without other
         # signs; the italic 𝐿 of an ordinary variable is a different letter than 𝕃
-        ok = (any(stream.mathy[i:j]) or any(st_ in BOARD_STYLES and stream.raw[k].isascii()
-                                              and stream.raw[k].isupper() for k, st_ in styled)) \
+        # an accent the page stores as a character of its own beside its letter (˜V, ˆX) is a sign of math too:
+        # some PDFs print the rest of such a formula in plain upright letters, with nothing else to tell it apart
+        stored_accent = any(stream.chars[k] in accents and not stream.raw[k].isalnum() for k in range(i, j))
+        ok = (any(stream.mathy[i:j]) or stored_accent
+              or any(st_ in BOARD_STYLES and stream.raw[k].isascii()
+                     and stream.raw[k].isupper() for k, st_ in styled)) \
             and not any(st_ == "double-struck" and math_italic(stream.raw[k]) for k, st_ in styled)
         if strict:
             page_acc = Counter(c for c in stream.chars[i:j] if c in ACCENTS and c not in BARS)
@@ -707,7 +711,14 @@ def lookalike_variants(latex: str) -> list[str]:
     for letter, cmd in LOOKALIKES:
         both = [y for x in both for y in ([x] + swap(x, letter, cmd))]
     out += both
+    # the music signs: the reader writes a printed ♯ as "#" (\#) or as \natural; tried as \sharp, the page decides
+    sharp = re.sub(r"\\sharp(?=[a-zA-Z])", r"\\sharp ", SHARP_LIKE_RE.sub(r"\\sharp", latex))
+    if sharp != latex:
+        out = [sharp] + [v for v in out if v != sharp]
     return [v for v in dict.fromkeys(out) if v != latex][:8]
+
+
+SHARP_LIKE_RE = re.compile(r"\\#|\\natural(?![a-zA-Z])")
 
 
 def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "",
