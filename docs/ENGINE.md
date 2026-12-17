@@ -173,7 +173,7 @@ The five samples pass PDF/UA-1 in veraPDF (`org.verapdf.apps:greenfield-apps` fr
   Cloud trial (4 CPUs, about 2 seconds a page): NASA booklet 23 pictures (none before), Cajunization 9 (2 before),
   Feynman 4, and NZD charivari 2, with the same check results as before.
 - **Optional scanned-table reader (same file, off unless installed).** When the layout model marks a table, IBM's
-  Docling "TableFormer" model (accurate version, MIT, about 205 MB) sorts the OCR's own words inside it into rows,
+  Docling "TableFormer" model (accurate version; weights CDLA-Permissive 2.0, a permissive license that allows any use; code MIT; about 205 MB) sorts the OCR's own words inside it into rows,
   columns, and header cells; no word is changed or dropped, and if the model leaves one out the lines stay as they
   were. A table printed across both columns of a two-column page is read again as one piece (with its title), and its
   words are taken out of both columns. Short lines just above it that start with "TABLE I" or "Table 2" become its

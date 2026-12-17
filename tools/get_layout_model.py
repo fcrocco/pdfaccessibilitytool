@@ -2,7 +2,7 @@
 them offline.
 
 - The picture finder: IBM Docling layout model "Heron" (Apache 2.0, about 170 MB) -> models/docling-layout-heron
-- The scanned-table reader: IBM Docling "TableFormer", accurate version (MIT, about 205 MB) -> models/tableformer-accurate
+- The scanned-table reader: IBM Docling "TableFormer", accurate version (CDLA-Permissive 2.0, about 205 MB) -> models/tableformer-accurate
 
     python tools/get_layout_model.py            # both
     python tools/get_layout_model.py tables     # only the table reader
