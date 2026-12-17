@@ -331,6 +331,8 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                 if note and ai_log is not None:
                     ai_log[-1]["note"] = note
                 out[key] = {**entry, "source": "ai-draft", "needs_review": True}
+                if kind not in ("equation", "icon") and len(out[key].get("alt") or "") > ALT_MAX:
+                    _ask_shorter(out[key], png, provider, ai_log, key)
                 _enforce_length(out[key], kind)
                 if reuse is not None:
                     reuse[rk] = {k: v for k, v in out[key].items() if k not in ("source", "needs_review")}
@@ -340,6 +342,36 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                     ai_log[-1]["error"] = str(e)[:300]
         out[key] = {"alt": "", "decorative": False, "source": "missing", "needs_review": True}
     return out
+
+
+PROMPT_SHORTER = """This alt text for the image is {n} characters long, but it must be at most 120:
+"{alt}"
+Rewrite it as one sentence of at most 110 characters that keeps the image's main point. Keep names, numbers and
+words exactly as written. Reply with ONLY the new alt text, no quotes."""
+
+
+def _ask_shorter(entry, png, provider, ai_log, key):
+    """An alt text over the LMS limit gets one request for a shorter wording, so it isn't cut mid-sentence.
+    The long wording is kept as the description (unless the model gave one). Logged like every request."""
+    alt = entry["alt"]
+    if ai_log is not None:
+        import datetime
+        ai_log.append({"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                       "provider": provider.name, "model": getattr(provider, "model", ""),
+                       "image_key": key, "kind": "shorten", "image_bytes": len(png or b""),
+                       "context_sent": alt[:CTX_MAX]})
+    try:
+        t = _unfence(provider.describe(png, PROMPT_SHORTER.format(n=len(alt), alt=alt), max_tokens=100))
+        t = " ".join(t.strip().strip('"\'').split())
+    except Exception as e:
+        if ai_log is not None:
+            ai_log[-1]["error"] = str(e)[:300]
+        return
+    if 10 <= len(t) <= ALT_MAX and "{" not in t and not t.upper().startswith("DECORATIVE"):
+        entry.setdefault("description", alt)
+        entry["alt"] = t
+    elif ai_log is not None:
+        ai_log[-1]["note"] = "the shorter wording was unusable; the alt text was cut instead"
 
 
 def _enforce_length(entry, kind):

@@ -102,3 +102,36 @@ def test_decorative_in_other_words():
     assert _plain_speech("x plus varepsilon") == "x plus epsilon"
     assert parse_reply('{"alt": "A purple and light blue decorative horizontal divider."}', "figure")["decorative"]
     assert not parse_reply('{"alt": "Map of the Americas with a decorative border"}', "figure")["decorative"]
+
+
+class Wordy:
+    name = "local"
+    model = "test-model"
+
+    def __init__(self, short):
+        self.prompts, self.short = [], short
+
+    def describe(self, png, prompt, max_tokens=300):
+        self.prompts.append(prompt)
+        if len(self.prompts) == 1:
+            return json.dumps({"alt": "Line chart comparing monthly rainfall in Lafayette, Baton Rouge, and New Orleans "
+                                      "from 2010 to 2020, with New Orleans highest in every summer month shown",
+                               "description": ""})
+        return self.short
+
+
+def test_long_alt_gets_one_request_for_a_shorter_wording():
+    from pdfa11y.alt_text import resolve, ALT_MAX
+    p, log = Wordy("Rainfall in three Louisiana cities, 2010 to 2020: New Orleans wettest every summer"), []
+    out = resolve({"a": b"png"}, None, {}, {}, provider=p, ai_log=log)["a"]
+    assert len(p.prompts) == 2 and "at most 120" in p.prompts[1]
+    assert out["alt"].startswith("Rainfall in three") and len(out["alt"]) <= ALT_MAX
+    assert out["description"].startswith("Line chart comparing") and not out.get("auto_shortened")
+    assert [e["kind"] for e in log] == ["figure", "shorten"]
+
+
+def test_unusable_shorter_wording_falls_back_to_cutting():
+    from pdfa11y.alt_text import resolve, ALT_MAX
+    p, log = Wordy("x" * 300), []
+    out = resolve({"a": b"png"}, None, {}, {}, provider=p, ai_log=log)["a"]
+    assert len(out["alt"]) <= ALT_MAX and out["auto_shortened"] and "unusable" in log[-1]["note"]
