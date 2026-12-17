@@ -1372,7 +1372,10 @@ def _blank_png(png: bytes) -> bool:
         from PIL import Image
         im = Image.open(io.BytesIO(png)).convert("L")
         w, h = im.size
-        lo, hi = im.crop((int(w * 0.2), 0, max(int(w * 0.8), int(w * 0.2) + 1), h)).getextrema()
+        x0, x1 = max(int(w * 0.2), 2), min(int(w * 0.8), w - 2)   # a narrow space: also skip 2 edge columns
+        if x1 <= x0:
+            return True
+        lo, hi = im.crop((x0, 0, x1, h)).getextrema()
         return hi - lo < 24
     except Exception:
         return False

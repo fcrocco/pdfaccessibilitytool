@@ -163,3 +163,9 @@ def test_blank_symbol_font_space_is_not_an_icon():
     assert _blank_png(png(lambda d: None))
     assert _blank_png(png(lambda d: d.line((38, 10, 38, 40), fill="black", width=2)))   # next symbol's edge only
     assert not _blank_png(png(lambda d: d.ellipse((10, 10, 30, 40), outline="black", width=3)))
+    import io as _io
+    narrow = Image.new("L", (9, 40), 255)
+    for y in range(40):
+        narrow.putpixel((0, y), 0); narrow.putpixel((1, y), 135)      # soft edge of the letter before
+    b = _io.BytesIO(); narrow.save(b, "PNG")
+    assert _blank_png(b.getvalue())
