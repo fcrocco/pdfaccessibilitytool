@@ -392,13 +392,20 @@ def _tile_groups(infos):
     return [g for g in groups.values() if len(g) >= 3]
 
 
+_PIC_PAGES = {}
+
+
 def pictures_png(page, rect, remove=(), dpi=110, images_only=False):
     """The picture in rect as printed, without the text set over it that the copy keeps as text (a painting
     under a paragraph): that text must not also be baked into the picture. remove: boxes of that text.
     images_only: the pictures alone (no text, no drawn lines), to find where the pictures are."""
+    key = (id(page.parent), page.number, bool(images_only), tuple(tuple(r) for r in remove))
+    if _PIC_PAGES.get("key") == key:                    # (the checks render one part at several sizes)
+        return _PIC_PAGES["page"].get_pixmap(clip=pymupdf.Rect(rect), dpi=dpi, alpha=False).tobytes("png")
     tmp = pymupdf.open()
     tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
     tp = tmp[0]
+    _PIC_PAGES.update(key=key, doc=tmp, page=tp)
     if images_only:
         tp.add_redact_annot(tp.rect)
         tp.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
@@ -847,7 +854,8 @@ def build_document(path: str, source_name: str) -> Document:
             for pr, remove in parts:
                 items.append(Item("figure", pr, pno, {"png": pictures_png(page, pr, remove, dpi=110)}))
                 counters["tiled_pictures"] += 1
-            COMPOSITES.append((pno + 1, tuple(r), "tiles", tuple((tuple(pr), tuple(rm)) for pr, rm in parts)))
+            COMPOSITES.append((pno + 1, tuple(r), "tiles", tuple((tuple(pr), tuple(rm)) for pr, rm in parts),
+                               tuple(tuple(pymupdf.Rect(infos[k]["bbox"]) & page.rect) for k in g)))
         placed = []
         for k_, info in enumerate(infos):
             if k_ in tiled:

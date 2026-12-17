@@ -970,8 +970,18 @@ def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = Fals
         if scanned:
             # a figure inside a scan is cut from the page picture, not placed as its own image: nothing to compare
             continue
+        hit = next(((pymupdf.Rect(c[1]), c[2:]) for c in composites if c[0] == page.number + 1 and
+                    abs(r & pymupdf.Rect(c[1])) > 0.9 * abs(r)), None)
+        is_tile = lambda c: any(max(abs(a - b) for a, b in zip(tuple(r), t)) < 1 for t in c[3]) if len(c) > 3 else True
+        if hit and hit[1] and hit[1][0] == "tiles" and is_tile(hit[1]):
+            in_html = in_pdf = False           # a slice: the copy never keeps it alone, only the picture it belongs to
+            score_h = score_p = 0
+        else:
+            hit = None
         key = (x, round(r.width), round(r.height))
-        if key in seen:                       # the same picture placed again: one comparison is enough
+        if hit:
+            pass
+        elif key in seen:                     # the same picture placed again: one comparison is enough
             res = seen[key]
         else:
             renders = {}
@@ -981,7 +991,8 @@ def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = Fals
             ar = r.width / r.height
             res = (_match(renders, ar, html_pool), _match(renders, ar, pdf_pool))
             seen[key] = res
-        (in_html, score_h), (in_pdf, score_p) = res
+        if not hit:
+            (in_html, score_h), (in_pdf, score_p) = res
         if in_html and in_pdf:
             kept += 1
             continue
@@ -989,7 +1000,7 @@ def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = Fals
         hit = next(((pymupdf.Rect(c[1]), c[2:]) for c in composites if c[0] == page.number + 1 and
                     abs(r & pymupdf.Rect(c[1])) > 0.9 * abs(r)), None)
         box, kind = hit if hit else (None, ())
-        if box is not None and kind and kind[0] == "tiles":
+        if box is not None and kind and kind[0] == "tiles" and is_tile(kind):
             # a slice of a picture put back together and cut into the parts that show something: every part,
             # as the copy keeps it, must be in both copies (the plain page colour between parts is left out)
             ck = ("tiles", page.number, tuple(box))
