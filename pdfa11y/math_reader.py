@@ -1124,6 +1124,8 @@ def render_inline(h: str, math: dict, for_pdf: bool) -> str:
         if not f:
             return ""
         cls = "imath imath-block" if f.get("block") else "imath"
+        if len(f.get("orig_text") or "") > 60:
+            cls += " imath-long"                         # may wrap: kept on one line it can run off the page
         if for_pdf:
             return (f'<span class="{cls}" data-formula-alt="{_html.escape(f["speech"])}">{f["orig_html"]}</span>')
         mm = f["mathml"].replace("<math ", f'<math alttext="{_html.escape(f["speech"])}" ', 1)
