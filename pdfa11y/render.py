@@ -63,6 +63,7 @@ td .form-field input[type=text], td .form-field textarea { width: 100% !importan
 .form-field input[type=text], .form-field textarea, .form-field select { font: inherit; border: 1px solid #555; padding: .15rem .3rem; max-width: 100%; box-sizing: border-box; }
 ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
 .imath { white-space: nowrap; }
+.imath.imath-long { white-space: normal; }
 .imath-block { display: block; white-space: normal; overflow-x: auto; max-width: 100%; }
 .equation { display: flex; align-items: center; gap: 1rem; margin: 1rem 0 1.2rem; overflow-x: auto; }
 .equation math { flex: 1; font-size: 1.15em; }

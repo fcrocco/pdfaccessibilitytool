@@ -1538,7 +1538,8 @@ def _classify_headings(blocks, body):
             continue
         if getattr(b, "form_page", False) and re.fullmatch(r"\s*\d{1,3}[a-z]?\s*", b.text or ""):
             continue                                     # a form's line number ("12f") is not a heading
-        if re.search(r"=\s*$", b.text or "") or not re.search(r"[^\W\d_]{2,}", b.text or ""):
+        if re.search(r"=\s*$", b.text or "") or not re.search(r"[^\W\d_]{2,}", b.text or "") and \
+                not re.fullmatch(r"\s*\d{3,4}\s*[\u2013\u2014-]\s*\d{2,4}\s*", b.text or ""):
             continue                                     # a piece of an equation ("A =", "Y 0") is not a heading
         size = getattr(b, "level_size", body)
         t = b.text
@@ -2935,6 +2936,13 @@ def _captions(blocks):
                 nxt.caption = cap
                 i = j
                 continue
+        # a short title set right above a table that has none ("Derived parameters", a second part of Table 2)
+        nb = blocks[i + 1] if i + 1 < len(blocks) else None
+        if b.kind == "para" and nb is not None and nb.kind == "table" and not nb.caption and nb.page == b.page \
+                and 0 < len(t.split()) <= 8 and not re.search(r"[.:;,]\s*$", t) and t[:1].isupper():
+            nb.caption = t
+            i += 1
+            continue
         out.append(b)
         i += 1
     return out
