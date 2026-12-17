@@ -232,11 +232,15 @@ def ocr_document(path: str, workers: int = 4):
     rotated = 0
     ocr_document.halves = {}
     ocr_document.pictures = {}
+    ocr_document.tables = {}
+    ocr_document.pt_scale = {}
     ocr_document.column_pages = 0
     ocr_document.deskewed = 0
     for i in range(len(doc)):
         img, ang = orient(page_image(doc, i))
         rotated += ang != 0
+        side = doc[i].rect.height if ang in (90, 270) else doc[i].rect.width
+        ocr_document.pt_scale[i + 1] = 2 * side / img.width        # image pixels -> 144 dots per inch
         g = find_gutter(img)
         col = None
         if g is None:
@@ -246,7 +250,7 @@ def ocr_document(path: str, workers: int = 4):
         if g is not None:
             g = refine_gutter(img, g)
         halves = [img] if g is None else [img.crop((0, 0, g, img.height)), img.crop((g, 0, img.width, img.height))]
-        _model_pictures(img, g, i + 1)
+        _model_pictures(img, g, i + 1, columns=col is not None)
         spreads += g is not None and col is None
         ocr_document.column_pages = getattr(ocr_document, "column_pages", 0) + (col is not None)
         for hidx, h in enumerate(halves):
@@ -294,13 +298,34 @@ def _dispose(cat, L):
     DISPOSITIONS.append({"category": cat, "text": L["text"], "page": L.get("page")})
 
 
-def _model_pictures(img, g, page_no):
+def _model_pictures(img, g, page_no, columns=False):
     """Ask the optional layout model (layout_model.py) where the pictures are on a whole page image, before it is
     split into book pages or columns, so a photo that crosses the split stays one picture. Each picture is cropped
     now and filed under the book page or column where it starts (ocr_document.pictures)."""
     if not layout_model.available():
         return
-    for x0, y0, x1, y1 in layout_model.pictures(img):
+    regions = layout_model.find_regions(img)
+    if layout_model.tables_available():
+        for x0, y0, x1, y1 in layout_model.tables(img, regions=regions):
+            if g is not None and x0 < g - 20 < g + 20 < x1:
+                if not columns:
+                    continue                              # across the fold of a book spread: leave it as text
+                # a table printed across both columns of the page: it is read again as one piece, and its
+                # words are taken out of both columns
+                crop = img.crop((int(x0), int(y0), int(x1), int(y1)))
+                b = io.BytesIO(); crop.save(b, "PNG")
+                ya = max(0, int(y0 - 0.12 * img.height))         # the strip above, where its title is printed
+                above = img.crop((int(x0), ya, int(x1), int(y0)))
+                b2 = io.BytesIO(); above.save(b2, "PNG")
+                ocr_document.tables.setdefault((page_no, 0), []).append(
+                    {"box": (x0, y0, x1, y1), "scale": ocr_document.pt_scale.get(page_no, 0), "png": b.getvalue(),
+                     "gutter": g, "above": {"box": (x0, ya, x1, y0), "png": b2.getvalue()}})
+                continue
+            h0 = 0 if g is None or x1 <= g + 20 else 1
+            off = 0 if h0 == 0 else g
+            ocr_document.tables.setdefault((page_no, h0), []).append(
+                {"box": (max(0, x0 - off), y0, x1 - off, y1), "scale": ocr_document.pt_scale.get(page_no, 0)})
+    for x0, y0, x1, y1 in layout_model.pictures(img, regions=regions):
         if min(x1 - x0, y1 - y0) < 150:                       # specks and tiny marks, not pictures
             continue
         crop = img.crop((int(x0), int(y0), int(x1), int(y1)))
@@ -326,7 +351,8 @@ def _place_model_pictures(keys, pages):
     and logged. Lines of real text inside the box (four or more good words) stay text. A box that is mostly
     clear text (a block of print, or one line of big type) is not taken as a picture."""
     found = getattr(ocr_document, "pictures", {})
-    if not found:
+    n_tables = _place_model_pictures.tables = [0]
+    if not found and not getattr(ocr_document, "tables", {}):
         return 0
     halves = getattr(ocr_document, "halves", {})
     by_key = dict(zip(keys, pages))
@@ -369,6 +395,9 @@ def _place_model_pictures(keys, pages):
             continue
         s = scale(key)
         img = halves.get(key)
+        for tb in getattr(ocr_document, "tables", {}).get(key, []):
+            n_tables[0] += _place_table(lines, tb, s, img, other=by_key.get((key[0], 1)),
+                                        other_scale=scale((key[0], 1)), number=n_tables[0] + 1)
         for pic in found.get(key, []):
             box = tuple(v * s for v in pic["box"])
             area = max(1, (box[2] - box[0]) * (box[3] - box[1]))
@@ -394,11 +423,204 @@ def _place_model_pictures(keys, pages):
     return n
 
 
+_CLEAN_NUMBER = re.compile(r"\(?[-+−]?\$?\d{1,3}(?:,\d{3})*(?:\.\d+)?%?\)?[a-z*†]?|\(?[-+−]?\.\d+%?\)?|[—–-]+|n\.?a\.?")
+
+
+def _table_ocr(tb, s, like):
+    """OCR a table printed across both columns, as one piece, in the first column's line pixels."""
+    crop = Image.open(io.BytesIO(tb["png"]))
+    sc = 2 if crop.width < 1400 else 1                    # _prep upscales narrow images
+    out = []
+    for L in _ocr_half((tb["png"], like["page"], 0)):
+        T = dict(L)
+        T["x0"], T["x1"] = (L["x0"] / sc + tb["box"][0]) * s, (L["x1"] / sc + tb["box"][0]) * s
+        T["y0"], T["y1"] = (L["y0"] / sc + tb["box"][1]) * s, (L["y1"] / sc + tb["box"][1]) * s
+        T["wx"] = [((a / sc + tb["box"][0]) * s, (b / sc + tb["box"][0]) * s) for a, b in L["wx"]]
+        T["h"] = L["h"] / sc * s
+        T["half"], T["W"], T["H"] = 0, like["W"], like["H"]
+        out.append(T)
+    return crop, [T for T in out if not T.get("noise")]
+
+
+def _table_title(lines, at):
+    """Short lines just above a scanned table that start with its label ("TABLE I", "Table 2") and run down to the
+    table: its caption, as printed."""
+    j, top = at, None
+    while j > 0 and at - j < 5:
+        L, below = lines[j - 1], lines[j]
+        if L.get("figure") is not None or below["y0"] - L["y1"] > 2.5 * max(L["y1"] - L["y0"], 1):
+            break
+        if L["x1"] - L["x0"] > 0.7 * L["W"] or len(L["words"]) > 12:
+            break
+        j -= 1
+        if re.match(r"(TABLE|Table)\s+([IVXL]+|\d+)\b", L["text"]):
+            top = j
+            break
+    return top
+
+
+def _place_table(lines, tb, s, img, other=None, other_scale=1, number=1):
+    """A table the layout model found on a scanned page: the table model sorts the OCR'd words inside it into
+    rows and columns. The words are the OCR's own, none changed or dropped (if the model leaves one out, the
+    lines stay as they were). Numbers that may be misread are listed for a person to check."""
+    if img is None or not tb.get("scale") or not lines:
+        return 0
+    box = tuple(v * s for v in tb["box"])                 # in the OCR'd lines' pixels
+
+    def within(L, bx):
+        return (L.get("figure") is None and bx[0] <= (L["x0"] + L["x1"]) / 2 <= bx[2]
+                and bx[1] <= (L["y0"] + L["y1"]) / 2 <= bx[3])
+    gone_other, strip_title = [], None
+    if tb.get("png"):                                     # across both columns: read again as one piece
+        crop, inside = _table_ocr(tb, s, lines[0])
+        g = tb["gutter"]
+        top_y = tb["box"][1]
+        if inside and tb.get("above"):                    # its title, printed across both columns too
+            _, strip = _table_ocr(tb["above"], s, lines[0])
+            t = _table_title(strip + inside[:1], len(strip))
+            if t is not None:
+                strip_title = strip[t:]
+                top_y = strip_title[0]["y0"] / s - 5
+        band = (tb["box"][0], top_y, tb["box"][2], tb["box"][3])
+        here = [L for L in lines if within(L, tuple(v * s for v in band))]
+        if other is not None:
+            ob = tuple(v * other_scale for v in (band[0] - g, band[1], band[2] - g, band[3]))
+            gone_other = [L for L in other if within(L, ob)]
+    else:
+        inside = here = [L for L in lines if within(L, box)]
+        crop = None
+    if len(inside) < 3:
+        return 0
+    f = tb["scale"] / s                                    # OCR'd-line pixels -> table picture at 144 dpi
+    x0, y0 = box[0], box[1]
+    tokens, words = [], []
+    for L in inside:
+        wx = L.get("wx") or [(L["x0"], L["x1"])] * len(L["words"])
+        for w, (a, b), c in zip(L["words"], wx, L["conf"]):
+            tokens.append({"id": len(tokens), "text": w,
+                           "bbox": {"l": (a - x0) * f, "t": (L["y0"] - y0) * f, "r": (b - x0) * f, "b": (L["y1"] - y0) * f}})
+            words.append((w, c))
+    if crop is None:
+        crop = img.crop(tuple(int(v) for v in tb["box"]))
+    crop = crop.resize((max(1, int(crop.width * tb["scale"])), max(1, int(crop.height * tb["scale"]))))
+    cells = layout_model.read_table(crop, tokens)
+    if not cells:
+        return 0
+    nrow = max(c["row"] + c["rows"] for c in cells)
+    ncol = max(c["col"] + c["cols"] for c in cells)
+    if nrow < 2 or ncol < 2:
+        return 0
+
+    def text(c):
+        ids = sorted(c["ids"], key=lambda i: (round(tokens[i]["bbox"]["t"] / 8), tokens[i]["bbox"]["l"]))
+        return " ".join(tokens[i]["text"] for i in ids)
+    # header rows: the top rows whose filled cells are all column headers
+    hdr = 0
+    for r in range(nrow):
+        row = [c for c in cells if c["row"] == r and c["ids"]]
+        if row and all(c["header"] for c in row) and r == hdr:
+            hdr += 1
+        else:
+            break
+    hdr = min(hdr, nrow - 1)
+    header_spans = [[(text(c), c["col"], c["cols"]) for c in cells if c["row"] == r and c["ids"]] for r in range(hdr)]
+    rows = [[""] * ncol for _ in range(nrow - hdr)]
+    for c in cells:
+        if c["row"] >= hdr:
+            rows[c["row"] - hdr][c["col"]] = text(c)
+    # a second header row of short unit labels under the group names ("N  %  N  %"), read by the model as the
+    # first body row: it is a header row too
+    if header_spans and len(rows) > 2:
+        unit = [v for v in rows[0][1:] if v]
+        if len(unit) >= 2 and all(len(v) <= 4 and not re.search(r"\d", v) for v in unit):
+            header_spans.append([(v, k, 1) for k, v in enumerate(rows[0]) if v])
+            rows = rows[1:]
+            hdr += 1
+    # look-alike characters in a column of numbers ("]" or "l" for 1, "= =«77" for 77): corrected and logged
+    # like any OCR correction, and still listed for checking
+    fixed = {}
+
+    def fix_number(v):
+        c = re.sub(r"^[=«»~§\s]+(?=\S)", "", v)
+        c2 = re.sub(r"[\]\[|lI]", "1", c)
+        if re.fullmatch(r"[\d1]+", c2) and re.search(r"\d", v):
+            c = c2
+        elif re.fullmatch(r"[\]\[|lI]{1,3}", c):
+            c = "1" * len(c)
+        elif re.fullmatch(r"[_\-—–]*[\-—–][_\-—–]*", c):
+            c = "—"
+        return c if c != v and _CLEAN_NUMBER.fullmatch(c) else None
+    for col in range(1, ncol):
+        vals = [r[col] for r in rows if r[col]]
+        if not vals or sum(bool(_CLEAN_NUMBER.fullmatch(v) or fix_number(v)) for v in vals) < 0.5 * len(vals):
+            continue
+        for ri, r in enumerate(rows):
+            v = r[col]
+            if not v or _CLEAN_NUMBER.fullmatch(v) or _kept(v):
+                continue
+            c = fix_number(v)
+            if c:
+                _log_change("OCR correction (look-alike characters)", v, c)
+                fixed[(ri, col)] = v
+                r[col] = c
+    # a number that may be misread: an unsure word, or anything but a clean number or dash in a column of numbers
+    labels = [r[0] for r in rows]
+    suspects = []
+    heads = {}
+    for hrow in header_spans:
+        for t, start, span in hrow:
+            for k in range(start, start + span):
+                heads[k] = (heads.get(k, "") + " " + t).strip()
+    conf_of = {}
+    for i, (w, c) in enumerate(words):
+        conf_of[i] = c
+    for col in range(1, ncol):
+        vals = [r[col] for r in rows if r[col]]
+        if not vals or sum(bool(_CLEAN_NUMBER.fullmatch(v)) for v in vals) < 0.5 * len(vals) and not any(
+                (ri, col) in fixed for ri in range(len(rows))):
+            continue
+        for ri, r in enumerate(rows):
+            v = r[col]
+            cell = next((c for c in cells if c["row"] == ri + hdr and c["col"] == col), None)
+            unsure = cell is not None and any(0 <= conf_of[i] < 60 for i in cell["ids"])
+            if v and (not _CLEAN_NUMBER.fullmatch(v) or unsure or (ri, col) in fixed):
+                suspects.append({"row": labels[ri], "column": heads.get(col, f"column {col + 1}"), "read_as": fixed.get((ri, col), v),
+                                 "changed_to": v if (ri, col) in fixed else "", "page": inside[0]["page"],
+                                 "key": f"t{number}-r{ri}-c{col}", "r": ri, "c": col})
+    first = inside[0]
+    at = next((i for i, L in enumerate(lines) if L["y0"] >= box[1] - 5 and L.get("figure") is None), len(lines))
+    if here:
+        at = min(at, lines.index(here[0]))
+    if strip_title is not None:
+        title, top = strip_title, at
+    else:
+        top = _table_title(lines, at)
+        title = lines[top:at] if top is not None else []
+    placeholder = {"text": "", "words": [], "conf": [100], "x0": box[0], "x1": box[2], "y0": box[1], "y1": box[3],
+                   "h": first["h"], "page": first["page"], "half": 0 if tb.get("png") else first["half"],
+                   "W": first["W"], "H": first["H"], "figure": b"",
+                   "table": {"rows": rows, "header_spans": header_spans, "suspects": suspects,
+                             "caption": " ".join(L["text"] for L in title)},
+                   "table_lines": title + inside}
+    gone = {id(L) for L in here + title}
+    lines[:] = [L for L in lines if id(L) not in gone]
+    ref = title[0]["y0"] if title else box[1]
+    placeholder["y0"] = min(placeholder["y0"], ref)
+    lines.insert(next((i for i, L in enumerate(lines) if L["y0"] >= ref and L.get("figure") is None), len(lines)),
+                 placeholder)
+    if gone_other:
+        drop = {id(L) for L in gone_other}
+        other[:] = [L for L in other if id(L) not in drop]
+    return 1
+
+
 def build_document(path: str, source_name: str) -> Document:
     pages, spreads, npages = ocr_document(path)
     CORRECTIONS.clear(); DISPOSITIONS.clear()
     nmodel = _place_model_pictures(list(getattr(ocr_document, "halves", {}).keys()), pages)
-    raw_lines = [(L["page"], L["y0"], L["y1"], L["H"], L["text"]) for p in pages for L in p if L.get("text")]
+    # a table's OCR'd lines are still the original text (now sorted into cells), so the content check sees them
+    raw_lines = [(T["page"], T["y0"], T["y1"], T["H"], T["text"]) for p in pages for L in p
+                 for T in (L.get("table_lines") or [L]) if T.get("text")]
     for p in pages:
         for L in p:
             if L.get("noise"):
@@ -417,6 +639,10 @@ def build_document(path: str, source_name: str) -> Document:
             for L in p:
                 _dispose("scanner noise or handwriting read as text (not printed text)", L)
     pages = [p for p in pages if not _is_blank(p)]
+    ntab = getattr(_place_model_pictures, "tables", [0])[0]
+    if ntab:
+        notes.append(f"Read {ntab} scanned table(s) into rows and columns with the table model (the words are "
+                     "OCR's own, none changed); numbers that may be misread are listed for checking.")
     if nmodel:
         notes.append(f"Kept {nmodel} picture(s) found by the layout model as images (any words OCR read inside them "
                      "were left out of the text and logged); alt text needs review.")
@@ -581,6 +807,19 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = []
     low_conf = []
     for pp in paras:
+        if pp["kind"] == "figure" and pp["lines"][0].get("table"):
+            t = pp["lines"][0]["table"]
+            tb = Block("table", rows=t["rows"], header_rows=0, page=pp["page"],
+                       needs_review=bool(t["suspects"]),
+                       review_note=f"{len(t['suspects'])} number(s) in this scanned table may be misread" if t["suspects"] else "")
+            tb.header_spans = t["header_spans"] or None
+            if not t["header_spans"]:
+                tb.header_rows = 1
+            tb.scan_suspects = t["suspects"]
+            if t.get("caption"):
+                tb.caption = t["caption"]
+            blocks.append(tb)
+            continue
         if pp["kind"] == "figure":
             L = pp["lines"][0]
             fb = Block("figure", img_bytes=L["figure"], img_id=f"scanfig-{L['page']}-{L['half']}-{int(L['y0'])}",

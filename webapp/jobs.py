@@ -83,6 +83,10 @@ def review_changes(before: dict, after: dict) -> list:
     for w in sorted(set(fa) | set(fb)):
         if fa.get(w) != fb.get(w):
             out.append(f"OCR correction: “{w}” → “{fb[w]}”" if w in fb else f"OCR correction removed: “{w}” → “{fa[w]}”")
+    ta, tb = before.get("table_fixes") or {}, after.get("table_fixes") or {}
+    for k in sorted(set(ta) | set(tb)):
+        if ta.get(k) != tb.get(k):
+            out.append(f"Scanned table number {k}: printed as “{tb[k]}”" if k in tb else f"Scanned table number {k}: correction removed")
     ka, kb = before.get("keep_as_read") or {}, after.get("keep_as_read") or {}
     for w in sorted(set(ka) | set(kb)):
         if (w in ka) != (w in kb):
@@ -160,6 +164,8 @@ def inputs_hash(review: dict) -> str:
                "fixes": dict(sorted((review.get("fixes") or {}).items()))}
     if review.get("keep_as_read"):
         content["keep_as_read"] = sorted(review["keep_as_read"])
+    if review.get("table_fixes"):
+        content["table_fixes"] = dict(sorted(review["table_fixes"].items()))
     if review.get("fair_use_notice"):
         content["fair_use_notice"] = True
     if review.get("math_edits"):
@@ -188,6 +194,9 @@ def write_sidecars(job_id, review: dict, rdir: str):
     if review.get("keep_as_read"):
         # automatic look-alike corrections the reviewer undid: keep these words exactly as OCR read them
         fixes["__keep_as_read__"] = sorted(review["keep_as_read"])
+    if review.get("table_fixes"):
+        # numbers in scanned tables, checked against the page one cell at a time
+        fixes["__table_cells__"] = dict(review["table_fixes"])
     fixes_path = None
     if fixes:
         fixes_path = os.path.join(rdir, "fixes.json")

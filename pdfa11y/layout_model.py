@@ -8,6 +8,10 @@ Off unless the model is installed: put the model folder (config.json, preprocess
 model.safetensors from huggingface.co/docling-project/docling-layout-heron) in models/docling-layout-heron
 inside the tool folder, or point LAYOUT_MODEL_DIR at it, and install torch and transformers
 (requirements-layout.txt). Runs offline; nothing leaves the computer.
+
+Scanned tables (optional, needs the picture finder too): IBM's TableFormer model (docling-ibm-models, MIT; model
+CDLA-Permissive 2.0) in models/tableformer-accurate works out the rows and columns of a table the layout model
+found. The words in the cells are still the OCR's own words, placed, never changed.
 """
 from __future__ import annotations
 
@@ -89,11 +93,12 @@ def find_regions(img, threshold: float = 0.5) -> list[dict]:
     return regions
 
 
-def pictures(img, threshold: float = 0.5, min_area: float = 0.015) -> list[tuple]:
+def pictures(img, threshold: float = 0.5, min_area: float = 0.015, regions=None) -> list[tuple]:
     """Picture boxes on a page image, overlapping boxes merged, smallest pieces (under min_area of the page)
-    left out: [(x0, y0, x1, y1), ...] top to bottom."""
+    left out: [(x0, y0, x1, y1), ...] top to bottom. Pass regions from find_regions to avoid a second look."""
     W, H = img.size
-    boxes = [r["box"] for r in find_regions(img, threshold) if r["label"] == "picture"]
+    regions = find_regions(img, threshold) if regions is None else regions
+    boxes = [r["box"] for r in regions if r["label"] == "picture" and r["score"] >= threshold]
     boxes = [b for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) >= min_area * W * H]
     merged = True
     while merged:
@@ -111,3 +116,85 @@ def pictures(img, threshold: float = 0.5, min_area: float = 0.015) -> list[tuple
             if merged:
                 break
     return sorted(boxes, key=lambda b: (b[1], b[0]))
+
+
+TABLE_DIR = os.path.join(_HERE, "models", "tableformer-accurate")
+_table_model = None
+
+
+def table_dir() -> str:
+    return os.environ.get("TABLE_MODEL_DIR") or TABLE_DIR
+
+
+def tables_available() -> bool:
+    if not available() or os.environ.get("TABLE_MODEL", "").lower() in ("0", "off", "false", "no"):
+        return False
+    if not os.path.exists(os.path.join(table_dir(), "tm_config.json")):
+        return False
+    try:
+        import docling_ibm_models  # noqa: F401
+        import cv2  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _load_table():
+    global _table_model
+    with _lock:
+        if _table_model is None:
+            try:
+                import docling_ibm_models.tableformer.common as c
+                from docling_ibm_models.tableformer.data_management.tf_predictor import TFPredictor
+                cfg = c.read_config(os.path.join(table_dir(), "tm_config.json"))
+                cfg["model"]["save_dir"] = table_dir()
+                # Docling runs this model on the processor: on Apple's graphics chip it was slower
+                _table_model = TFPredictor(cfg, "cpu", 4)
+            except Exception:
+                _table_model = False
+        return _table_model
+
+
+def tables(img, threshold: float = 0.6, regions=None) -> list[tuple]:
+    """Table boxes on a page image: [(x0, y0, x1, y1), ...] top to bottom."""
+    regions = find_regions(img, 0.5) if regions is None else regions
+    return sorted((r["box"] for r in regions if r["label"] == "table" and r["score"] >= threshold),
+                  key=lambda b: (b[1], b[0]))
+
+
+def read_table(img, tokens) -> list[dict] | None:
+    """Rows and columns of the table filling img (a PIL crop of just the table, at about 144 dots per inch).
+    tokens: the OCR words on it, [{"id": 0, "text": "27", "bbox": {"l":, "t":, "r":, "b":}}] in img pixels.
+    Returns cells [{"row": 0, "col": 1, "rows": 1, "cols": 2, "header": True, "ids": [token ids]}], or None
+    when the model is missing, fails, or leaves any word out of every cell."""
+    if not tables_available() or not tokens:
+        return None
+    pred = _load_table()
+    if not pred:
+        return None
+    import numpy as np
+    rgb = img.convert("RGB")
+    try:
+        out = pred.multi_table_predict({"width": rgb.width, "height": rgb.height, "image": np.asarray(rgb),
+                                        "tokens": tokens}, [[0, 0, rgb.width, rgb.height]], do_matching=True)[0]
+    except Exception:
+        return None
+    by_text = {}
+    for t in tokens:
+        by_text.setdefault((t["text"], round(t["bbox"]["l"], 1), round(t["bbox"]["t"], 1)), t["id"])
+    cells, placed = [], []
+    for e in out.get("tf_responses", []):
+        ids = []
+        for tb in e.get("text_cell_bboxes", []):
+            if "token" not in tb:
+                continue
+            k = (tb["token"], round(tb["l"], 1), round(tb["t"], 1))
+            if k in by_text:
+                ids.append(by_text[k])
+        placed += ids
+        cells.append({"row": e["start_row_offset_idx"], "col": e["start_col_offset_idx"],
+                      "rows": max(1, e.get("row_span", 1)), "cols": max(1, e.get("col_span", 1)),
+                      "header": bool(e.get("column_header")), "ids": ids})
+    if sorted(placed) != sorted(t["id"] for t in tokens):
+        return None                         # a word left out (or used twice): keep the OCR lines as they were
+    return cells

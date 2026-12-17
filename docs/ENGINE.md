@@ -172,6 +172,19 @@ The five samples pass PDF/UA-1 in veraPDF (`org.verapdf.apps:greenfield-apps` fr
   with `LAYOUT_MODEL=off`, or point `LAYOUT_MODEL_DIR` elsewhere. Tests: `tests/test_layout_pictures.py`.
   Cloud trial (4 CPUs, about 2 seconds a page): NASA booklet 23 pictures (none before), Cajunization 9 (2 before),
   Feynman 4, and NZD charivari 2, with the same check results as before.
+- **Optional scanned-table reader (same file, off unless installed).** When the layout model marks a table, IBM's
+  Docling "TableFormer" model (accurate version, MIT, about 205 MB) sorts the OCR's own words inside it into rows,
+  columns, and header cells; no word is changed or dropped, and if the model leaves one out the lines stay as they
+  were. A table printed across both columns of a two-column page is read again as one piece (with its title), and its
+  words are taken out of both columns. Short lines just above it that start with "TABLE I" or "Table 2" become its
+  caption. A second header row of unit labels ("N  %  N  %") joins the header. In a column of numbers, plain
+  look-alike characters ("]" or "l" for 1, specks before a number, "_-_" for a dash) are corrected and logged like any
+  OCR correction; every corrected or doubtful number (low OCR confidence, or not a clean number) is listed in the
+  result's `table_suspects` for a person to check against the page, on the job page and the review page, where the
+  printed number can be typed in (review key `table_fixes`, sent to the engine as `__table_cells__`). Install:
+  `pip install -r requirements-layout.txt` and `python tools/get_layout_model.py tables` (saves
+  `models/tableformer-accurate`). Turn it off with `TABLE_MODEL=off`. It runs on the processor (Docling found
+  Apple's graphics chip slower for it), about 2 to 20 seconds a table. Tests: `tests/test_scan_tables.py`.
 - Footnotes at the foot of a page (including two-column footnotes) are lifted out of the text and collected in a Notes section at the end.
 - Paragraphs cut by a page turn are rejoined, and stray specks and footnote markers that OCR reads as punctuation (`*`, `®`, `°`, `souls.in`) are cleaned up.
 - Handwriting that OCR cannot read can be typed in through the fixes file's `__transcriptions__` list; footnote
