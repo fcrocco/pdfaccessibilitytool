@@ -658,6 +658,7 @@ def build_document(path: str, source_name: str) -> Document:
     def norm(t):
         return re.sub(r"\d+", "#", _clean(t).lower())
     zone_count = Counter()
+    zone_sets = []
     for pno, lines in enumerate(page_lines):
         H = doc[pno].rect.height
         seen = set()
@@ -665,6 +666,14 @@ def build_document(path: str, source_name: str) -> Document:
             if L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H:
                 seen.add(norm(L["text"]))
         zone_count.update(seen)
+        # (footers only: a first page's journal line under a running head is the work's citation, not furniture)
+        zone_sets.append({norm(L["text"]) for L in lines if L["bbox"].y0 > 0.85 * H})
+    # a footer that carries more on one page ("Form 1040 (2026)" and, on page 1 only, "Created 11/17/26"):
+    # the part every page repeats counts on that page too
+    for k in [k for k in zone_count if len(k) >= 8]:
+        for S in zone_sets:
+            if k not in S and any(t.startswith(k + " ") for t in S):
+                zone_count[k] += 1
     if turned:
         # a page read turned upright still carried the running header across its top as printed: count it there
         with pymupdf.open(orig_path) as od:
@@ -714,7 +723,8 @@ def build_document(path: str, source_name: str) -> Document:
                         (round(L["bbox"].y0 / 4) in folio_y or (edge and not has_folio)):
                     artifacts += 1
                     continue
-            elif inzone and nl in repeated:
+            elif inzone and (nl in repeated or (L["bbox"].y0 > 0.85 * H and
+                                                any(len(r) >= 8 and nl.startswith(r + " ") for r in repeated))):
                 artifacts += 1
                 continue
             keep.append(L)
@@ -1350,8 +1360,10 @@ def _merge_continued(blocks):
         prev = next((x for x in reversed(out) if x.kind not in ("figure", "aside")
                      and not getattr(x, "footnote", False) and not getattr(x, "notice", False)), None)
         if (b.kind == "para" and prev is not None and not getattr(b, "notice", False) and prev.kind == "para" and b.text[:1].islower()
-                and not re.search(r"[.!?:;]$", prev.text.rstrip()) and b.page - prev.page <= 1
+                and not re.search(r"[.!?:;]$", prev.text.rstrip())
+                and b.page - getattr(prev, "last_page", prev.page) <= 1    # (a paragraph that already ran on a page)
                 and not getattr(prev, "allbold", False)):
+            prev.last_page = b.page
             m_h = re.search(r"([A-Za-z0-9]+)-$", prev.text)
             m_n = re.match(r"([A-Za-z0-9]+)", b.text)
             if m_h and m_n:
@@ -1905,8 +1917,19 @@ def _place_asides(blocks, pageno, ordered, margin_items):
 
 def _classify_headings(blocks, body):
     cands = []
+    # a column label of a numbered series ("Dependent 4" after "Dependent 1  Dependent 2  Dependent 3"): the others
+    # are in the page's text, so this one is a label like them, not a heading
+    series = {}
+    for b in blocks:
+        txt = (b.text or "") + " " + re.sub(r"<[^>]+>", " ", getattr(b, "html", "") or "") + " " + \
+            " ".join(str(c) for row in (getattr(b, "rows", None) or []) for c in (row or []))
+        for m in re.finditer(r"\b([A-Z][a-z]+) (\d{1,2})\b", txt):
+            series.setdefault((b.page, m.group(1)), set()).add(m.group(2))
     for b in blocks:
         if b.kind != "para" or "\ue000" in (b.html or ""):      # a form label with its box is not a heading
+            continue
+        m = re.fullmatch(r"\s*([A-Z][a-z]+) (\d{1,2})\s*", b.text or "")
+        if m and getattr(b, "form_page", False) and len(series.get((b.page, m.group(1)), ())) >= 3:
             continue
         if getattr(b, "form_page", False) and re.fullmatch(r"\s*\d{1,3}[a-z]?\s*", b.text or ""):
             continue                                     # a form's line number ("12f") is not a heading
@@ -1921,7 +1944,9 @@ def _classify_headings(blocks, body):
         caps = sum(c.isupper() for c in t if c.isalpha()) > 0.9 * max(1, sum(c.isalpha() for c in t))
         if (size >= body + 1.4
                 or (size >= body + 0.6 and nlines <= 2)
-                or (getattr(b, "allbold", False) and nlines == 1 and len(t) < 80 and not t.endswith(":"))
+                # (bold small print, such as a timeline's entries set line by line, is not a heading)
+                or (getattr(b, "allbold", False) and nlines == 1 and len(t) < 80 and not t.endswith(":")
+                    and size >= 0.8 * body and not t.endswith("-") and not t[:1].islower())
                 or (caps and nlines == 1 and 2 <= len(t.split()) <= 9 and len(t) < 70 and not re.search(r"\d{3}", t))
                 or (nlines == 1 and len(t) < 80 and re.match(r"^\d+(\.\d+)+\.?\s+[A-Z][^.]*$", t))):
             cands.append((b, round(size * 2) / 2 + (0.25 if getattr(b, "allbold", False) else 0)))

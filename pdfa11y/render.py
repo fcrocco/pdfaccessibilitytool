@@ -384,7 +384,11 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             cap_text = b.caption or title_row or _intro_caption(last_para) or (_sentence(last_heading) if last_heading else "")
             if cap_text:
                 added = "" if b.caption else ' data-a11y="added"'          # derived for the checker's caption rule
-                t.append(f"<caption{added}>{html.escape(cap_text)}</caption>")
+                # a short part title printed under the table's caption ("Table 2. Parameter values ...
+                # Exogenous parameters") goes on its own line, as printed, instead of running on
+                m = re.fullmatch(r"((?:Table|TABLE)\s+\w+[.:]?\s.*?[.:])\s+([A-Z][\w-]*(?:\s+[\w-]+){0,3})", cap_text.strip())
+                cap_html = (f"{html.escape(m.group(1))}<br>{html.escape(m.group(2))}" if m else html.escape(cap_text))
+                t.append(f"<caption{added}>{cap_html}</caption>")
             hs = getattr(b, "header_spans", None)
             if hs:
                 keep = list(range(ncol))
