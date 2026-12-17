@@ -31,7 +31,8 @@ Reply with JSON only: {{"alt": "...", "description": "..."}}
 - "description": only for complex images (charts, diagrams, data-dense screens) - the full detail a reader needs,
   1-4 sentences; otherwise "".
 If the image is purely decorative (ornament, divider, background), reply with the single word DECORATIVE
-instead of JSON."""
+instead of JSON. An icon or small illustration that only repeats what the heading or text beside it already
+says (a symbol for a character class, a subject, or a chapter, with no words or data of its own) is decorative too."""
 
 ALT_MAX = 120
 CTX_MAX = 1200     # caption, nearby text and words read from the image
@@ -40,7 +41,7 @@ CTX_MAX = 1200     # caption, nearby text and words read from the image
 MAX_TOKENS = {"icon": 100, "figure": 800, "equation": 800}
 
 
-PROMPT_VERSION = 2      # change when the prompts change, so earlier drafts are not reused
+PROMPT_VERSION = 3      # change when the prompts change, so earlier drafts are not reused
 
 
 def _max_tokens(kind):
