@@ -14,6 +14,12 @@ from .audit import audit_pdf
 from . import alt_text, render, verify
 
 
+def _table_name(b) -> str:
+    """'TABLE II ‘What is a Cajun?’ ...' -> 'TABLE II'; a table without a numbered caption is named by its page."""
+    m = re.match(r"(?:TABLE|Table)\s+[\w.-]+", b.caption or "")
+    return m.group(0).rstrip(".") if m else f"Table on page {b.page}"
+
+
 def apply_fixes(doc, fixes: dict) -> int:
     """Proofreading corrections for OCR misreads. Keys match literally on word boundaries where they start/end
     with a letter or digit."""
@@ -50,6 +56,20 @@ def apply_fixes(doc, fixes: dict) -> int:
         return out
     trans = fixes.pop("__transcriptions__", []) if isinstance(fixes, dict) else []
     fixes.pop("__keep_as_read__", None)             # used by extract_scan before this step
+    # numbers in scanned tables the reviewer checked against the page, one cell at a time
+    cells = fixes.pop("__table_cells__", {}) if isinstance(fixes, dict) else {}
+    for b in doc.blocks:
+        for sp in getattr(b, "scan_suspects", None) or []:
+            right = (cells.get(sp.get("key")) or "").strip() if isinstance(cells, dict) else ""
+            if not right or sp["r"] >= len(b.rows) or sp["c"] >= len(b.rows[sp["r"]]):
+                continue
+            wrong = b.rows[sp["r"]][sp["c"]]
+            if wrong != right:
+                b.rows[sp["r"]][sp["c"]] = right
+                doc.corrections.append({"category": "reviewer proofreading correction (restores printed text)",
+                                        "before": wrong, "after": right})
+                n += 1
+            sp["checked_as"] = right
     for b in doc.blocks:
         b.text = sub(b.text)
         if getattr(b, "html", None):
@@ -608,6 +628,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "before": before, "after_pdf": after, "axe": axe, "pdf_structure": struct, "fidelity": fid,
         "ocr_before": before["info"].get("word_validity"), "ocr_after": ocr_after,
         "form_fields": dict(form_fields(src), kept=len(getattr(doc, "form_fields", None) or [])),
+        "table_suspects": [dict(sp, table=_table_name(b))
+                           for b in doc.blocks for sp in (getattr(b, "scan_suspects", None) or [])],
         "notes": doc.notes, "alts": {k: {kk: vv for kk, vv in v.items()} for k, v in alts.items()},
         "alt_kinds": kinds, "contexts": contexts,
         "low_conf_words": getattr(doc, "low_conf_words", [])[:80],

@@ -86,6 +86,29 @@
   {% endif %}
   <input type="hidden" name="suspect_count" value="{{ suspects|length }}">
 
+  {% set tsus = result.table_suspects or [] %}
+  {% if tsus %}
+  {% set tfixes = review.table_fixes or {} %}
+  <h3 id="table-numbers-heading">Check Numbers in Scanned Tables</h3>
+  <p>The tool read the scanned tables into rows and columns. These numbers may be misread: a smudge, a ruled line, or a look-alike character (such as “]” for 1) can change a number. Compare each one with the original page. If it's wrong, type the number that is printed; leave the box empty if it's right.</p>
+  <table class="data">
+    <caption>Numbers to Check ({{ tsus|length }})</caption>
+    <thead><tr><th scope="col">Number</th><th scope="col">Where</th><th scope="col">Printed number, if different</th></tr></thead>
+    <tbody>
+    {% for t in tsus %}
+      <tr>
+        <th scope="row" id="tn_{{ loop.index0 }}">{{ t.read_as }}{% if t.changed_to %} (changed to {{ t.changed_to }}){% endif %}</th>
+        <td>{{ t.table }}, page {{ t.page }}: row “{{ t.row or '(no label)' }}”, column “{{ t.column }}”</td>
+        <td><input type="hidden" name="table_key_{{ loop.index0 }}" value="{{ t.key }}">
+            <input type="text" name="table_fix_{{ loop.index0 }}" aria-labelledby="tnlbl tn_{{ loop.index0 }}" value="{{ tfixes.get(t.key, '') }}"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <span id="tnlbl" hidden>Printed number for</span>
+  {% endif %}
+  <input type="hidden" name="table_count" value="{{ tsus|length }}">
+
   <h3 id="auto-heading">Corrections the Tool Made on Its Own</h3>
   {% if auto_fixes %}
   <p>Where OCR produced a non-word that one look-alike character away is a real word (for example “rnay” for “may”), the tool put in the real word. Check each one against the page. If the page really prints what OCR read, such as an old spelling or a name, tick <strong>Undo</strong> so the author's spelling is kept.</p>
