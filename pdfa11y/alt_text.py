@@ -350,7 +350,47 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                 if ai_log is not None:
                     ai_log[-1]["error"] = str(e)[:300]
         out[key] = {"alt": "", "decorative": False, "source": "missing", "needs_review": True}
+    _same_kind_icons(out, images, kinds, ai_log)
     return out
+
+
+def _two_tone(png: bytes) -> bool:
+    """A picture drawn in one dark ink on a light ground (a black symbol): nearly every pixel is near black or
+    near white."""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(png)).convert("L")
+        im.thumbnail((120, 120))
+        px = list(im.getdata())
+        dark = sum(v < 60 for v in px)
+        return sum(v < 60 or v > 200 for v in px) >= 0.95 * len(px) and 0.03 * len(px) <= dark <= 0.7 * len(px)
+    except Exception:
+        return False
+
+
+_ICON_ALT = re.compile(r"(?i)^(?:an? |the )?[\w' -]{0,40}\b(?:icon|symbol|emblem|logo)\.?$")
+
+
+def _same_kind_icons(out, images, kinds, ai_log=None):
+    """A set of the same kind of icon (4 or more black symbols, each drafted by the AI as decorative or as a short
+    "... icon"), such as one symbol beside each class in a game guide, is treated alike: when at least half were
+    judged decorative, all are, so a screen reader doesn't skip some and announce others. A person still checks each."""
+    group = [k for k, e in out.items() if e.get("source") == "ai-draft" and kinds.get(k) not in ("icon", "equation")
+             and (e.get("decorative") or (_ICON_ALT.match(e.get("alt") or "") and not e.get("description")))
+             and _two_tone(images.get(k) or b"")]
+    if len(group) < 4 or sum(bool(out[k].get("decorative")) for k in group) * 2 < len(group):
+        return
+    for k in group:
+        if not out[k].get("decorative"):
+            if ai_log is not None:
+                import datetime
+                ai_log.append({"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                               "image_key": k, "kind": "same-kind icon", "image_bytes": 0, "context_sent": "",
+                               "reused": True,         # nothing was sent: counted with the drafts not sent
+                               "note": f"Draft \"{out[k].get('alt', '')}\" changed to decorative, like the other "
+                                       f"{len(group) - 1} icons of its kind in this document; nothing was sent."})
+            out[k] = {"alt": "", "decorative": True, "source": "ai-draft", "needs_review": True}
 
 
 PROMPT_SHORTER = """This alt text for the image is {n} characters long, but it must be at most 120:

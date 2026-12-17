@@ -171,3 +171,29 @@ def test_blank_symbol_font_space_is_not_an_icon():
         narrow.putpixel((0, y), 0); narrow.putpixel((1, y), 135)      # soft edge of the letter before
     b = _io.BytesIO(); narrow.save(b, "PNG")
     assert _blank_png(b.getvalue())
+
+
+def test_a_set_of_the_same_kind_of_icon_is_treated_alike():
+    import io
+    from PIL import Image, ImageDraw
+    from pdfa11y.alt_text import resolve
+
+    def icon(n):
+        im = Image.new("RGB", (60, 80), "white")
+        ImageDraw.Draw(im).ellipse((10 + n, 10, 50, 70 - n), fill="black")
+        b = io.BytesIO(); im.save(b, "PNG"); return b.getvalue()
+
+    class P:
+        name, model = "local", "m"
+
+        def describe(self, png, prompt, max_tokens=300):
+            return "DECORATIVE" if png in decor else json.dumps({"alt": "Battle axe icon", "description": ""})
+    imgs = {f"i{n}": icon(n) for n in range(6)}
+    decor = {imgs["i0"], imgs["i1"], imgs["i2"], imgs["i3"]}
+    log = []
+    out = resolve(imgs, None, {}, {}, provider=P(), ai_log=log)
+    assert all(e["decorative"] for e in out.values())
+    assert sum(e.get("kind") == "same-kind icon" for e in log) == 2
+    decor = {imgs["i0"]}                            # most described: left as drafted
+    out = resolve(imgs, None, {}, {}, provider=P(), ai_log=[])
+    assert sum(e["decorative"] for e in out.values()) == 1
