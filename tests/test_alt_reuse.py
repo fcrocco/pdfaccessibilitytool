@@ -149,3 +149,17 @@ def test_shortened_alt_keeps_its_full_wording_with_the_description():
     e = {"alt": "A " + "very " * 30 + "long chart title", "description": "Bars rise each year."}
     _enforce_length(e, "figure")
     assert e["description"].startswith("A very") and e["description"].endswith("Bars rise each year.")
+
+
+def test_blank_symbol_font_space_is_not_an_icon():
+    import io
+    from PIL import Image, ImageDraw
+    from pdfa11y.extract_digital import _blank_png
+
+    def png(draw):
+        im = Image.new("RGB", (40, 50), "white")
+        draw(ImageDraw.Draw(im))
+        b = io.BytesIO(); im.save(b, "PNG"); return b.getvalue()
+    assert _blank_png(png(lambda d: None))
+    assert _blank_png(png(lambda d: d.line((38, 10, 38, 40), fill="black", width=2)))   # next symbol's edge only
+    assert not _blank_png(png(lambda d: d.ellipse((10, 10, 30, 40), outline="black", width=3)))

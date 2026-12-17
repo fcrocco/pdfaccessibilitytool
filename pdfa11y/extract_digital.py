@@ -1040,6 +1040,8 @@ def build_document(path: str, source_name: str) -> Document:
                     gids = [g for gr, g in glyphs if r.contains(pymupdf.Point((gr.x0 + gr.x1) / 2, (gr.y0 + gr.y1) / 2))]
                     gkey = "#g" + "-".join(map(str, gids[:4])) if gids else ""
                     png = _render_clip(page, r, dpi=200)
+                    if _blank_png(png):
+                        continue    # a plain space in a symbol font (the symbol beside it is real text): nothing drawn
                     L.setdefault("inline", []).append((r, png, f"{s['font'].split('+')[-1]}#{s['color']:06x}{gkey}"))
                     counters["glyph_icons"] += 1
 
@@ -1360,6 +1362,20 @@ def _script_kind(s, main):
     if dy > 0.08 * main["size"]:
         return "sub"
     return None
+
+
+def _blank_png(png: bytes) -> bool:
+    """True if nothing is drawn in the middle of the picture (one flat colour; ink only at the very edges is
+    the neighbouring character's)."""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(png)).convert("L")
+        w, h = im.size
+        lo, hi = im.crop((int(w * 0.2), 0, max(int(w * 0.8), int(w * 0.2) + 1), h)).getextrema()
+        return hi - lo < 24
+    except Exception:
+        return False
 
 
 def _icon_glyphs(page):
