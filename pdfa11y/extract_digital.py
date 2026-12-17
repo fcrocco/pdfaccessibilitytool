@@ -159,6 +159,64 @@ def _composite_figures(page, lines, body, H):
     return regions, [L for L in lines if id(L) not in used]
 
 
+def _drawn_diagrams(page, lines, body):
+    """Slides: a diagram drawn as lines and shapes (a circuit, a sketch) with short labels set beside it
+    ("1A", "5V 20mA", "i3"). The drawing pieces are grouped by nearness; a group of five or more, whose
+    nearby text is only short labels, becomes one picture with its labels. Only on landscape (slide) pages
+    and only for drawn pieces: photos keep their own captions and callouts, and tables keep their rules.
+    Returns (diagram rects, the lines left)."""
+    W, Hh = page.rect.width, page.rect.height
+    if W <= Hh:
+        return [], lines
+    rects = [d_["rect"] for d_ in page.get_drawings()
+             if d_["rect"].width < 0.8 * W and d_["rect"].height < 0.8 * Hh and abs(d_["rect"]) < 0.25 * W * Hh]
+    if len(rects) < 5:
+        return [], lines
+    imgs = [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
+    # group drawn pieces that touch or sit within 24 pt of each other (a sign beside its part)
+    parent = list(range(len(rects)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    # (straight lines have no width or height, so boxes are compared by their numbers, not by area)
+    near_ = lambda a, b: a.x0 - 24 <= b.x1 and b.x0 <= a.x1 + 24 and a.y0 - 24 <= b.y1 and b.y0 <= a.y1 + 24
+    for i in range(len(rects)):
+        for j in range(i + 1, len(rects)):
+            if near_(rects[i], rects[j]):
+                parent[find(i)] = find(j)
+    groups = {}
+    for i in range(len(rects)):
+        groups.setdefault(find(i), []).append(rects[i])
+    short = lambda t: len(t.strip()) <= 12 and len(t.split()) <= 2
+    regions, used = [], set()
+    for g in groups.values():
+        if len(g) < 5:
+            continue
+        r = pymupdf.Rect(min(x.x0 for x in g), min(x.y0 for x in g), max(x.x1 for x in g), max(x.y1 for x in g))
+        if r.width < 40 or r.height < 25 or any(abs(r & im) > 0.2 * abs(r) for im in imgs):
+            continue
+        near = r + (-18, -18, 18, 18)
+        lines_in = [L for L in lines if near.intersects(L["bbox"]) and id(L) not in used]
+        # (a table's rules are only straight lines and its cells many: a diagram has shapes and few labels)
+        if not any(x.width > 3 and x.height > 3 for x in g) or len(lines_in) > 12:
+            continue
+        if not lines_in or not all(short(L["text"]) for L in lines_in):
+            continue                                     # (a box drawn around a sentence, or a table: text stays)
+        for L in lines_in:
+            r |= L["bbox"]
+            used.add(id(L))
+        r = (r + (-2, -2, 2, 2)) & page.rect
+        regions.append(r)
+        words = [w[4] for w in page.get_text("words") if r.contains(pymupdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2))]
+        if words:
+            DISPOSITIONS.append({"category": "text inside a figure (part of the picture)", "text": " ".join(words),
+                                 "page": page.number + 1})
+    return regions, [L for L in lines if id(L) not in used]
+
+
 def _accents_onto_letters(spans):
     """A hat (or other accent) that math typesetting places as its own piece just before the letter it sits
     over ("^" then "U" for U-hat): the accent goes after that letter, where Unicode expects a combining mark,
@@ -544,6 +602,8 @@ def build_document(path: str, source_name: str) -> Document:
         # a figure built from several pictures, drawn lines, and small printed labels (panels, colour bars, axis
         # ticks): the whole figure above its caption becomes one picture, its labels part of it
         fig_regions, lines = _composite_figures(page, lines, body, H)
+        drawn_regions, lines = _drawn_diagrams(page, lines, body)
+        fig_regions += drawn_regions
         for r in fig_regions:
             items.append(Item("figure", r, pno, {"png": _render_clip(page, r, dpi=150)}))
             counters["composite_figures"] += 1

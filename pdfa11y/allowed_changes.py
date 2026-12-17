@@ -113,8 +113,8 @@ def _heading_texts(soups) -> set:
     out = set()
     for s in soups:
         for h in s.find_all(re.compile(r"^h[1-6]$")):
-            t = _norm(h.get_text(" "))
-            out.add(t)
+            out.add(_norm(h.get_text(" ")))
+            out.add(_norm(h.get_text()))     # as a contents link shows it: "i3", not "i 3" (subscripts)
     return out
 
 
