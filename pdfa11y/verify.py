@@ -397,7 +397,11 @@ def original_pdf_lines(path: str) -> list:
         lines = []
         for b in page.get_text("rawdict")["blocks"]:
             for l in b.get("lines", []):
-                t = "".join(fix_text(s["font"], span_text_with_spaces(s)) for s in l["spans"])
+                # (an accent set before the letter it sits over is read with that letter, as the tool reads it)
+                from .extract_digital import _accents_onto_letters
+                sp = _accents_onto_letters([{"text": fix_text(s["font"], span_text_with_spaces(s)), "bbox": s["bbox"],
+                                             "size": s["size"]} for s in l["spans"]])
+                t = "".join(s["text"] for s in sp)
                 # a lone punctuation glyph set huge (a 120-pt "-" as a bar beside "RESEARCH PAPER") is decoration
                 if t.strip() and not (len(t.strip()) == 1 and not t.strip().isalnum()
                                       and max(s_["size"] for s_ in l["spans"]) >= 30):
@@ -853,6 +857,7 @@ IMAGE_ALLOWED = {
     "margin": "Picture in the page header or footer area, left out as page layout",
     "scan": "Scanned page image, replaced by its text",
     "tiny": "Picture too small to see (under 3 points)",
+    "composite": "Part of a figure kept whole as one picture (panels, colour bars, and labels together)",
 }
 _MEAN = 4.0          # exact size: average gray-level difference (0-255) allowed between the original and the copy
 _SPOTS = 0.001       # exact size: share of pixels allowed to differ strongly (anti-aliasing at edges)
@@ -938,7 +943,7 @@ def _pdf_images(pdf_path: str) -> list:
     return out
 
 
-def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = False) -> dict:
+def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = False, composites=()) -> dict:
     """Every picture on the original's pages must be in the HTML page and in the PDF, unchanged, unless it is one
     of the allowed page-layout differences. Returns counts plus the pictures that fail."""
     import io
@@ -979,6 +984,21 @@ def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = Fals
         if in_html and in_pdf:
             kept += 1
             continue
+        # a panel of a figure the copy keeps whole: the whole figure, cut from the original, must be in both copies
+        box = next((pymupdf.Rect(b) for pg, b in composites if pg == page.number + 1 and
+                    abs(r & pymupdf.Rect(b)) > 0.9 * abs(r)), None)
+        if box is not None:
+            ck = ("composite", page.number, tuple(box))
+            if ck not in seen:
+                renders = {}
+                for dpi in _DPIS:
+                    im = Image.open(io.BytesIO(page.get_pixmap(clip=box, dpi=dpi, alpha=False).tobytes("png"))).convert("RGB")
+                    renders[im.size] = im
+                ar = box.width / box.height
+                seen[ck] = (_match(renders, ar, html_pool)[0], _match(renders, ar, pdf_pool)[0])
+            if all(seen[ck]):
+                allowed[IMAGE_ALLOWED["composite"]] += 1
+                continue
         if in_html or in_pdf:
             pass                              # in one copy only: always a failure
         elif x and len(xref_pages.get(x, ())) >= max(3, 0.3 * n):
