@@ -364,20 +364,21 @@ def _two_tone(png: bytes) -> bool:
         im.thumbnail((120, 120))
         px = list(im.getdata())
         dark = sum(v < 60 for v in px)
-        return sum(v < 60 or v > 200 for v in px) >= 0.95 * len(px) and 0.03 * len(px) <= dark <= 0.7 * len(px)
+        return sum(v < 60 or v > 200 for v in px) >= 0.9 * len(px) and 0.03 * len(px) <= dark <= 0.7 * len(px)
     except Exception:
         return False
 
 
-_ICON_ALT = re.compile(r"(?i)^(?:an? |the )?[\w' -]{0,40}\b(?:icon|symbol|emblem|logo)\.?$")
+_ICON_ALT = re.compile(r"(?i)\b(?:icon|symbol|emblem|logo)\b")
 
 
 def _same_kind_icons(out, images, kinds, ai_log=None):
     """A set of the same kind of icon (4 or more black symbols, each drafted by the AI as decorative or as a short
-    "... icon"), such as one symbol beside each class in a game guide, is treated alike: when at least half were
+    "Sword and axe icon behind a shield"), such as one symbol beside each class in a game guide, is treated alike: when at least half were
     judged decorative, all are, so a screen reader doesn't skip some and announce others. A person still checks each."""
     group = [k for k, e in out.items() if e.get("source") == "ai-draft" and kinds.get(k) not in ("icon", "equation")
-             and (e.get("decorative") or (_ICON_ALT.match(e.get("alt") or "") and not e.get("description")))
+             and (e.get("decorative") or (_ICON_ALT.search(e.get("alt") or "") and len((e.get("alt") or "").split()) <= 10
+                                          and not e.get("description")))
              and _two_tone(images.get(k) or b"")]
     if len(group) < 4 or sum(bool(out[k].get("decorative")) for k in group) * 2 < len(group):
         return
