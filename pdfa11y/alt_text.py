@@ -33,7 +33,8 @@ Reply with JSON only: {{"alt": "...", "description": "..."}}
 If the image is purely decorative (ornament, divider, background), reply with the single word DECORATIVE
 instead of JSON. An icon or small illustration that only repeats what the heading or text beside it already
 says (a symbol for a character class, a subject, or a chapter, with no words or data of its own) is decorative too.
-A chart, diagram, map, or blank organizer for students to fill in is never decorative."""
+A chart, diagram, or map, including an empty chart of boxes or columns for students to fill in, is never decorative;
+a page frame, border, torn-paper band, or background panel is decorative."""
 
 ALT_MAX = 120
 CTX_MAX = 1200     # caption, nearby text and words read from the image
