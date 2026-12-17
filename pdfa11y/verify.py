@@ -823,10 +823,25 @@ def pdf_matches_html(pdf_path: str, html_str: str) -> dict:
     for w, c in marker.items():
         take = min(c, budget); allowed[w] = take; budget -= take
     ic -= allowed
+    # a raised or lowered piece printed apart from its base ("n" with "0" above and "1" below reads "n0" + "1"
+    # in the PDF's text layer, "n01" in the HTML): the base is left over in the PDF, and the piece, a short
+    # index, is in the PDF too (counted above as a list number or a moved word)
+    spare = moved + allowed
+    split = 0
+    for w in list(dc):
+        for k in range(len(w) - 1, 0, -1):
+            a, b = w[:k], w[k:]
+            if len(b) <= 3 and ic[a] and spare[b]:
+                n = min(dc[w], ic[a], spare[b])
+                spare[b] -= n
+                dc[w] -= n; ic[a] -= n; split += n
+                break
+    dc, ic = +dc, +ic
     diffs = [{"type": "only in HTML", "token": w, "count": c} for w, c in dc.most_common(40)] + \
             [{"type": "only in PDF", "token": w, "count": c} for w, c in ic.most_common(40)]
     return {"identical": not diffs, "html_tokens": len(h), "pdf_tokens": len(p), "differences": diffs,
-            "allowed": {"list markers printed by the PDF": sum(allowed.values()), "moved": sum(moved.values())}}
+            "allowed": {"list markers printed by the PDF": sum(allowed.values()), "moved": sum(moved.values()),
+                        "raised or lowered pieces printed apart": split}}
 
 
 # ------------------------------------------------------------------ images
