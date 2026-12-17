@@ -550,3 +550,25 @@ def test_accent_stored_before_its_letter_in_plain_text_is_math():
     # the wrong accent (a hat where the page has a tilde) is still refused
     doc2 = doc_with("since ˜V is given.")
     assert mr.apply(doc2, {1: "since $\\hat{V}$ is given."})["used"] == 0
+
+
+@needs_node
+def test_formulas_in_table_cells_are_read():
+    from pdfa11y import render, verify
+    t = Block("table", rows=[["Parameter", "Value"], ["𝛽1", "0.96"], ["𝜎2", "1.5"]], page=1)
+    doc = Document("t", "en", [Block("para", text="", html="Table 1 lists them.", page=1), t], "t.pdf", "born-digital")
+    t.rows[1][0] = "𝛽<sub>1</sub>"
+    t.html_cells = True
+    t.rows[2][0] = "𝜎<sub>2</sub>"
+    counts = mr.apply(doc, {1: "Table 1 lists them. $\\beta_1$ 0.96 $\\sigma_2$ 1.5"})
+    assert counts["used"] == 2
+    out = render.render_html(doc, {}, {})
+    assert out.count('class="imath"') == 2
+    assert "Parameter" in verify.remediated_text(out) and "𝛽1" in verify.remediated_text(out).replace(" ", "")
+
+
+def test_plain_text_table_cells_become_html_when_a_formula_is_placed():
+    t = Block("table", rows=[["a < b", "x"]], page=1)
+    doc = Document("t", "en", [t], "t.pdf", "born-digital")
+    mr.apply(doc, {1: "nothing here"})
+    assert not getattr(t, "html_cells", False) and t.rows[0][0] == "a < b"

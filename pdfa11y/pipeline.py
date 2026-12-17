@@ -549,8 +549,15 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     icon_text = {k: w for k, png in images.items() if on and kinds.get(k) == "icon" and len(png or b"") < 2048
                  for w in [icon_words(png)] if w}
     fp, reuse = alt_cache_get(src) if on else ("", None)
+    # codes printed in the document's own text (company codes, account numbers: letters with digits, or long
+    # numbers), used only to check a draft's spelling of them after the reply; never sent anywhere
+    from collections import Counter
+    seen = Counter(w for b in doc.blocks for w in re.findall(r"(?<![A-Za-z0-9])[A-Za-z0-9]{3,}(?![A-Za-z0-9])",
+                                                              _block_text(b) or "")
+                   if re.search(r"\d", w) and (re.search(r"[A-Za-z]", w) or len(w) >= 5))
+    doc_codes = " ".join(w for w, n in seen.items() if n >= 2)
     alts = alt_text.resolve(images, alt_json, contexts, kinds, provider=provider, ai_log=ai_log, reuse=reuse,
-                            icon_text=icon_text)
+                            icon_text=icon_text, doc_codes=doc_codes)
     if on:
         alt_cache_put(fp, reuse)
     with open(os.path.join(outdir, f"{name}_ai_log.json"), "w") as f:

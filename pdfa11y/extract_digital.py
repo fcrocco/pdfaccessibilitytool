@@ -2056,6 +2056,12 @@ def _place_asides(blocks, pageno, ordered, margin_items):
     blocks[:] = rest[:first] + seq + rest[first:]
 
 
+_OPEN_ENDS = {"the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "but", "with", "by", "from", "as", "at",
+              "that", "have", "has", "had", "is", "are", "was", "were", "be", "off", "its", "their", "his", "her"}
+_MAP_LABEL = re.compile(r"(?:[A-Z]+ )*(?:OCEAN|SEA|GULF|BAY|RIVER|LAKE|MOUNTAINS|DESERT|STRAIT)(?: [A-Z]+)*|"
+                        r"ATLANTIC|PACIFIC|INDIAN|ARCTIC|MEDITERRANEAN")
+
+
 def _never_heading(t: str) -> bool:
     """Text that is never a heading, whatever its type: a line that carries on a sentence (starts in lower
     case or with a comma), a list item ("•Hohokam"), a line of a quotation (opens or closes with quote marks),
@@ -2063,9 +2069,65 @@ def _never_heading(t: str) -> bool:
     t = t.strip()
     if not t or t[0].islower() or t[0] in ",;:.)]}•▪◦‣–-" or t[0] in "“\"‘'" or t.endswith(("”", "\"", ".’", "’”")):
         return True
+    words = t.split()
+    # letters spread out or set along a curve, read in pieces ("U T U T NI", "TL IG O O")
+    if len(words) >= 2 and all(len(re.sub(r"[^A-Za-zÀ-ÿ]", "", w)) <= 2 for w in words) \
+            and re.sub(r"[^A-Za-zÀ-ÿ]", "", t).isupper():
+        return True
+    # a line cut off mid-sentence: a title never ends on "the", "of", "and", or "have"
+    if len(words) >= 2 and words[-1] in _OPEN_ENDS:
+        return True
+    # a run-in heading with its paragraph ("TRADING NETWORKS Trade was one of the biggest ..."): the paragraph
+    if re.match(r"^(?:[A-Z][A-Z’'\-]{2,}\s+)+[A-Z][a-z]", t) and len(re.findall(r"(?<!\S)[a-z][a-z’'\-]*", t)) >= 2:
+        return True
     letters = re.sub(r"[^A-Za-zÀ-ÿ]", "", t)
     return len(letters) <= 3 and not re.search(r"[\d=]", t) and not re.fullmatch(r"[IVXLC]+\.?", t) \
         and (letters.isupper() or re.search(r"[,;]", t) is not None)
+
+
+def _join_stacked_titles(blocks):
+    """A bold title printed on two stacked lines ("Tax and" over "Credits") is one title: the first line ends on
+    a word like "and" or "the", and the line just under it starts a new word in capitals, in the same type."""
+    out, gone = [], set()
+    paras = [b for b in blocks if b.kind == "para" and getattr(b, "rect", None) is not None and b.text]
+    for b in blocks:
+        if id(b) in gone:
+            continue
+        w = (b.text or "").split()
+        if b.kind == "para" and getattr(b, "allbold", False) and getattr(b, "rect", None) is not None \
+                and 2 <= len(w) <= 6 and w[-1] in _OPEN_ENDS:
+            r, h = b.rect, max(b.rect.height, 4)
+            nxt = [o for o in paras if o is not b and id(o) not in gone and o.page == b.page
+                   and getattr(o, "allbold", False) and abs(getattr(o, "level_size", 0) - getattr(b, "level_size", 0)) < 0.5
+                   and -2 <= o.rect.y0 - r.y1 < 0.6 * h and abs(o.rect.x0 - r.x0) < 4
+                   and o.text.strip()[:1].isupper() and len(o.text.split()) <= 6]
+            if nxt:
+                o = nxt[0]
+                b.text = b.text.rstrip() + " " + o.text.strip()
+                b.html = (b.html or "").rstrip() + " " + (o.html or "")
+                b.rect = pymupdf.Rect(b.rect) | o.rect
+                b.nlines = getattr(b, "nlines", 1) + getattr(o, "nlines", 1)
+                gone.add(id(o))
+        out.append(b)
+    return [b for b in out if id(b) not in gone]
+
+
+def _line_of_paragraph(b, others) -> bool:
+    """A one-line piece that is really a line of a paragraph or list item set line by line in a box: the line
+    just under it, in the same column, carries on its sentence (starts in lower case), or the line just above it
+    is a list item ("•Columbian" over "Exchange")."""
+    r = b.rect
+    h = max(r.height, 4)
+    for o in others:
+        q = o.rect
+        if o is b or min(q.x1, r.x1) - max(q.x0, r.x0) < 0.3 * min(q.width, r.width):
+            continue
+        if -2 <= q.y0 - r.y1 < 0.6 * h and abs(q.x0 - r.x0) < 4 and o.text.strip()[:1].islower() \
+                and not r.y1 - r.y0 > 2 * h:
+            return True
+        if -2 <= r.y0 - q.y1 < 0.6 * h and o.text.strip().startswith(("•", "\u2022")) and len(b.text.split()) <= 3:
+            return True
+    return False
 
 
 def _inside(a, r, tol=2):
@@ -2086,6 +2148,11 @@ def _classify_headings(blocks, body):
     for b in blocks:
         if b.kind == "figure" and getattr(b, "rect", None) is not None:
             figs.setdefault(b.page, []).append(b.rect)
+    blocks = _join_stacked_titles(blocks)
+    lines_on = {}
+    for b in blocks:
+        if b.kind in ("para", "listitem") and getattr(b, "rect", None) is not None and b.text:
+            lines_on.setdefault(b.page, []).append(b)
     for b in blocks:
         if b.kind != "para" or "\ue000" in (b.html or ""):      # a form label with its box is not a heading
             continue
@@ -2105,6 +2172,12 @@ def _classify_headings(blocks, body):
         # box or chart drawn as a picture is)
         boxed_title = getattr(b, "allbold", False) and getattr(b, "nlines", 1) == 1 and len(t.split()) >= 2 \
             and size >= 0.9 * body and t.upper() == t      # a bold capitals title of a feature box drawn as a picture
+        on_fig = getattr(b, "rect", None) is not None and any(_inside(b.rect, r) for r in figs.get(b.page, ()))
+        if on_fig and (_MAP_LABEL.fullmatch(t.strip()) or t.upper() == t and "," in t):
+            continue                                     # a map's label ("ATLANTIC OCEAN", "ICA, AND ASIA")
+        if getattr(b, "level_size", body) < body + 1.4 and getattr(b, "rect", None) is not None \
+                and _line_of_paragraph(b, lines_on.get(b.page, ())):
+            continue
         if _never_heading(t) or size < body + 1.4 and not boxed_title and any(
                 getattr(b, "rect", None) is not None and _inside(b.rect, r) and b.rect.y0 - r.y0 > 36
                 for r in figs.get(b.page, ())):

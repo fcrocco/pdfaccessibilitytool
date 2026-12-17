@@ -142,6 +142,8 @@ def test_codes_follow_the_documents_spelling():
     assert f("Company code U500 selected", "Enter company code US00 and press Go") == "Company code US00 selected"
     assert f("Year 2020 total", "in 2O20") == "Year 2020 total"
     assert f("Code U500", "codes US00 and U5OO") == "Code U500"     # two ways to read it: left alone
+    assert f("Amount 40000000 posted", "post 4000000 to account") == "Amount 4000000 posted"
+    assert f("Amount 40000000 posted", "post 4000001 to account") == "Amount 40000000 posted"
 
 
 def test_shortened_alt_keeps_its_full_wording_with_the_description():
