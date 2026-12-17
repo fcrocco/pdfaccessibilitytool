@@ -266,7 +266,8 @@ def _is_rule(png: bytes) -> bool:
 
 
 def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None, kinds: dict | None = None,
-            provider=None, ai_log: list | None = None, reuse: dict | None = None, icon_text: dict | None = None):
+            provider=None, ai_log: list | None = None, reuse: dict | None = None, icon_text: dict | None = None,
+            doc_codes: str = ""):
     """images: key -> png bytes. Returns key -> {"alt", "decorative", "source", "needs_review"}.
 
     provider: an object from pdfa11y.providers (or None for no AI). Every request sent to it is
@@ -275,6 +276,8 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
     reuse: earlier drafts for the same PDF (picture + kind + context + model -> draft). A picture found there
     is not sent again; the log records the reuse. New drafts are added to it.
     icon_text: tiny icons whose printed words were read (key -> words): named by those words, not sent to AI.
+    doc_codes: codes printed elsewhere in the document ("US00"); a draft's look-alike reading of one is corrected
+    when the picture's own context doesn't settle it. Not sent to the AI.
     """
     contexts, kinds = contexts or {}, kinds or {}
     side = load_sidecar(sidecar_path)
@@ -334,7 +337,7 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                 if note and ai_log is not None:
                     ai_log[-1]["note"] = note
                 if kind not in ("equation", "icon") and entry.get("alt"):
-                    entry["alt"] = _context_codes(entry["alt"], contexts.get(key, ""))
+                    entry["alt"] = _context_codes(_context_codes(entry["alt"], contexts.get(key, "")), doc_codes)
                 out[key] = {**entry, "source": "ai-draft", "needs_review": True}
                 if kind not in ("equation", "icon") and len(out[key].get("alt") or "") > ALT_MAX:
                     _ask_shorter(out[key], png, provider, ai_log, key)
