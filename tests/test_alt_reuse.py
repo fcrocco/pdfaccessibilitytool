@@ -135,3 +135,17 @@ def test_unusable_shorter_wording_falls_back_to_cutting():
     p, log = Wordy("x" * 300), []
     out = resolve({"a": b"png"}, None, {}, {}, provider=p, ai_log=log)["a"]
     assert len(out["alt"]) <= ALT_MAX and out["auto_shortened"] and "unusable" in log[-1]["note"]
+
+
+def test_codes_follow_the_documents_spelling():
+    from pdfa11y.alt_text import _context_codes as f
+    assert f("Company code U500 selected", "Enter company code US00 and press Go") == "Company code US00 selected"
+    assert f("Year 2020 total", "in 2O20") == "Year 2020 total"
+    assert f("Code U500", "codes US00 and U5OO") == "Code U500"     # two ways to read it: left alone
+
+
+def test_shortened_alt_keeps_its_full_wording_with_the_description():
+    from pdfa11y.alt_text import _enforce_length
+    e = {"alt": "A " + "very " * 30 + "long chart title", "description": "Bars rise each year."}
+    _enforce_length(e, "figure")
+    assert e["description"].startswith("A very") and e["description"].endswith("Bars rise each year.")

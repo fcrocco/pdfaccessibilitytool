@@ -18,8 +18,11 @@ Context from the document:
 Reply with JSON only: {{"alt": "...", "description": "..."}}
 - "alt": the image's PURPOSE in this context, one sentence of at most 120 characters (LMS checkers flag longer).
   Screenshots: start with the screen's name, then the key values or the highlighted/selected element the text
-  refers to. Charts: the main finding, naming what is compared. Logos and badges: the name or words they show.
+  refers to. Charts: the main finding, naming what is compared. Logos, badges, banners, and title or label graphics:
+  the words they show, exactly (not their shape or colour, and never "buttons" unless they are buttons on a screen).
   Copy names, numbers and words exactly as they appear in the image or context; never invent or guess them.
+  Codes and IDs (company codes, account numbers) are spelled in the context's text: where small print in the image
+  could be read two ways (S or 5, O or 0, I or 1, how many zeros), use the context's spelling.
   OCR words, when given, help you read small print exactly, but trust the image where they disagree.
   Use the nearby text only to identify what the image shows (which screen, which character, which data);
   describe the image itself, not the rules or explanations around it.
@@ -37,7 +40,7 @@ CTX_MAX = 1200     # caption, nearby text and words read from the image
 MAX_TOKENS = {"icon": 100, "figure": 800, "equation": 800}
 
 
-PROMPT_VERSION = 1      # change when the prompts change, so earlier drafts are not reused
+PROMPT_VERSION = 2      # change when the prompts change, so earlier drafts are not reused
 
 
 def _max_tokens(kind):
@@ -330,6 +333,8 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                 note = entry.pop("note", None)
                 if note and ai_log is not None:
                     ai_log[-1]["note"] = note
+                if kind not in ("equation", "icon") and entry.get("alt"):
+                    entry["alt"] = _context_codes(entry["alt"], contexts.get(key, ""))
                 out[key] = {**entry, "source": "ai-draft", "needs_review": True}
                 if kind not in ("equation", "icon") and len(out[key].get("alt") or "") > ALT_MAX:
                     _ask_shorter(out[key], png, provider, ai_log, key)
@@ -350,6 +355,26 @@ Rewrite it as one sentence of at most 110 characters that keeps the image's main
 words exactly as written. Reply with ONLY the new alt text, no quotes."""
 
 
+_LOOKALIKE = {frozenset(p) for p in ("S5", "O0", "I1", "l1", "B8", "Z2", "G6")}
+
+
+def _context_codes(alt: str, ctx: str) -> str:
+    """A code the model read from small print ("U500") that differs from one in the document's own text
+    ("US00") only by look-alike characters (S/5, O/0, I/1) is spelled as the text spells it."""
+    words = set(re.findall(r"[A-Za-z0-9]{3,}", ctx or ""))
+
+    def fix(m):
+        w = m.group(0)
+        if w in words or not re.search(r"\d", w):
+            return w
+        cands = {c for c in words if len(c) == len(w) and c != w and
+                 (re.search(r"[A-Za-z]", w) or c.isdigit()) and     # a plain number never becomes letters
+                 all(a == b or frozenset((a.upper(), b.upper())) in _LOOKALIKE or frozenset((a, b)) in _LOOKALIKE
+                     for a, b in zip(w, c))}
+        return cands.pop() if len(cands) == 1 else w
+    return re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9]{3,}(?![A-Za-z0-9])", fix, alt)
+
+
 def _ask_shorter(entry, png, provider, ai_log, key):
     """An alt text over the LMS limit gets one request for a shorter wording, so it isn't cut mid-sentence.
     The long wording is kept as the description (unless the model gave one). Logged like every request."""
@@ -368,10 +393,17 @@ def _ask_shorter(entry, png, provider, ai_log, key):
             ai_log[-1]["error"] = str(e)[:300]
         return
     if 10 <= len(t) <= ALT_MAX and "{" not in t and not t.upper().startswith("DECORATIVE"):
-        entry.setdefault("description", alt)
+        _keep_long(entry, alt)
         entry["alt"] = t
     elif ai_log is not None:
         ai_log[-1]["note"] = "the shorter wording was unusable; the alt text was cut instead"
+
+
+def _keep_long(entry, alt):
+    """The full wording of a shortened alt text stays in the description, ahead of any description given."""
+    desc = (entry.get("description") or "").strip()
+    if not desc.startswith(alt.rstrip(".")):
+        entry["description"] = (alt.rstrip() + ("" if alt.rstrip().endswith(".") else ".") + " " + desc).strip()
 
 
 def _enforce_length(entry, kind):
@@ -380,7 +412,7 @@ def _enforce_length(entry, kind):
         return
     alt = entry.get("alt") or ""
     if len(alt) > ALT_MAX:
-        entry.setdefault("description", alt)
+        _keep_long(entry, alt)
         entry["alt"] = short_alt(alt)
         entry["needs_review"] = True
         entry["auto_shortened"] = True
