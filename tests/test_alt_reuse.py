@@ -70,3 +70,26 @@ def test_alt_cache_round_trip(tmp_path, monkeypatch):
     assert alt_cache_get(str(src)) == (fp, {"k": {"alt": "x"}})
     monkeypatch.delenv("ALT_CACHE_DIR")
     assert alt_cache_get(str(src))[1] is None
+
+
+def test_leaked_latex_spoken_as_words():
+    from pdfa11y.alt_text import _plain_speech
+    assert _plain_speech("E equals m c^2") == "E equals m c squared"
+    assert _plain_speech(r"\alpha_i plus \frac{1}{2}") == "alpha sub i plus fraction 1 2"
+
+
+def test_dividers_are_decorative_but_boxes_are_not():
+    import io
+    from PIL import Image
+    from pdfa11y.alt_text import _is_rule
+
+    def png(w, h, colour=128, text=False):
+        im = Image.new("L", (w, h), colour)
+        if text:
+            for x in range(0, w, 7):
+                im.putpixel((x, h // 2), 0)
+        b = io.BytesIO(); im.save(b, "PNG"); return b.getvalue()
+    assert _is_rule(png(400, 4))                 # thin line
+    assert _is_rule(png(300, 40))                # flat colour bar
+    assert not _is_rule(png(100, 80))            # flat colour box: may be a colour key
+    assert not _is_rule(png(800, 30, 255, True))  # long banner with marks in it

@@ -113,6 +113,27 @@ def _salvage_alt(partial: str) -> str:
         return ""
 
 
+_TEX_WORDS = {"cdot": "times", "times": "times", "pm": "plus or minus", "infty": "infinity", "partial": "partial",
+              "sum": "sum", "int": "integral", "sqrt": "square root of", "frac": "fraction", "leq": "less than or equal to",
+              "geq": "greater than or equal to", "neq": "not equal to", "approx": "approximately", "to": "to",
+              "rightarrow": "goes to", "in": "in", "ldots": "and so on", "dots": "and so on", "cdots": "and so on"}
+
+
+def _plain_speech(t: str) -> str:
+    """The spoken form must be words a screen reader can say: LaTeX code that leaked into it (backslash
+    commands, braces, dollar signs) is turned into plain words; "\\alpha" becomes "alpha"."""
+    if not re.search(r"\\[A-Za-z]+|\$|[{}]|\^|_", t):
+        return t
+    t = t.replace("$", "")
+    t = re.sub(r"\\(?:left|right|big|Big|bigg|Bigg|mathrm|mathbf|mathit|text|operatorname)\b", "", t)
+    t = re.sub(r"\\([A-Za-z]+)", lambda m: " " + _TEX_WORDS.get(m.group(1), m.group(1)) + " ", t)
+    t = re.sub(r"\^\s*\{?\s*2\s*\}?", " squared ", t)
+    t = re.sub(r"\^", " to the power ", t)
+    t = re.sub(r"_", " sub ", t)
+    t = re.sub(r"[{}\\]", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
     """Turn a model reply into an alt-text entry, or raise BadReply. Never stores raw JSON or fences as alt text."""
     t = _unfence(txt)
@@ -122,7 +143,7 @@ def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
         js = _json_obj(t)
         if not js.get("speech") or not js.get("latex"):
             raise BadReply("the reply was missing the equation's spoken form or LaTeX")
-        return {"alt": str(js["speech"]).strip(), "latex": str(js["latex"]).strip(), "decorative": False}
+        return {"alt": _plain_speech(str(js["speech"]).strip()), "latex": str(js["latex"]).strip(), "decorative": False}
     if t.upper().startswith("DECORATIVE"):
         return {"alt": "", "decorative": True}
     if kind == "icon":
@@ -204,6 +225,26 @@ def _reuse_key(png: bytes, kind, context: str, model: str) -> str:
     return h.hexdigest()
 
 
+def _is_rule(png: bytes) -> bool:
+    """A divider: a long, thin line (at least 20 times longer than it is thick, and thin or nearly one colour),
+    or a single flat colour bar at least 5 times longer than it is thick. A flat box of another shape (a colour
+    key, a placeholder) is left for a description, and so is a long banner with words in it."""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(png))
+        w, h = im.size
+        if min(w, h) == 0:
+            return True
+        ratio = max(w, h) / min(w, h)
+        lo, hi = im.convert("L").getextrema()
+        if ratio >= 20 and (min(w, h) <= 16 or hi - lo < 40):
+            return True
+        return ratio >= 5 and hi - lo < 8
+    except Exception:
+        return False
+
+
 def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None, kinds: dict | None = None,
             provider=None, ai_log: list | None = None, reuse: dict | None = None, icon_text: dict | None = None):
     """images: key -> png bytes. Returns key -> {"alt", "decorative", "source", "needs_review"}.
@@ -233,6 +274,10 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
             if e.get("approved"):
                 out[key]["approved"] = True
             _enforce_length(out[key], kinds.get(key))
+            continue
+        if kinds.get(key) not in ("equation", "icon") and _is_rule(png):
+            # a thin line or bar (a divider, a border strip): page decoration, not sent to the AI
+            out[key] = {"alt": "", "decorative": True, "source": "divider", "needs_review": True}
             continue
         if provider is not None and getattr(provider, "name", "none") != "none" and (icon_text or {}).get(key):
             # a small button or label: its own printed words name it ("Post", "Go"); a person checks it
