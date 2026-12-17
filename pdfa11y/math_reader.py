@@ -753,14 +753,28 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
             for k, it in enumerate(b.items):
                 if isinstance(it, str):
                     slots.append((b, k))
+        elif b.kind == "table" and getattr(b, "rows", None):
+            # table cells, read row by row (a formula in a table of parameters or results)
+            for ri, row in enumerate(b.rows):
+                for ci, cell in enumerate(row or []):
+                    if isinstance(cell, str) and cell.strip():
+                        slots.append((b, (ri, ci)))
 
     def get(slot):
         b, k = slot
+        if isinstance(k, tuple):
+            v = b.rows[k[0]][k[1]] or ""
+            return v if getattr(b, "html_cells", False) else _html.escape(v)
         return b.html if k is None else b.items[k]
 
     def put(slot, v):
         b, k = slot
-        if k is None:
+        if isinstance(k, tuple):
+            if not getattr(b, "html_cells", False):        # the table's cells become html, as printed
+                b.rows = [[_html.escape(c) if isinstance(c, str) else c for c in row] if row else row for row in b.rows]
+                b.html_cells = True
+            b.rows[k[0]][k[1]] = v
+        elif k is None:
             b.html = v
         else:
             b.items[k] = v
