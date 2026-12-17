@@ -735,6 +735,13 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
             cats["list number → <ol> numbering"] += 1
     out_text = "\n".join(remediated_text(h_) for h_ in htmls)
     out_tok = tokens(out_text)
+    # words of the copy that hold a raised or lowered piece (F<sup>max</sup><sub>sub</sub>): the page prints
+    # the pieces apart, stacked, so the original's text may split them into words
+    scripted = set()
+    for h_ in htmls:
+        if "<sub" in h_ or "<sup" in h_:
+            mark = re.sub(r"(<su[bp]\b[^>]*>)", r"\1QzxQ", h_)          # a marker that stays inside the word
+            scripted |= {w.replace("QzxQ", "") for w in tokens(remediated_text(mark)) if "QzxQ" in w}
     out_vocab = set(out_tok)
     joins = set()
     orig_tok = tokens(_dehyphenate(kept, out_vocab, joins))
@@ -746,7 +753,7 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         if op == "equal":
             continue
         a, b = orig_tok[i1:i2], out_tok[j1:j2]
-        if op == "replace" and "".join(a) == "".join(b) and not _space_lost(a, b):
+        if op == "replace" and "".join(a) == "".join(b) and (not _space_lost(a, b) or len(b) == 1 and b[0] in scripted):
             cats["spacing or sub/superscript markup (layout)"] += 1
             continue
         dele += [(w, i1 + k) for k, w in enumerate(a)]
