@@ -67,6 +67,7 @@ LAYOUT_DISPOSITIONS = {
     "scanner noise or handwriting read as text (not printed text)",
     "scanner specks in the notes",
     "OCR of a picture's labels (the picture is kept as an image)",
+    "text inside a figure (part of the picture)",
 }
 SCAN_CORRECTIONS = {
     "OCR cleanup (specks, look-alike characters)",

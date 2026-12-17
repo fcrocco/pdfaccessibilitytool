@@ -97,6 +97,104 @@ def _has_hgap(items):
 
 
 
+FIG_CAPTION = re.compile(r"^\s*(?:(?:Extended\s+Data|Supplementary)\s+)?(?:Fig\.?|Figure)\s*\d+[a-z]?\s*[|.:]", re.I)
+
+
+def _composite_figures(page, lines, body, H):
+    """Figures put together from several pictures, drawn lines, and small labels. For each caption line
+    ("Fig. 2 | ..."), the band above it, up to the nearest line of body text, holds the figure when it has
+    pictures or many drawn lines and at least three small labels (text set well below the body size).
+    Returns (figure rects, the lines left after removing the labels inside them); the labels' text is
+    recorded as part of the picture."""
+    caps = [L for L in lines if FIG_CAPTION.match(L["text"]) and L["bbox"].y0 > 0.1 * H]
+    if not caps:
+        return [], lines
+    imgs = [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
+    draws = [d_["rect"] for d_ in page.get_drawings() if d_["rect"].width < 0.9 * page.rect.width]
+    small = lambda L: max((s["size"] for s in L["spans"] if s["text"].strip()), default=body) < 0.85 * body
+    regions, used = [], set()
+    for C in caps:
+        cb = C["bbox"]
+        # (body text: a full line of a column; a bold panel letter "a" in the figure is not)
+        above = [L for L in lines if L is not C and L["bbox"].y1 <= cb.y0 + 1 and not small(L)
+                 and L["bbox"].width > 0.3 * page.rect.width
+                 and L["bbox"].y0 > 0.07 * H and not FIG_CAPTION.match(L["text"])]
+        top = max((L["bbox"].y1 for L in above), default=0.06 * H)
+        band = pymupdf.Rect(0, top, page.rect.width, cb.y0)
+        if band.height < 3 * body:
+            continue
+        ins = lambda r: band.contains(pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2))
+        pics = [r for r in imgs if ins(r)]
+        lines_in = [L for L in lines if ins(L["bbox"]) and id(L) not in used]
+        # (small labels, and panel letters or tick values set larger: "a", "d", "100")
+        labels = [L for L in lines_in if small(L) or len(L["text"].strip()) <= 3]
+        drawn = [r for r in draws if ins(r)]
+        bwords = [pymupdf.Rect(w[:4]) for w in page.get_text("words") if ins(pymupdf.Rect(w[:4]))]
+        # (a figure whose labels are drawn as shapes has no text at all: many drawn pieces or several pictures
+        # above a figure caption, with no line of text among them, is the figure)
+        drawn_only = not lines_in and not bwords and (len(drawn) >= 100 or len(pics) >= 2)
+        if not drawn_only and (max(len(labels), len(bwords)) < 3 or not (len(pics) >= 2 or len(drawn) >= 20) or
+                               len(labels) < 0.6 * len(lines_in)):
+            continue
+        # turned labels (an axis title set sideways) are not among the page's lines: their text is in the picture too
+        turned = []
+        for blk in page.get_text("dict", clip=band)["blocks"]:
+            for ln in blk.get("lines", []):
+                t = "".join(sp["text"] for sp in ln["spans"]).strip()
+                if t and abs(ln.get("dir", (1, 0))[1]) > 0.5 and ins(pymupdf.Rect(ln["bbox"])):
+                    turned.append((pymupdf.Rect(ln["bbox"]), t))
+        r = pymupdf.Rect()
+        for x in pics + drawn + [L["bbox"] for L in labels] + [b for b, _ in turned] + bwords:
+            r |= x
+        r = (r + (-2, -2, 2, 2)) & page.rect
+        regions.append(r)
+        for L in lines_in:
+            if r.contains(L["bbox"]) or abs(L["bbox"] & r) > 0.6 * abs(L["bbox"]):
+                used.add(id(L))
+        # the words as the page stores them (labels set close together can join into one line of ours)
+        words = [w[4] for w in page.get_text("words") if r.contains(pymupdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2))]
+        if words:
+            DISPOSITIONS.append({"category": "text inside a figure (part of the picture)", "text": " ".join(words),
+                                 "page": page.number + 1})
+    return regions, [L for L in lines if id(L) not in used]
+
+
+def _accents_onto_letters(spans):
+    """A hat (or other accent) that math typesetting places as its own piece just before the letter it sits
+    over ("^" then "U" for U-hat): the accent goes after that letter, where Unicode expects a combining mark,
+    so the letter and its accent read and print as one. Some fonts store the accent at the end of the piece
+    before ("=" + hat, then " U"): it moves the same way when nothing it could belong to precedes it (a sign,
+    a bracket, or a space) and the next letter starts right where that piece ends."""
+    out = [dict(s_) for s_ in spans]
+    for k in range(len(out) - 1):
+        a = out[k]
+        at = a["text"].rstrip()
+        if not at or not unicodedata.combining(at[-1]):
+            continue
+        t = at[-1]
+        prev = at[:-1].rstrip()
+        if prev and (prev[-1].isalnum() or unicodedata.combining(prev[-1])) and at[:-1] == prev:
+            continue                                     # the accent belongs to the letter before it
+        j = k + 1
+        if not out[j]["text"].strip() and j + 1 < len(out):
+            j += 1                                       # (a space set as its own piece)
+        b = out[j]
+        bt = b["text"]
+        i = len(bt) - len(bt.lstrip())
+        if i >= len(bt) or i > 1 or not bt[i].isalpha():
+            continue
+        if len(at) == 1 and j == k + 1:
+            ax = (a["bbox"][0] + a["bbox"][2]) / 2
+            if not (b["bbox"][0] - 1 <= ax <= b["bbox"][0] + 0.8 * b["size"]):
+                continue
+        elif not -1 <= out[k + 1]["bbox"][0] - a["bbox"][2] <= 1.5:
+            continue
+        b["text"] = bt[:i + 1] + t + bt[i + 1:]
+        cut = a["text"].rfind(t)
+        a["text"] = a["text"][:cut] + a["text"][cut + 1:]
+    return out
+
+
 def _frame_gutters(frames, lines, page_h, page_w):
     """Column boundaries between side-by-side text frames whose gutter is too narrow for the
     whitespace test in xy_cut (desktop-publishing layouts, e.g. Microsoft Publisher, can leave
@@ -112,7 +210,7 @@ def _frame_gutters(frames, lines, page_h, page_w):
     for a in boxes:
         for b in boxes:
             top, bot = max(a.y0, b.y0), min(a.y1, b.y1)
-            if a is not b and -0.5 <= b.x0 - a.x1 < 9 and bot > top and min(a.width, b.width) > 0.3 * page_w:
+            if a is not b and -0.5 <= b.x0 - a.x1 < 12 and bot > top and min(a.width, b.width) > 0.3 * page_w:
                 c = round((a.x1 + b.x0) / 2, 1)
                 t0, b0 = cands.get(c, (top, bot))
                 cands[c] = (min(t0, top), max(b0, bot))
@@ -122,8 +220,8 @@ def _frame_gutters(frames, lines, page_h, page_w):
         right = [r for r in boxes if r.x0 >= c - 3]
         if not left or not right:
             continue
-        if max(r.y1 for r in left) - min(r.y0 for r in left) < 0.25 * page_h or \
-                max(r.y1 for r in right) - min(r.y0 for r in right) < 0.25 * page_h:
+        if max(r.y1 for r in left) - min(r.y0 for r in left) < 0.2 * page_h or \
+                max(r.y1 for r in right) - min(r.y0 for r in right) < 0.2 * page_h:
             continue
         top, bot = cands[c]
         band = [L for L in lines if L["bbox"].y1 > top and L["bbox"].y0 < bot]
@@ -132,7 +230,7 @@ def _frame_gutters(frames, lines, page_h, page_w):
         ls, rs = [L for L in band if L["bbox"].x1 <= c + 3], [L for L in band if L["bbox"].x0 >= c - 3]
         if len(ls) < 5 or len(rs) < 3:
             continue
-        if not cuts or c - cuts[-1] >= 9:                # one boundary per gutter
+        if not cuts or c - cuts[-1] >= 12:                # one boundary per gutter
             cuts.append(c)
     return cuts
 
@@ -252,6 +350,7 @@ def build_document(path: str, source_name: str) -> Document:
         notes.append(f"Read {len(turned)} sideways page{'s' if len(turned) != 1 else ''} (landscape tables) turned "
                      "upright, so their text and tables are kept.")
     DISPOSITIONS.clear()
+    COMPOSITES.clear()
     npages = len(doc)
 
     # ---------- pass 1: raw lines with spans (spacing rebuilt from glyphs, symbol fonts repaired)
@@ -284,7 +383,7 @@ def build_document(path: str, source_name: str) -> Document:
                             counters_glob["symbols"] += sum(1 for a, b2 in zip(raw, s2["text"]) if a != b2) or 1
                         s2.pop("chars", None)
                         new_spans.append(s2)
-                l["spans"] = new_spans
+                l["spans"] = _accents_onto_letters(new_spans)
                 spans = [s for s in l["spans"] if s["text"] != ""]
                 if not spans:
                     continue
@@ -442,6 +541,14 @@ def build_document(path: str, source_name: str) -> Document:
                 hl_rects.append(dr["rect"])
         items = []
 
+        # a figure built from several pictures, drawn lines, and small printed labels (panels, colour bars, axis
+        # ticks): the whole figure above its caption becomes one picture, its labels part of it
+        fig_regions, lines = _composite_figures(page, lines, body, H)
+        for r in fig_regions:
+            items.append(Item("figure", r, pno, {"png": _render_clip(page, r, dpi=150)}))
+            counters["composite_figures"] += 1
+            COMPOSITES.append((pno + 1, tuple(r)))
+
         # display equations: numbered "(n)" at the column's right edge + the indented math lines around it
         eq_items, eq_lines, eq_extra = _find_equations(page, lines, body)
         for it in eq_items:
@@ -516,6 +623,8 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             if any(abs(r & tr) > 0.5 * abs(r) for tr in table_rects):
                 continue
+            if any(abs(r & fr) > 0.5 * abs(r) for fr in fig_regions):
+                continue                                 # a panel of a figure already cut whole
             x = info["xref"]
             if r.y1 < 0.08 * H or r.y0 > 0.93 * H or (margin_mode and r.x0 > 0.74 * Wp):
                 counters["decorative_images"] += 1
@@ -796,6 +905,7 @@ def build_document(path: str, source_name: str) -> Document:
     _d = Document(title=_clean(title), lang="en", blocks=blocks, source_name=source_name,
                   source_kind="born-digital", notes=notes)
     _d.dispositions = list(DISPOSITIONS)
+    _d.composite_figures = list(COMPOSITES)
     _d.form_fields = form_specs
     return _d
 
@@ -2350,6 +2460,7 @@ def _cells_bold(lines, rects):
 
 
 DISPOSITIONS = []
+COMPOSITES = []       # (page, rect) of figures cut whole from several pictures, drawn lines, and labels
 
 
 _LIST_END = re.compile(r"(</li>\s*</[uo]l>)\s*$")
@@ -2914,7 +3025,7 @@ def _captions(blocks):
     while i < len(blocks):
         b = blocks[i]
         t = b.text or ""
-        if b.kind == "para" and re.match(r"^(fig\.?|figure)\s*\d+", t, re.I):
+        if b.kind == "para" and re.match(r"^(?:(?:extended\s+data|supplementary)\s+)?(fig\.?|figure)\s*\d+", t, re.I):
             # nearest figure on same page without a caption, prefer the one before
             cand = [x for x in out[::-1] if x.kind == "figure" and x.page == b.page and not x.caption]
             if not cand:
