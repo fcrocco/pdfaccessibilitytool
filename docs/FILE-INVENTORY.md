@@ -2,12 +2,12 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 16, 2026. The tool's code is at commit 811aff7 (PR 88).
+**Last updated:** December 17, 2026. The tool's code is at commit fb24e0c (PR 101, which includes PR 100).
 
 ## Summary
 
-- **Total the tool needs to run: about 19 GB.**
-  - The tool's folder (about 3.4 GB), including the math reader and its models (2.6 GB).
+- **Total the tool needs to run: about 20 GB.**
+  - The tool's folder (about 4.4 GB), including the math reader and its models (2.6 GB) and the picture finder (about 1 GB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
   - Shared software: Homebrew and its packages (1.2 GB), Google Chrome (1.5 GB), and Tailscale (77 MB).
 - **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (286 MB). Back up that folder if you back up anything.
@@ -15,6 +15,8 @@
 
 ## Changes Log
 
+- **2026-12-17:**
+  - Added the optional picture finder for scanned pages (IBM Docling layout model "Heron", Apache 2.0, PR 100). It installed torch 2.16.0 and transformers 5.27.1 in `.venv` (now 1.3 GB, up from 462 MB) and put the model in `models/docling-layout-heron` (164 MB, kept out of git). To turn it off, delete that folder or set `LAYOUT_MODEL=off`.
 - **2026-12-16:**
   - Updated the code to PR 88 (separate arXiv and Marker tick boxes under Math Equations). No files added, moved, or removed. With only the arXiv box ticked, the math reader folder isn't used.
 - **2026-12-15:**
@@ -35,7 +37,7 @@
   - Removed the temporary imgcheck test folders.
   - About 44 GB freed in all.
 
-## Inside the Tool's Folder: ~/pdfaccessibilitytool (about 3.4 GB)
+## Inside the Tool's Folder: ~/pdfaccessibilitytool (about 4.4 GB)
 
 ### Code and Programs
 
@@ -43,7 +45,8 @@
 |---|---|---|---|
 | webapp | 0.6 MB | The website part of the tool (pages, sign-in, and uploads) | Required |
 | pdfa11y | 0.8 MB | The engine that checks and fixes PDFs | Required |
-| .venv | 461 MB | The tool's Python add-ons (Python 3.12.16), including WeasyPrint 70.0, PyMuPDF 2.2, pdfplumber 0.11.11, pikepdf 10.18.4, cydifflib 1.2.0, FastAPI 0.165.2, and uvicorn 0.56.0 | Required |
+| .venv | 1.3 GB | The tool's Python add-ons (Python 3.12.16), including WeasyPrint 70.0, PyMuPDF 2.2, pdfplumber 0.11.11, pikepdf 10.18.4, cydifflib 1.2.0, FastAPI 0.165.2, and uvicorn 0.56.0, plus torch 2.16.0 and transformers 5.27.1 for the picture finder | Required |
+| models/docling-layout-heron | 164 MB | Picture finder for scanned pages: marks maps, photos, and drawings so they are kept as pictures | Optional (needed for pictures on scanned pages) |
 | tools (mostly node_modules) | 67 MB | Node helpers: the accessibility checker (axe-core, run in Chrome through playwright-core) and math speech (mathjax-full and speech-rule-engine) | Required |
 | math-reader/venv | 1.2 GB | The math reader: Marker 2.2.1 with Surya 0.24.1, Indra 1.2.0, and MLX 0.32.5 (Python 3.12.16) | Required for math reading |
 | math-reader/models/surya-ocr-2.5 | 1.3 GB | The formula reading model | Required for math reading |
@@ -57,7 +60,7 @@
 | docs, tests, samples, deploy, Dockerfile, and requirements files | 0.3 MB | Notes, automatic tests, sample files, and setup for other kinds of servers | Part of the code (tiny) |
 | data-server.log | 3.5 MB | The tool's running diary, used to find problems | Optional, but useful; it grows slowly |
 
-The files that are kept only on this Mac (not in the code repository) are listed in `.git/info/exclude`: `.venv/`, `data/`, `tools/node_modules/`, `math-reader/`, `run-server.sh`, `start-mac.command`, and `data-server.log`.
+The files that are kept only on this Mac (not in the code repository) are listed in `.git/info/exclude`: `.venv/`, `data/`, `tools/node_modules/`, `math-reader/`, `models/` (also in `.gitignore`), `run-server.sh`, `start-mac.command`, and `data-server.log`.
 
 ### Your Data: data (286 MB)
 
