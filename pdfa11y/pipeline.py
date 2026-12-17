@@ -583,7 +583,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     # ---- verify (independent of the remediation code paths)
     axe = verify.axe_html(html_path, os.path.join(outdir, f"{name}_axe.json"), os.path.join(outdir, f"{name}_html_view.png"))
     lap("web page accessibility check (axe)")
-    after = audit_pdf(pdf_path)
+    after = audit_pdf(pdf_path, own_output=True)
     struct = verify.pdf_structure_check(pdf_path)
     fid = None if scanned else verify.fidelity(src, verify.html_visible_text(html_str))
     from .audit import ocr_quality

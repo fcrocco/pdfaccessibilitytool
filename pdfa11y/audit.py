@@ -240,7 +240,10 @@ def _contrast_failures(page):
 
 
 # --------------------------------------------------------------------------
-def audit_pdf(path: str) -> dict:
+def audit_pdf(path: str, own_output: bool = False) -> dict:
+    # own_output: the tool's finished PDF. Two scans that can find nothing there are skipped (owner's choice,
+    # 12-16, to speed up long documents): the hidden-table scan (the tool tags every table it makes) and the
+    # contrast scan (the copy uses the tool's own colours on white, checked by axe on the web page)
     issues: list[Issue] = []
     info = {}
     pdf = pikepdf.open(path)
@@ -344,7 +347,7 @@ def audit_pdf(path: str) -> dict:
             issues.append(Issue("table-headers", "1.3.1 Info and Relationships (A)", "serious",
                                 "Tables have no header cells.", no_th))
         # tables drawn but not tagged as tables
-        if not scanned_pages and counts.get("/Table", 0) == 0:
+        if not scanned_pages and not own_output and counts.get("/Table", 0) == 0:
             tab_pages = _visual_table_pages(path)
             if tab_pages:
                 issues.append(Issue("table-untagged", "1.3.1 Info and Relationships (A)", "serious",
@@ -450,7 +453,7 @@ def audit_pdf(path: str) -> dict:
                             len(hl_pages), sorted(hl_pages)))
 
     # --- Contrast (1.4.3) – born-digital pages only
-    if not scanned_pages:
+    if not scanned_pages and not own_output:
         cfails, cpages = [], []
         for i, p in enumerate(doc):
             f = _contrast_failures(p)

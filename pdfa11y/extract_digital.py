@@ -479,7 +479,23 @@ def _tiled_pictures(page, group, lines, body):
         r = pymupdf.Rect(r)
         inside = [L for L in lines if r.contains(pymupdf.Point((L["bbox"].x0 + L["bbox"].x1) / 2,
                                                              (L["bbox"].y0 + L["bbox"].y1) / 2))]
-        labels = [L for L in inside if short(L)]
+        # (a label stands alone: lines stacked with others into a few sentences, such as a timeline entry or a
+        # margin question, are text, whatever their size)
+        def block_words(L):
+            sz = size(L)
+            group, grew = [L], True
+            while grew:
+                grew = False
+                for M in lines:
+                    if M in group:
+                        continue
+                    if any(abs(M["bbox"].y0 - G["bbox"].y1) < 0.6 * sz or abs(G["bbox"].y0 - M["bbox"].y1) < 0.6 * sz
+                           or M["bbox"].intersects(G["bbox"]) for G in group if
+                           min(M["bbox"].x1, G["bbox"].x1) - max(M["bbox"].x0, G["bbox"].x0) > 0):
+                        group.append(M)
+                        grew = True
+            return sum(len(G["text"].split()) for G in group)
+        labels = [L for L in inside if short(L) and block_words(L) <= 4]
         if len(labels) > 25:                             # (a list or a table, not a map's names)
             labels = []
         for L in labels:
