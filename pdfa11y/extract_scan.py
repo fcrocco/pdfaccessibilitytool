@@ -18,6 +18,7 @@ import pytesseract
 from PIL import Image, ImageOps, ImageFilter
 
 from .model import Block, Document
+from . import layout_model
 
 # Pages are OCR'd in parallel processes; letting each Tesseract also start its own threads oversubscribes the
 # CPU and can make a page take many minutes instead of seconds.
@@ -230,6 +231,7 @@ def ocr_document(path: str, workers: int = 4):
     spreads = 0
     rotated = 0
     ocr_document.halves = {}
+    ocr_document.pictures = {}
     ocr_document.column_pages = 0
     ocr_document.deskewed = 0
     for i in range(len(doc)):
@@ -244,6 +246,7 @@ def ocr_document(path: str, workers: int = 4):
         if g is not None:
             g = refine_gutter(img, g)
         halves = [img] if g is None else [img.crop((0, 0, g, img.height)), img.crop((g, 0, img.width, img.height))]
+        _model_pictures(img, g, i + 1)
         spreads += g is not None and col is None
         ocr_document.column_pages = getattr(ocr_document, "column_pages", 0) + (col is not None)
         for hidx, h in enumerate(halves):
@@ -259,6 +262,8 @@ def ocr_document(path: str, workers: int = 4):
 
 
 def _is_blank(lines):
+    if any(L.get("figure") is not None for L in lines):
+        return False
     return sum(len(L["text"]) for L in lines) < 15
 
 
@@ -289,9 +294,110 @@ def _dispose(cat, L):
     DISPOSITIONS.append({"category": cat, "text": L["text"], "page": L.get("page")})
 
 
+def _model_pictures(img, g, page_no):
+    """Ask the optional layout model (layout_model.py) where the pictures are on a whole page image, before it is
+    split into book pages or columns, so a photo that crosses the split stays one picture. Each picture is cropped
+    now and filed under the book page or column where it starts (ocr_document.pictures)."""
+    if not layout_model.available():
+        return
+    for x0, y0, x1, y1 in layout_model.pictures(img):
+        if min(x1 - x0, y1 - y0) < 150:                       # specks and tiny marks, not pictures
+            continue
+        crop = img.crop((int(x0), int(y0), int(x1), int(y1)))
+        b = io.BytesIO(); crop.save(b, "PNG")
+        if g is None:
+            parts = [(0, (x0, y0, x1, y1))]
+        else:
+            parts = []
+            if x0 < g - 20:
+                parts.append((0, (x0, y0, min(x1, g), y1)))
+            if x1 > g + 20:
+                parts.append((1, (max(0, x0 - g), y0, x1 - g, y1)))
+        if not parts:
+            continue
+        (h0, box0), rest = parts[0], parts[1:]
+        ocr_document.pictures.setdefault((page_no, h0), []).append(
+            {"box": box0, "png": b.getvalue(), "also": rest})
+
+
+def _place_model_pictures(keys, pages):
+    """Put the pictures the layout model found into the OCR'd lines of each book page or column, where they
+    start. OCR lines inside a picture are its labels or marks read as letters: they are left out of the text
+    and logged. Lines of real text inside the box (four or more good words) stay text. A box that is mostly
+    clear text (a block of print, or one line of big type) is not taken as a picture."""
+    found = getattr(ocr_document, "pictures", {})
+    if not found:
+        return 0
+    halves = getattr(ocr_document, "halves", {})
+    by_key = dict(zip(keys, pages))
+    extra = {}                                             # parts of a picture that crosses a column split
+    for (pg, h), pics in found.items():
+        for pic in pics:
+            for h2, box in pic["also"]:
+                extra.setdefault((pg, h2), []).append(box)
+    n = 0
+
+    def scale(key):
+        img = halves.get(key)
+        return 2 if img is not None and img.width < 1400 else 1
+
+    def real_line(L):
+        return len(L["words"]) >= 4 and st.mean(L["conf"]) >= 75 and _real_ratio(L["words"]) >= 0.7
+
+    def inside(L, box):
+        cx, cy = (L["x0"] + L["x1"]) / 2, (L["y0"] + L["y1"]) / 2
+        return box[0] <= cx <= box[2] and box[1] <= cy <= box[3]
+
+    def keep_text(L, whole_page):
+        if real_line(L):
+            return True
+        # a picture that fills most of the page is usually a cover: its clearly printed words are its title
+        return whole_page and st.mean(L["conf"]) >= 80 and _real_ratio(L["words"]) >= 0.99
+
+    def take(lines, box, whole_page=False):
+        kept, gone = [], []
+        for L in lines:
+            (gone if inside(L, box) and not keep_text(L, whole_page) else kept).append(L)
+        for L in gone:
+            DISPOSITIONS.append({"category": "OCR of a picture's labels (the picture is kept as an image)",
+                                 "text": L["text"], "page": L.get("page")})
+        return kept
+
+    for key in keys:
+        lines = by_key.get(key)
+        if lines is None:
+            continue
+        s = scale(key)
+        img = halves.get(key)
+        for pic in found.get(key, []):
+            box = tuple(v * s for v in pic["box"])
+            area = max(1, (box[2] - box[0]) * (box[3] - box[1]))
+            inner = [L for L in lines if inside(L, box)]
+            text_area = sum((L["x1"] - L["x0"]) * (L["y1"] - L["y0"]) for L in inner if real_line(L))
+            big = [L for L in inner if (L["x1"] - L["x0"]) * (L["y1"] - L["y0"]) > 0.5 * area
+                   and st.mean(L["conf"]) >= 80 and re.search(r"[A-Za-z]{2,}", L["text"])]
+            if text_area > 0.4 * area or big:
+                continue
+            pw, ph = (img.width * s, img.height * s) if img is not None else (box[2], box[3])
+            lines[:] = take(lines, box, whole_page=area >= 0.7 * pw * ph)
+            hs = [L["h"] for L in lines if L.get("h")]
+            W = lines[0]["W"] if lines else (img.width * s if img is not None else box[2])
+            H = lines[0]["H"] if lines else (img.height * s if img is not None else box[3])
+            fig = {"text": "", "words": [], "conf": [100], "x0": box[0], "x1": box[2], "y0": box[1], "y1": box[3],
+                   "h": st.median(hs) if hs else 20, "page": key[0], "half": key[1], "W": W, "H": H,
+                   "figure": pic["png"], "model_picture": True}
+            at = next((i for i, L in enumerate(lines) if L["y0"] >= box[1] and L.get("figure") is None), len(lines))
+            lines.insert(at, fig)
+            n += 1
+        for box in extra.get(key, []):
+            lines[:] = take(lines, tuple(v * s for v in box))
+    return n
+
+
 def build_document(path: str, source_name: str) -> Document:
     pages, spreads, npages = ocr_document(path)
     CORRECTIONS.clear(); DISPOSITIONS.clear()
+    nmodel = _place_model_pictures(list(getattr(ocr_document, "halves", {}).keys()), pages)
     raw_lines = [(L["page"], L["y0"], L["y1"], L["H"], L["text"]) for p in pages for L in p if L.get("text")]
     for p in pages:
         for L in p:
@@ -311,6 +417,9 @@ def build_document(path: str, source_name: str) -> Document:
             for L in p:
                 _dispose("scanner noise or handwriting read as text (not printed text)", L)
     pages = [p for p in pages if not _is_blank(p)]
+    if nmodel:
+        notes.append(f"Kept {nmodel} picture(s) found by the layout model as images (any words OCR read inside them "
+                     "were left out of the text and logged); alt text needs review.")
     nfig = _find_figures(pages, getattr(ocr_document, "halves", {}))
     if nfig:
         notes.append(f"Kept {nfig} figure(s) as images (their labels had been OCR'd as garbled text); alt text needs review.")
@@ -602,10 +711,14 @@ def _scan_cleanup(t):
 
 def _join_page_breaks(blocks):
     """A paragraph cut by a page turn: the first part has no closing punctuation (or ends in a hyphen) and the
-    next paragraph, on the following page, starts in lowercase."""
+    next paragraph, on the following page, starts in lowercase. A picture printed between the two parts (at the
+    top of the next column or page) does not stop the join: the paragraph is read whole, then the picture."""
     out = []
     for b in blocks:
-        a = out[-1] if out else None
+        j = len(out) - 1
+        while j >= 0 and out[j].kind == "figure" and len(out) - j <= 2:
+            j -= 1
+        a = out[j] if j >= 0 else None
         if a is not None and a.kind == "para" and b.kind == "para" and a.text and b.text and \
                 b.page in (a.page, a.page + 1) and re.match(r"^[\s‘'_.]*[a-z]", b.text) and \
                 (not a.text.rstrip().endswith(TERMINAL) or a.text.rstrip().endswith("-")):
@@ -757,6 +870,8 @@ def _find_figures(pages, halves):
     n = 0
 
     def noise(L):
+        if L.get("figure") is not None:
+            return False
         ws = re.findall(r"[A-Za-z]{2,}", L["text"])
         real = sum(1 for w in ws if w.lower() in _SPELL)
         return st.mean(L["conf"]) < 70 or not ws or real < 0.5 * len(ws)

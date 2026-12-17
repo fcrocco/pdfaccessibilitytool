@@ -1,0 +1,3 @@
+# Optional: the picture finder for scanned pages (pdfa11y/layout_model.py). Then run tools/get_layout_model.py.
+torch>=2.2
+transformers>=4.48
