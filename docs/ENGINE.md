@@ -160,6 +160,18 @@ The five samples pass PDF/UA-1 in veraPDF (`org.verapdf.apps:greenfield-apps` fr
 - Running heads are recognized even when the OCR misreads them ("A Mopbesrt PROPOSAL"), while a chapter title that sits lower on its opening page is kept and becomes the H1.
 - Heading candidates must look like headings (no lowercase start, not a full-width line of running text, mostly real words), so body lines aren't promoted.
 - Figures in scans are kept as cropped images (scanner edges and show-through trimmed), with their "Figure N" caption attached. Alt text comes from the sidecar (see `samples/shirky.alt.json`).
+- **Optional picture finder (`pdfa11y/layout_model.py`, off unless installed).** IBM's Docling layout model
+  ("Heron", Apache 2.0, about 170 MB) looks at each whole scanned page, before it is split into book pages or columns,
+  and marks where the pictures are: maps, photos, drawings, and charts. Each one is kept as a cropped image where it
+  starts, and a photo that crosses the column split stays whole. OCR lines inside a picture (its labels, or marks read
+  as letters) are left out of the text and logged as "OCR of a picture's labels"; lines of real text (four or more
+  good words) stay text, and so do the clearly printed words on a full-page cover. A box that is mostly clear print,
+  or one line of big type, is not taken as a picture. The model never reads or changes words. To install it: put
+  torch and transformers in the tool's Python (`pip install -r requirements-layout.txt`) and run
+  `python tools/get_layout_model.py` (saves the model in `models/docling-layout-heron`, kept out of git). Turn it off
+  with `LAYOUT_MODEL=off`, or point `LAYOUT_MODEL_DIR` elsewhere. Tests: `tests/test_layout_pictures.py`.
+  Cloud trial (4 CPUs, about 2 seconds a page): NASA booklet 23 pictures (none before), Cajunization 9 (2 before),
+  Feynman 4, and NZD charivari 2, with the same check results as before.
 - Footnotes at the foot of a page (including two-column footnotes) are lifted out of the text and collected in a Notes section at the end.
 - Paragraphs cut by a page turn are rejoined, and stray specks and footnote markers that OCR reads as punctuation (`*`, `®`, `°`, `souls.in`) are cleaned up.
 - Handwriting that OCR cannot read can be typed in through the fixes file's `__transcriptions__` list; footnote

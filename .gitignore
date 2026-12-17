@@ -14,3 +14,5 @@ node_modules/
 tools/package-lock.json
 # Mac launcher build output and the backed-up old launcher
 mac/build/
+# Optional models downloaded by tools/get_layout_model.py
+models/
