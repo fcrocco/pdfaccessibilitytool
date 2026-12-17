@@ -100,3 +100,5 @@ def test_decorative_in_other_words():
     assert parse_reply('{"alt": "Decorative zigzag divider."}', "figure")["decorative"]
     assert not parse_reply('{"alt": "Arrow bar showing the years 1400 to 1500"}', "figure")["decorative"]
     assert _plain_speech("x plus varepsilon") == "x plus epsilon"
+    assert parse_reply('{"alt": "A purple and light blue decorative horizontal divider."}', "figure")["decorative"]
+    assert not parse_reply('{"alt": "Map of the Americas with a decorative border"}', "figure")["decorative"]

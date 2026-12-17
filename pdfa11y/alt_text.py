@@ -135,14 +135,18 @@ def _plain_speech(t: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-_DECOR = re.compile(r"^(?:a |an )?decorative\b[\w\s,-]{0,60}\b(?:divider|line|rule|border|bar|ornament|flourish|"
+_DECOR = re.compile(r"^(?:a |an )?[\w\s,-]{0,40}?\bdecorative\b[\w\s,-]{0,60}\b(?:divider|line|rule|border|bar|ornament|flourish|"
                     r"separator|frame|pattern|zigzag|stripe|swirl|band|banner background)s?\.?$", re.I)
 
 
 def _says_decorative(alt: str) -> bool:
     """A short reply that names the picture as a decorative divider, border, or ornament ("Decorative divider
     line") is the model saying it is decorative in other words."""
-    return bool(_DECOR.match(alt.strip())) and len(alt.split()) <= 8
+    a = alt.strip()
+    head = a[:a.lower().find("decorative")].lower()
+    # "Map of the Americas with a decorative border" is a map: words before "decorative" may only describe it
+    return (bool(_DECOR.match(a)) and len(a.split()) <= 8
+            and not re.search(r"\b(?:with|of|showing|and its|in|on|from)\b", head))
 
 
 def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
