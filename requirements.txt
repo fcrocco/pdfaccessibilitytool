@@ -11,6 +11,8 @@ numpy>=1.26
 latex2mathml>=3.77
 beautifulsoup4>=4.12
 lxml>=5
+# document and passage languages (Apache 2.0, offline, about 300 MB); without it a small stop-word count is used
+lingua-language-detector>=2.0
 # Web app
 fastapi>=0.110
 uvicorn>=0.29

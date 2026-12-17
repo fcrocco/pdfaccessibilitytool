@@ -524,6 +524,10 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
         out.insert(0, f'<section class="fair-use-notice" data-a11y="added" aria-labelledby="notice-h">'
                       f'<h1 id="notice-h">{NOTICE_HEADING}</h1>{ps}</section>')
     body = "\n".join(_nest_headings(out))
+    # passages in another language than the document's, and runs of Chinese, Japanese, or Korean characters, get
+    # their own lang so screen readers switch voices (WCAG 3.1.2); only markup is added
+    from . import language
+    body, doc.lang_parts = language.mark_html(body, doc.lang or "en")
     if "\ue000" in body:
         # a fillable form's boxes, at the marks left next to their printed labels (once each; a copy of the text,
         # such as a Contents entry, gets no box)

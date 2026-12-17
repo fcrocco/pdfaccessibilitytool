@@ -1255,7 +1255,9 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _join_across_footnotes(blocks)
     blocks = _group_lists(blocks)
     blocks = _continue_refs(blocks)
-    blocks = _rejoin_split_words(blocks)
+    from . import language
+    doc_lang = language.main_language([b.text for b in blocks if b.kind == "para" and b.text])
+    blocks = _rejoin_split_words(blocks, doc_lang)
     blocks = _toc_headings(blocks, doc.get_toc())
     blocks = _captions(blocks)
     blocks = _label_value_groups(blocks)
@@ -1286,7 +1288,7 @@ def build_document(path: str, source_name: str) -> Document:
     first_h = next((b.text for b in blocks if b.kind == "heading"), "")
     if not title or re.search(r"[Œ�]", title) or len(title) < 4:
         title = first_h or source_name
-    _d = Document(title=_clean(title), lang="en", blocks=blocks, source_name=source_name,
+    _d = Document(title=_clean(title), lang=doc_lang, blocks=blocks, source_name=source_name,
                   source_kind="born-digital", notes=notes)
     _d.dispositions = list(DISPOSITIONS)
     _d.composite_figures = list(COMPOSITES)
@@ -2833,7 +2835,7 @@ def _continue_refs(blocks):
     return out
 
 
-def _rejoin_split_words(blocks):
+def _rejoin_split_words(blocks, doc_lang="en"):
     """Rejoin words that letter-spacing split in two ('h omepage' -> 'homepage'): only when the joined form is a
     dictionary word and one of the pieces is not."""
     from .audit import _SPELL
@@ -2852,13 +2854,22 @@ def _rejoin_split_words(blocks):
 
     def fix_html(h):
         return re.sub(r">([^<]+)<", lambda m: ">" + fix(m.group(1)) + "<", ">" + h + "<")[1:-1]
+    from . import language
+
+    def english(t):
+        # the joined form must be an English word, so only English passages are rejoined ("cita del" is not
+        # "citadel" in Spanish, nor "tous les" "tousles" in French)
+        lang = language.detect(t) if len(t or "") >= 40 else None
+        return (lang or doc_lang) == "en"
     for b in blocks:
         if b.kind in ("para", "heading") and b.text:
+            if not english(b.text):
+                continue
             b.text = fix(b.text)
             if b.html:
                 b.html = fix_html(b.html)
         elif b.kind == "list":
-            b.items = [fix_html(x) for x in b.items]
+            b.items = [fix_html(x) if english(re.sub(r"<[^>]+>", "", x)) else x for x in b.items]
     return blocks
 
 
