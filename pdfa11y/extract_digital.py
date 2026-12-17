@@ -2063,8 +2063,13 @@ def _classify_headings(blocks, body):
         t = b.text
         if len(t) > 110 or len(t) < 2 or t.endswith((".", ",", ";")) and size < body + 2:
             continue
-        if _never_heading(t) or size < body + 1.4 and any(
-                getattr(b, "rect", None) is not None and _inside(b.rect, r) for r in figs.get(b.page, ())):
+        # (small text inside a picture, such as a map's labels, is not a heading; a title at the top of a
+        # box or chart drawn as a picture is)
+        boxed_title = getattr(b, "allbold", False) and getattr(b, "nlines", 1) == 1 and len(t.split()) >= 2 \
+            and size >= 0.9 * body and t.upper() == t      # a bold capitals title of a feature box drawn as a picture
+        if _never_heading(t) or size < body + 1.4 and not boxed_title and any(
+                getattr(b, "rect", None) is not None and _inside(b.rect, r) and b.rect.y0 - r.y0 > 36
+                for r in figs.get(b.page, ())):
             continue
         nlines = getattr(b, "nlines", 1)
         caps = sum(c.isupper() for c in t if c.isalpha()) > 0.9 * max(1, sum(c.isalpha() for c in t))
@@ -2072,7 +2077,7 @@ def _classify_headings(blocks, body):
                 or (size >= body + 0.6 and nlines <= 2)
                 # (bold small print, such as a timeline's entries set line by line, is not a heading)
                 or (getattr(b, "allbold", False) and nlines == 1 and len(t) < 80 and not t.endswith(":")
-                    and size >= 0.8 * body and not t.endswith("-") and not t[:1].islower())
+                    and size >= 0.9 * body and not t.endswith("-") and not t[:1].islower())
                 or (caps and nlines == 1 and 2 <= len(t.split()) <= 9 and len(t) < 70 and not re.search(r"\d{3}", t))
                 or (nlines == 1 and len(t) < 80 and re.match(r"^\d+(\.\d+)+\.?\s+[A-Z][^.]*$", t))):
             cands.append((b, round(size * 2) / 2 + (0.25 if getattr(b, "allbold", False) else 0)))
