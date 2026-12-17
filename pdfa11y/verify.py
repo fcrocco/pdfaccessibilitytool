@@ -471,8 +471,16 @@ def _page_artifacts(lines):
     edge = lambda l: l[2] < 0.07 * l[3] or l[1] > 0.92 * l[3]
     alone = lambda i, l: not any(j != i and m[0] == l[0] and abs(m[1] - l[1]) < 3 for j, m in enumerate(lines))
     isnum = lambda t: re.fullmatch(r"(page\s*)?#+(\s*(of|/)\s*#+)?", norm(t)) is not None
+    zsets = []
     for p in pages:
         zone.update({norm(l[4]) for l in lines if l[0] == p and inz(l) and not isnum(l[4])})
+        # (footers only: a first page's journal line under a running head is the work's citation, not furniture)
+        zsets.append({norm(l[4]) for l in lines if l[0] == p and inz(l) and l[1] > 0.85 * l[3] and not isnum(l[4])})
+    # a footer carrying more on one page ("Form 1040 (2026) Created 11/17/26"): the repeated part counts there too
+    for k in [k for k in zone if len(k) >= 8]:
+        for zs in zsets:
+            if k not in zs and any(t.startswith(k + " ") for t in zs):
+                zone[k] += 1
     for p in pages:
         numy.update({round(l[1] / 4) for l in lines if l[0] == p and inz(l) and isnum(l[4])})
     eqnum = lambda k: re.fullmatch(r"\(#+(\.#+)*[a-z]?\)", k) is not None      # "(4.227)": an equation number
@@ -487,7 +495,7 @@ def _page_artifacts(lines):
         if isnum(l[4]):
             if round(l[1] / 4) in folio or (l[0] not in foliopages and edge(l) and alone(i, l)):
                 art.add(i)
-        elif norm(l[4]) in rep:
+        elif norm(l[4]) in rep or (l[1] > 0.85 * l[3] and any(len(r) >= 8 and norm(l[4]).startswith(r + " ") for r in rep)):
             art.add(i)
     return art | download_stamps(lines)
 
