@@ -159,6 +159,30 @@ def _composite_figures(page, lines, body, H):
     return regions, [L for L in lines if id(L) not in used]
 
 
+def _drop_shadows(lines, page_no):
+    """Display titles printed with a drop shadow: the same words set twice, a point or two apart, in two colours
+    (a dark copy behind a light one). The copy keeps the one on top; the shadow is recorded as layout."""
+    drop = set()
+    for i, a in enumerate(lines):
+        t = a["text"].strip()
+        if len(t) < 2 or id(a) in drop:
+            continue
+        sa = max((s_["size"] for s_ in a["spans"] if s_["text"].strip()), default=0)
+        for b in lines[i + 1:]:
+            if id(b) in drop or b["text"].strip() != t:
+                continue
+            sb = max((s_["size"] for s_ in b["spans"] if s_["text"].strip()), default=0)
+            ca = {s_.get("color") for s_ in a["spans"] if s_["text"].strip()}
+            cb = {s_.get("color") for s_ in b["spans"] if s_["text"].strip()}
+            if abs(sa - sb) < 0.1 and ca != cb and abs(a["bbox"].x0 - b["bbox"].x0) <= 0.15 * sa \
+                    and abs(a["bbox"].y0 - b["bbox"].y0) <= 0.15 * sa and (a["bbox"].x0, a["bbox"].y0) != (b["bbox"].x0, b["bbox"].y0):
+                drop.add(id(a))                          # (printed first, so it lies behind)
+                DISPOSITIONS.append({"category": "drop shadow (the same words printed again behind a title)",
+                                     "text": t, "page": page_no + 1})
+                break
+    return [L for L in lines if id(L) not in drop]
+
+
 def _drawn_diagrams(page, lines, body):
     """Slides: a diagram drawn as lines and shapes (a circuit, a sketch) with short labels set beside it
     ("1A", "5V 20mA", "i3"). The drawing pieces are grouped by nearness; a group of five or more, whose
@@ -334,6 +358,137 @@ def _unspace(t):
             # single spaces everywhere: fall back to dictionary-free join on known pattern
             return "".join(toks)
     return " ".join(w.replace(" ", "") if all(len(x) <= 1 for x in w.split(" ")) else w for w in words)
+
+
+def _tile_groups(infos):
+    """Pictures cut into tiles that sit edge to edge (textbook layouts often store one large painting as a grid
+    of slices). Returns lists of the tiles' boxes, each list one picture: three or more tiles, each touching
+    another along most of a side, and none lying on top of another."""
+    boxes = [pymupdf.Rect(i["bbox"]) for i in infos]
+    n = len(boxes)
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def abut(a, b):
+        if abs(a & b) > 0.05 * min(abs(a), abs(b)):
+            return False                                 # one lies on top of the other (a photo on a background)
+        ov_y = min(a.y1, b.y1) - max(a.y0, b.y0)
+        ov_x = min(a.x1, b.x1) - max(a.x0, b.x0)
+        side_x = (abs(a.x1 - b.x0) < 3 or abs(b.x1 - a.x0) < 3) and ov_y > 0.6 * min(a.height, b.height)
+        side_y = (abs(a.y1 - b.y0) < 3 or abs(b.y1 - a.y0) < 3) and ov_x > 0.6 * min(a.width, b.width)
+        return side_x or side_y
+    for i in range(n):
+        for j in range(i + 1, n):
+            if abut(boxes[i], boxes[j]):
+                parent[find(i)] = find(j)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(i)
+    return [g for g in groups.values() if len(g) >= 3]
+
+
+def pictures_png(page, rect, remove=(), dpi=110, images_only=False):
+    """The picture in rect as printed, without the text set over it that the copy keeps as text (a painting
+    under a paragraph): that text must not also be baked into the picture. remove: boxes of that text.
+    images_only: the pictures alone (no text, no drawn lines), to find where the pictures are."""
+    tmp = pymupdf.open()
+    tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+    tp = tmp[0]
+    if images_only:
+        tp.add_redact_annot(tp.rect)
+        tp.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
+                            graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED, text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    elif remove:
+        for r in remove:
+            tp.add_redact_annot(pymupdf.Rect(r))
+        tp.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                            text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    return tp.get_pixmap(clip=pymupdf.Rect(rect), dpi=dpi, alpha=False).tobytes("png")
+
+
+def _tiled_pictures(page, group, lines, body):
+    """A picture stored as slices often fills the whole page behind the text (a painting under the chapter
+    opener, a white page with a spearhead and a globe on it). The slices are put back together and the
+    picture is cut into the parts that show something: the plain page colour between them is left out.
+    Short labels on a part (map names, set flat or turned) become part of it; longer text stays text and is
+    left out of the picture. Returns [(part rect, boxes of text left out of it)] and the lines left."""
+    import numpy as np
+    from PIL import Image
+    import io
+    dpi = 18
+    sc = dpi / 72
+    im = np.asarray(Image.open(io.BytesIO(pictures_png(page, group, dpi=dpi, images_only=True))).convert("RGB")).astype(int)
+    q = (im // 24).reshape(-1, 3)
+    vals, counts = np.unique(q, axis=0, return_counts=True)
+    bg = vals[counts.argmax()] * 24 + 12
+    mask = np.abs(im - bg).max(axis=2) > 40
+    for _ in range(2):                                   # join pieces of one picture across thin gaps
+        m = mask.copy()
+        m[1:] |= mask[:-1]; m[:-1] |= mask[1:]; m[:, 1:] |= mask[:, :-1]; m[:, :-1] |= mask[:, 1:]
+        mask = m
+    h, w = mask.shape
+    seen = np.zeros_like(mask)
+    boxes = []
+    for y in range(h):
+        for x in range(w):
+            if mask[y, x] and not seen[y, x]:
+                stack, seen[y, x] = [(y, x)], True
+                y0 = y1 = y
+                x0 = x1 = x
+                while stack:
+                    cy, cx = stack.pop()
+                    y0, y1, x0, x1 = min(y0, cy), max(y1, cy), min(x0, cx), max(x1, cx)
+                    for ny, nx in ((cy + 1, cx), (cy - 1, cx), (cy, cx + 1), (cy, cx - 1)):
+                        if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not seen[ny, nx]:
+                            seen[ny, nx] = True
+                            stack.append((ny, nx))
+                r = pymupdf.Rect(group.x0 + x0 / sc, group.y0 + y0 / sc, group.x0 + (x1 + 1) / sc, group.y0 + (y1 + 1) / sc)
+                boxes.append(r)
+    # parts whose boxes overlap are one picture
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                if boxes[i].intersects(boxes[j]):
+                    boxes[i] |= boxes.pop(j)
+                    merged = True
+                    break
+            if merged:
+                break
+    parts = [(r & group) for r in boxes if r.width >= 30 and r.height >= 30 and abs(r) >= 0.005 * abs(group)]
+    size = lambda L: max((s_["size"] for s_ in L["spans"] if s_["text"].strip()), default=body)
+    # (a map's names: a few words in small type; a title or a list set over a painting stays text)
+    short = lambda L: 0 < len(L["text"].split()) <= 3 and not re.search(r"[.?!:;,]$", L["text"].strip()) \
+        and (size(L) < 0.9 * body or len(L["text"].strip()) <= 2)     # (or a piece of words set along a curve)
+    used, out = set(), []
+    words = page.get_text("words")
+    for r in parts:
+        r = pymupdf.Rect(r)
+        inside = [L for L in lines if r.contains(pymupdf.Point((L["bbox"].x0 + L["bbox"].x1) / 2,
+                                                             (L["bbox"].y0 + L["bbox"].y1) / 2))]
+        labels = [L for L in inside if short(L)]
+        if len(labels) > 25:                             # (a list or a table, not a map's names)
+            labels = []
+        for L in labels:
+            r |= L["bbox"]                               # (a label reaching past the picture's edge is kept whole)
+        keep_text = [L for L in lines if r.intersects(L["bbox"]) and L not in labels]
+        remove = [tuple(L["bbox"]) for L in keep_text]
+        for L in labels:
+            used.add(id(L))
+        cut = [w_[4] for w_ in words if r.contains(pymupdf.Point((w_[0] + w_[2]) / 2, (w_[1] + w_[3]) / 2))
+               and not any(pymupdf.Rect(L["bbox"]).contains(pymupdf.Point((w_[0] + w_[2]) / 2, (w_[1] + w_[3]) / 2))
+                           for L in keep_text)]
+        if cut:
+            DISPOSITIONS.append({"category": "text inside a figure (part of the picture)", "text": " ".join(cut),
+                                 "page": page.number + 1})
+        out.append((r, remove))
+    return out, [L for L in lines if id(L) not in used]
 
 
 def _render_clip(page, rect, dpi=110):
@@ -601,6 +756,7 @@ def build_document(path: str, source_name: str) -> Document:
 
         # a figure built from several pictures, drawn lines, and small printed labels (panels, colour bars, axis
         # ticks): the whole figure above its caption becomes one picture, its labels part of it
+        lines = _drop_shadows(lines, pno)
         fig_regions, lines = _composite_figures(page, lines, body, H)
         drawn_regions, lines = _drawn_diagrams(page, lines, body)
         fig_regions += drawn_regions
@@ -677,8 +833,30 @@ def build_document(path: str, source_name: str) -> Document:
         lines = _merge_baseline_fragments(lines, table_rects, Wp, margin_mode, small_imgs, cuts)
 
         # images
-        for info in page.get_image_info(xrefs=True):
+        infos = page.get_image_info(xrefs=True)
+        tiled = set()
+        for g in _tile_groups(infos):
+            r = pymupdf.Rect()
+            for k in g:
+                r |= pymupdf.Rect(infos[k]["bbox"])
+            r &= page.rect
+            if r.is_empty or any(abs(r & tr) > 0.5 * abs(r) for tr in table_rects):
+                continue
+            tiled.update(g)
+            parts, lines = _tiled_pictures(page, r, lines, body)
+            for pr, remove in parts:
+                items.append(Item("figure", pr, pno, {"png": pictures_png(page, pr, remove, dpi=110)}))
+                counters["tiled_pictures"] += 1
+            COMPOSITES.append((pno + 1, tuple(r), "tiles", tuple((tuple(pr), tuple(rm)) for pr, rm in parts)))
+        placed = []
+        for k_, info in enumerate(infos):
+            if k_ in tiled:
+                continue                                 # a slice of a picture already put back together
             r = pymupdf.Rect(info["bbox"]) & page.rect
+            if any(abs(r.x0 - q.x0) < 1 and abs(r.y0 - q.y0) < 1 and abs(r.x1 - q.x1) < 1 and abs(r.y1 - q.y1) < 1
+                   for q in placed):
+                continue                                 # placed twice at the same spot: the page shows it once
+            placed.append(r)
             if r.is_empty or r.width < 3 or r.height < 3:
                 continue
             if any(abs(r & tr) > 0.5 * abs(r) for tr in table_rects):

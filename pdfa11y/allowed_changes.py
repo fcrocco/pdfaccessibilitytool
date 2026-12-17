@@ -68,6 +68,7 @@ LAYOUT_DISPOSITIONS = {
     "scanner specks in the notes",
     "OCR of a picture's labels (the picture is kept as an image)",
     "text inside a figure (part of the picture)",
+    "drop shadow (the same words printed again behind a title)",
 }
 SCAN_CORRECTIONS = {
     "OCR cleanup (specks, look-alike characters)",

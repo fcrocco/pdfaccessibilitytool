@@ -858,6 +858,7 @@ IMAGE_ALLOWED = {
     "scan": "Scanned page image, replaced by its text",
     "tiny": "Picture too small to see (under 3 points)",
     "composite": "Part of a figure kept whole as one picture (panels, colour bars, and labels together)",
+    "tiles": "Slice of a picture stored in pieces, put back together (plain page colour between pictures left out)",
 }
 _MEAN = 4.0          # exact size: average gray-level difference (0-255) allowed between the original and the copy
 _SPOTS = 0.001       # exact size: share of pixels allowed to differ strongly (anti-aliasing at edges)
@@ -985,14 +986,34 @@ def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = Fals
             kept += 1
             continue
         # a panel of a figure the copy keeps whole: the whole figure, cut from the original, must be in both copies
-        box = next((pymupdf.Rect(b) for pg, b in composites if pg == page.number + 1 and
-                    abs(r & pymupdf.Rect(b)) > 0.9 * abs(r)), None)
-        if box is not None:
+        hit = next(((pymupdf.Rect(c[1]), c[2:]) for c in composites if c[0] == page.number + 1 and
+                    abs(r & pymupdf.Rect(c[1])) > 0.9 * abs(r)), None)
+        box, kind = hit if hit else (None, ())
+        if box is not None and kind and kind[0] == "tiles":
+            # a slice of a picture put back together and cut into the parts that show something: every part,
+            # as the copy keeps it, must be in both copies (the plain page colour between parts is left out)
+            ck = ("tiles", page.number, tuple(box))
+            if ck not in seen:
+                from .extract_digital import pictures_png
+                ok = True
+                for pr, remove in kind[1]:
+                    renders = {}
+                    for dpi in _DPIS:
+                        im = Image.open(io.BytesIO(pictures_png(page, pr, remove, dpi=dpi))).convert("RGB")
+                        renders[im.size] = im
+                    ar = pymupdf.Rect(pr).width / pymupdf.Rect(pr).height
+                    ok = ok and _match(renders, ar, html_pool)[0] and _match(renders, ar, pdf_pool)[0]
+                seen[ck] = (ok, ok)
+            if all(seen[ck]):
+                allowed[IMAGE_ALLOWED["tiles"]] += 1
+                continue
+        elif box is not None:
             ck = ("composite", page.number, tuple(box))
             if ck not in seen:
                 renders = {}
                 for dpi in _DPIS:
-                    im = Image.open(io.BytesIO(page.get_pixmap(clip=box, dpi=dpi, alpha=False).tobytes("png"))).convert("RGB")
+                    png = page.get_pixmap(clip=box, dpi=dpi, alpha=False).tobytes("png")
+                    im = Image.open(io.BytesIO(png)).convert("RGB")
                     renders[im.size] = im
                 ar = box.width / box.height
                 seen[ck] = (_match(renders, ar, html_pool)[0], _match(renders, ar, pdf_pool)[0])
