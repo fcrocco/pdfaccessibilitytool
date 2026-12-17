@@ -270,7 +270,7 @@ def _is_rule(png: bytes) -> bool:
 
 def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None, kinds: dict | None = None,
             provider=None, ai_log: list | None = None, reuse: dict | None = None, icon_text: dict | None = None,
-            doc_codes: str = ""):
+            doc_codes: str = "", pages: dict | None = None):
     """images: key -> png bytes. Returns key -> {"alt", "decorative", "source", "needs_review"}.
 
     provider: an object from pdfa11y.providers (or None for no AI). Every request sent to it is
@@ -352,7 +352,7 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                 if ai_log is not None:
                     ai_log[-1]["error"] = str(e)[:300]
         out[key] = {"alt": "", "decorative": False, "source": "missing", "needs_review": True}
-    _same_kind_icons(out, images, kinds, ai_log)
+    _same_kind_icons(out, images, kinds, ai_log, pages)
     return out
 
 
@@ -374,15 +374,21 @@ def _two_tone(png: bytes) -> bool:
 _ICON_ALT = re.compile(r"(?i)\b(?:icon|symbol|emblem|logo)\b")
 
 
-def _same_kind_icons(out, images, kinds, ai_log=None):
+def _same_kind_icons(out, images, kinds, ai_log=None, pages=None):
     """A set of the same kind of icon (4 or more black symbols, each drafted by the AI as decorative or as a short
     "Sword and axe icon behind a shield"), such as one symbol beside each class in a game guide, is treated alike: when at least half were
-    judged decorative, all are, so a screen reader doesn't skip some and announce others. A person still checks each."""
+    judged decorative, or when there is one on each of 4 or more pages, all are, so a screen reader doesn't skip some and announce others. A person still checks each."""
     group = [k for k, e in out.items() if e.get("source") == "ai-draft" and kinds.get(k) not in ("icon", "equation")
              and (e.get("decorative") or (_ICON_ALT.search(e.get("alt") or "") and len((e.get("alt") or "").split()) <= 10
                                           and not e.get("description")))
              and _two_tone(images.get(k) or b"")]
-    if len(group) < 4 or sum(bool(out[k].get("decorative")) for k in group) * 2 < len(group):
+    if len(group) < 4:
+        return
+    pg = [(pages or {}).get(k) for k in group]
+    # one such symbol on each of 4 or more pages (a symbol beside each class or chapter): a recurring page
+    # ornament, decorative whatever each draft said; otherwise the majority of the drafts decides
+    one_per_page = None not in pg and len(set(pg)) == len(pg) >= 4
+    if not one_per_page and sum(bool(out[k].get("decorative")) for k in group) * 2 < len(group):
         return
     for k in group:
         if not out[k].get("decorative"):
