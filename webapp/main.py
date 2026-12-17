@@ -506,6 +506,13 @@ async def review_save(request: Request, job_id: str):
         elif a and not b:
             errors.append((f"extra_to_{j}", f"Correction row {j + 1}: type what “{a}” should be, or clear the row."))
     review["fixes"] = fixes
+    # numbers in scanned tables: what is printed, for each one the reviewer found misread
+    table_fixes = {}
+    for j in range(int(form.get("table_count", 0) or 0)):
+        k, v = str(form.get(f"table_key_{j}", "")), " ".join(str(form.get(f"table_fix_{j}", "")).split())
+        if k and v:
+            table_fixes[k] = v
+    review["table_fixes"] = table_fixes
     # automatic look-alike corrections the reviewer undid ("keep as OCR read")
     keep = {}
     for j in range(int(form.get("auto_count", 0) or 0)):

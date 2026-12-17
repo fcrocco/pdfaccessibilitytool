@@ -1,3 +1,7 @@
-# Optional: the picture finder for scanned pages (pdfa11y/layout_model.py). Then run tools/get_layout_model.py.
+# Optional: the picture finder and table reader for scanned pages (pdfa11y/layout_model.py).
+# Then run tools/get_layout_model.py to download the models.
 torch>=2.2
 transformers>=4.48
+# the table reader (TableFormer): IBM's MIT-licensed model code, and OpenCV, which it uses for images
+docling-ibm-models>=3.4
+opencv-python-headless>=4.8
