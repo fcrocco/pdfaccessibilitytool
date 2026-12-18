@@ -18,7 +18,7 @@ import pytesseract
 from PIL import Image, ImageOps, ImageFilter
 
 from .model import Block, Document
-from . import layout_model
+from . import language, layout_model
 
 # Pages are OCR'd in parallel processes; letting each Tesseract also start its own threads oversubscribes the
 # CPU and can make a page take many minutes instead of seconds.
@@ -154,10 +154,11 @@ def _prep(img: Image.Image) -> Image.Image:
 
 
 def _ocr_half(args):
-    png, src_page, half = args
+    png, src_page, half = args[:3]
+    lang = args[3] if len(args) > 3 else "eng"
     img = Image.open(io.BytesIO(png))
     img = _prep(img)
-    d = pytesseract.image_to_data(img, lang="eng", config="--psm 4 --oem 1",
+    d = pytesseract.image_to_data(img, lang=lang, config="--psm 4 --oem 1",
                                   output_type=pytesseract.Output.DICT)
     lines = {}
     for k in range(len(d["text"])):
@@ -280,8 +281,57 @@ def ocr_document(path: str, workers: int = 4):
             jobs.append((b.getvalue(), i + 1, hidx))
     with ProcessPoolExecutor(workers) as ex:
         pages = list(ex.map(_ocr_half, jobs))
+        pages = _ocr_languages(jobs, pages, ex)
     ocr_document.rotated = rotated
     return pages, spreads, len(doc)
+
+
+def _ocr_languages(jobs, pages, ex):
+    """A first English reading shows which languages the scan is in. Book pages or columns with passages in
+    another language are read again with that language's OCR pack as well ("eng+fra"), when it is installed:
+    English-only OCR reads "français" as "frangais". The document's main language goes first."""
+    ocr_document.lang = "en"
+    ocr_document.ocr_langs = []
+    ocr_document.ocr_packs = ""
+    ocr_document.reread = 0
+    try:
+        have = set(pytesseract.get_languages(config=""))
+    except Exception:
+        have = {"eng"}
+    chunks = []                                           # (job index, text of about six lines)
+    for k, lines in enumerate(pages):
+        texts = [L["text"] for L in lines if not L.get("noise")]
+        for i in range(0, len(texts), 6):
+            chunks.append((k, " ".join(texts[i:i + 6])))
+    found = [(k, language.detect(t)) for k, t in chunks]
+    sizes = {}
+    for (k, t), (_, lang) in zip(chunks, found):
+        if lang:
+            sizes[lang] = sizes.get(lang, 0) + len(t)
+    main = max(sizes, key=sizes.get) if sizes else "en"
+    ocr_document.lang = main
+    redo = {}
+    for k, lang in found:
+        if lang:
+            redo.setdefault(k, set()).add(lang)
+    packs = {}
+    for k, langs in redo.items():
+        order = [main] + sorted(langs - {main}) + (["en"] if "en" not in langs | {main} else [])
+        names = [language.TESSERACT.get(c) for c in order]
+        names = list(dict.fromkeys(n for n in names if n and n in have))
+        if names and names != ["eng"]:
+            packs[k] = "+".join(names[:3])
+    if not packs:
+        return pages
+    ks = sorted(packs)
+    again = list(ex.map(_ocr_half, [tuple(jobs[k]) + (packs[k],) for k in ks]))
+    pages = list(pages)
+    for k, lines in zip(ks, again):
+        pages[k] = lines
+    ocr_document.ocr_langs = sorted({c for k in ks for c in packs[k].split("+")})
+    ocr_document.ocr_packs = max(packs.values(), key=lambda v: (list(packs.values()).count(v), len(v)))
+    ocr_document.reread = len(ks)
+    return pages
 
 
 def _is_blank(lines):
@@ -450,7 +500,8 @@ def _table_ocr(tb, s, like):
     crop = Image.open(io.BytesIO(tb["png"]))
     sc = 2 if crop.width < 1400 else 1                    # _prep upscales narrow images
     out = []
-    for L in _ocr_half((tb["png"], like["page"], 0)):
+    packs = getattr(ocr_document, "ocr_packs", "") or "eng"
+    for L in _ocr_half((tb["png"], like["page"], 0, packs)):
         T = dict(L)
         T["x0"], T["x1"] = (L["x0"] / sc + tb["box"][0]) * s, (L["x1"] / sc + tb["box"][0]) * s
         T["y0"], T["y1"] = (L["y0"] / sc + tb["box"][1]) * s, (L["y1"] / sc + tb["box"][1]) * s
@@ -649,6 +700,11 @@ def build_document(path: str, source_name: str) -> Document:
     notes = []
     if getattr(ocr_document, "rotated", 0):
         notes.append(f"Turned {ocr_document.rotated} sideways-scanned pages upright before OCR.")
+    if getattr(ocr_document, "reread", 0):
+        names = [language.NAMES.get(c, c) for c, t in language.TESSERACT.items()
+                 if t in ocr_document.ocr_langs and t != "eng"] or ["English"]
+        notes.append(f"Read {ocr_document.reread} page part(s) again with text recognition for {_and(names)}, "
+                     f"because they have passages in {_and(names)}.")
     if getattr(ocr_document, "deskewed", 0):
         notes.append(f"Straightened {ocr_document.deskewed} tilted page images before OCR.")
     if spreads:
@@ -886,6 +942,8 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _title_page(blocks)
     fixes = []
     for b in blocks:
+        if not _english(b.text):
+            continue                                  # look-alike rules use an English dictionary
         c = _ocr_correct(b.text, fixes)
         _log_change("OCR correction (look-alike characters)", b.text, c)
         b.text = c
@@ -915,7 +973,7 @@ def build_document(path: str, source_name: str) -> Document:
     elif l2:
         main = max(l2, key=lambda b: vols.get(id(b), 0))
         title = f"{main.text} — {hh[0].text}" if hh[0].level == 1 and hh[0] is not main else main.text
-    doc = Document(title=title, lang="en", blocks=blocks, source_name=source_name, source_kind="scanned", notes=notes)
+    doc = Document(title=title, lang=getattr(ocr_document, "lang", "en") or "en", blocks=blocks, source_name=source_name, source_kind="scanned", notes=notes)
     doc.low_conf_words = low_conf
     doc.raw_lines = raw_lines
     doc.dispositions = list(DISPOSITIONS)
@@ -927,6 +985,17 @@ def build_document(path: str, source_name: str) -> Document:
 
 _FUNC = {"a", "an", "and", "the", "of", "to", "in", "on", "for", "with", "but", "or", "as", "at", "by", "was",
          "is", "are", "be", "that", "which", "their", "his", "her", "its", "from", "into", "than", "then"}
+
+
+def _and(xs):
+    xs = list(xs)
+    return xs[0] if len(xs) == 1 else " and ".join(xs) if len(xs) == 2 else ", ".join(xs[:-1]) + ", and " + xs[-1]
+
+
+def _english(text):
+    """Is this passage in English? The OCR fixes that use an English dictionary are only for English text."""
+    lang = language.detect(text or "") if len(text or "") >= 40 else None
+    return (lang or getattr(ocr_document, "lang", "en") or "en") == "en"
 
 
 def _scan_cleanup(t):

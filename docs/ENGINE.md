@@ -153,6 +153,31 @@ after the PDF is written (no text or page content changes):
 The five samples pass PDF/UA-1 in veraPDF (`org.verapdf.apps:greenfield-apps` from Maven Central,
 `java -cp greenfield-apps-<v>.jar org.verapdf.apps.GreenfieldCliWrapper -f ua1 out.pdf`).
 
+## Languages (`pdfa11y/language.py`)
+
+- **Document language.** The main language of the text (by characters) sets `<html lang>` and the PDF's /Lang
+  (WCAG 3.1.1). Detector: Lingua (`lingua-language-detector`, Apache 2.0, offline), limited to 20 common languages
+  (`language.CODES`) so odd text isn't named a rare language. Without Lingua, `audit.guess_language` (stop words
+  for English, French, German, and Spanish) is used.
+- **Passages in another language** (paragraphs, headings, list items, table cells, captions of 40 or more letters
+  that the detector is sure of) get their own `lang` (WCAG 3.1.2). Runs of Chinese, Japanese, or Korean characters
+  inside other text get `<span lang="zh|ja|ko">` by their script. Pinyin's tone marks look Vietnamese to the
+  detector, so "vi" is ignored in a document with Chinese characters. Only markup is added; the note in "Changes
+  Made" counts the passages.
+- **Scans: OCR in the right language.** The first OCR pass is English. Chunks of about six lines are checked for
+  their language; book pages or columns with passages in another language are read again with that language's
+  Tesseract pack as well (main language first, e.g. `eng+fra`), when the pack is installed
+  (`tesseract --list-langs`; on the Mac, Homebrew `tesseract-lang` has them all). English-only OCR reads
+  "français" as "frangais" and "croit" as "croft". Scanned tables read across two columns use the same packs.
+- **English-only fixes stay in English text.** The OCR look-alike corrections (scans) and the rejoining of words
+  split by letter-spacing (typed PDFs) use an English dictionary, so they run only on passages in English
+  (Spanish "cita del" had become "citadel", French "tous les" "tousles").
+- **Checks.** Chinese, Japanese, and Korean characters are one token each in `verify.tokens`: there are no spaces
+  between words, and the HTML and the PDF break lines in different places. A lone "o" printed as Word's
+  second-level bullet counts as a bullet when the copy has the list item.
+- **Fonts.** WeasyPrint needs fonts for each script in the PDF. Install the Noto fonts on the Mac (Chinese,
+  Japanese, Korean, Arabic, Hebrew, Devanagari, Cyrillic, and Greek) so every language prints.
+
 ## Scanned-page handling (added with the Shirky and Swift samples)
 
 - Pages scanned sideways are turned upright (the rotation whose OCR reads as real words wins), and tilted photocopies are straightened before OCR.

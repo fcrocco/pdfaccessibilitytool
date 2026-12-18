@@ -19,6 +19,10 @@ CSS = """
 html { font-size: 100%; }
 body { margin: 0; color: var(--ink); background: #fff; font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
        line-height: 1.55; }
+/* Chinese, Japanese, and Korean drawn with their own forms of the shared characters */
+:lang(zh) { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif; }
+:lang(ja) { font-family: "Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic", sans-serif; }
+:lang(ko) { font-family: "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
 main { max-width: 50rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; position: relative; }
 h1 { font-size: 1.9rem; line-height: 1.2; margin: 0.5rem 0 1rem; }
 h2 { font-size: 1.4rem; margin: 2rem 0 0.6rem; padding-top: .4rem; border-top: 1px solid var(--rule); }
@@ -524,6 +528,10 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
         out.insert(0, f'<section class="fair-use-notice" data-a11y="added" aria-labelledby="notice-h">'
                       f'<h1 id="notice-h">{NOTICE_HEADING}</h1>{ps}</section>')
     body = "\n".join(_nest_headings(out))
+    # passages in another language than the document's, and runs of Chinese, Japanese, or Korean characters, get
+    # their own lang so screen readers switch voices (WCAG 3.1.2); only markup is added
+    from . import language
+    body, doc.lang_parts = language.mark_html(body, doc.lang or "en")
     if "\ue000" in body:
         # a fillable form's boxes, at the marks left next to their printed labels (once each; a copy of the text,
         # such as a Contents entry, gets no box)

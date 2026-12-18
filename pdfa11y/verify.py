@@ -351,7 +351,10 @@ def lms_checks(html_str: str) -> list:
 # changes that accessibility requires. Additions are marked in the HTML (data-a11y="added"); text that
 # had to be replaced keeps its original in data-a11y-original. Everything else must match the original.
 # ---------------------------------------------------------------------------------------------
-TOKEN_RE = re.compile(r"\w+|[^\w\s]", re.U)
+# Chinese, Japanese, and Korean characters are one token each: the text has no spaces between words, so a line
+# may break after any character, and the HTML and the PDF break their lines in different places
+_CJK = "\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af"
+TOKEN_RE = re.compile(rf"[{_CJK}]|[^\W{_CJK}]+|[^\w\s]", re.U)
 BULLETS = "•▪●◦‣∙■□➢✓✔❖►–-*"
 
 
@@ -682,6 +685,14 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
     art = _page_artifacts(original_lines)
     art -= set(attribution_notices(original_lines, art))     # a copyright notice is content, once
     kept, stars = [], []
+    # "o" printed as a sub-bullet (Word's second-level bullet in Courier): a bullet only where the copy has a list
+    # item starting with the words after it
+    from bs4 import BeautifulSoup as _BS
+    _li_starts = set()
+    for h_ in (html_str if isinstance(html_str, list) else [html_str]):
+        if h_ and "<li" in h_:
+            for li in _BS(h_, "lxml").find_all("li"):
+                _li_starts.add(re.sub(r"\s+", "", li.get_text(""))[:12])
     for i, l in enumerate(original_lines):
         t = l[4]
         if i in art:
@@ -694,6 +705,9 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         if t2 != t:
             cats["dot leaders (layout)"] += 1
         t3 = re.sub(r"^\s*[" + re.escape(BULLETS) + r"]\s+", "", t2)    # bullets -> <ul>
+        m_o = re.match(r"^\s*o\s+(\S.*)", t2)
+        if t3 == t2 and m_o and re.sub(r"\s+", "", m_o.group(1))[:12] in _li_starts:
+            t3 = m_o.group(1)
         if t3 != t2 and t2.lstrip().startswith("*"):
             stars.append(len(kept))                                     # "* Corresponding author": a note mark,
             t3 = t2                                                     # a bullet only if the copy made a list
