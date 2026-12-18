@@ -965,7 +965,10 @@ def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
     allowing only for marks a PDF draws as lines or pictures instead of storing them as characters: over- and
     underlines, wide hats and tildes, big operators (∑, ∫), and stretched brackets and braces (which the page
     may store as pieces, or not at all). Every other printed character must be in the formula, and nothing else."""
-    shown_t = _dots("".join(mathml_chars(mathml)[0][0])).replace("◻", "□")
+    try:
+        shown_t = _dots("".join(mathml_chars(mathml)[0][0])).replace("◻", "□")
+    except Exception:                                  # noqa: BLE001  MathML the parser refuses never matches
+        return False
     printed_t = _dots("".join(fold(ch) for ch in printed_text)).replace("◻", "□")
     printed_t = _drawn_arrows(latex, printed_t)
     if not re.search(r"\\(square|Box)(?![a-zA-Z])", latex):

@@ -652,3 +652,19 @@ def test_rules_names_and_one_step_repairs():
     assert "\\hat{x}+y" in fm.candidates("\\bar{x}+y", "x‾+y", "x^+y")
     assert "a+\\beta " in fm.candidates("a+b", "a+b", "a+β")
     assert fm.candidates("a+b", "a+b", "a+b") == []
+
+
+def test_control_codes_from_drawn_pieces_never_break_the_reading():
+    from pdfa11y.math_rules import _token
+    assert _token("\x13") == "" and _token("x") == "x"
+    # MathML the parser refuses (a control code inside) is simply not a match
+    assert mr.display_matches("x", "<math><mi>x\x13</mi></math>", "x") is False
+
+
+def test_apple_chip_copy_found_by_its_path(monkeypatch):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+    from read_formulas import use_mlx
+    monkeypatch.delenv("MATH_MODEL_BACKEND", raising=False)
+    assert use_mlx("/hub/models--ibm-granite--granite-docling-258M-mlx/snapshots/0a1b2c")
+    monkeypatch.setenv("MATH_MODEL_BACKEND", "torch")
+    assert not use_mlx("/x/granite-docling-258M-mlx")

@@ -127,6 +127,8 @@ def _trim(st: Stream, a: int, b: int) -> tuple[int, int]:
 def _token(raw: str) -> str:
     if raw in SPECIAL:
         return r"\setminus " if raw == "\\" else SPECIAL[raw]
+    if unicodedata.category(raw) in ("Cc", "Cf"):
+        return ""                       # control codes from a math font's drawn pieces: not characters
     t = unicodedata.normalize("NFKC", raw)
     if t == "−":
         return "-"
@@ -208,8 +210,8 @@ def _display_html(page, rect) -> str | None:
                     mid = ((cb.x0 + cb.x1) / 2, (cb.y0 + cb.y1) / 2)
                     if c["c"].strip() and R.contains(pymupdf.Point(*mid)):
                         chars.append((cb.x0, cb.x1, c["origin"][1], sp["size"], c["c"], bool(sp["flags"] & 2)))
-    if not chars:
-        return None
+    if not chars or any(unicodedata.category(c[4][:1] or " ") in ("Cc", "Cf") for c in chars):
+        return None                       # pieces drawn with control codes (tall brackets): left to a model
     sizes = {}
     for c in chars:
         sizes[round(c[3], 1)] = sizes.get(round(c[3], 1), 0) + 1

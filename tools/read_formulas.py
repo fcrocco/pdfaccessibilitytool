@@ -10,8 +10,8 @@ Models (both free for any use, from IBM):
                through mlx-vlm is about 4x faster than the regular copy and reads the same.
   codeformula  CodeFormulaV2 (CDLA-Permissive 2.0), the second reader for what Granite misread.
 
-The backend follows the model folder: a folder with "mlx" in its name runs on mlx-vlm, any other on
-transformers (Apple GPU when there is one, else the CPU). This script runs in whichever Python has those
+The backend follows the model: a path with "mlx" in it (or MATH_MODEL_BACKEND=mlx, or a Python with mlx-vlm and
+no torch) runs on mlx-vlm, any other on transformers (Apple GPU when there is one, else the CPU). This script runs in whichever Python has those
 packages (MATH_MODEL_PYTHON), so the tool's own setup needs neither."""
 import argparse
 import json
@@ -67,6 +67,18 @@ def torch_reader(path, prompt_text, split):
     return read
 
 
+def use_mlx(path: str) -> bool:
+    """The Apple-chip copy: MATH_MODEL_BACKEND=mlx, "mlx" anywhere in the model's path (a Hugging Face cache
+    folder is named by a hash, its parent by the model), or a Python that has mlx-vlm but no torch."""
+    want = os.environ.get("MATH_MODEL_BACKEND", "").strip().lower()
+    if want in ("mlx", "torch"):
+        return want == "mlx"
+    if "mlx" in os.path.abspath(path).lower():
+        return True
+    import importlib.util
+    return importlib.util.find_spec("torch") is None and importlib.util.find_spec("mlx_vlm") is not None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", choices=sorted(PROMPTS), required=True)
@@ -74,7 +86,7 @@ def main():
     a = ap.parse_args()
     items = json.load(sys.stdin)
     t0 = time.time()
-    if "mlx" in os.path.basename(a.path.rstrip("/")).lower():
+    if use_mlx(a.path):
         read = mlx_reader(a.path, PROMPTS[a.model])
     else:
         read = torch_reader(a.path, PROMPTS[a.model], a.model == "granite")
