@@ -14,7 +14,8 @@ are sent to a model, so pages arXiv or the rules covered cost nothing.
 Settings (environment):
   MATH_READER=free           read formulas this way (the admin's "free models" choice)
   MATH_MODEL_PYTHON          the Python that has the model packages (mlx-vlm, or torch + transformers);
-                             default: the tool's own
+                             default: the tool's own. MATH_MODEL_PYTHON_GRANITE / _CODEFORMULA set one per model
+                             (on the owner's Mac Granite runs on mlx-vlm, CodeFormula on the tool's torch)
   MATH_MODEL_GRANITE         Granite's folder (an "...-mlx" folder runs on mlx-vlm)
   MATH_MODEL_CODEFORMULA     CodeFormula's folder (optional: without it there is no second reader)
   MATH_MODEL_DPI             picture resolution for the model (default 200)
@@ -70,7 +71,9 @@ def crops(src: str, blocks: list, folder: str) -> list[dict]:
 def run_model(name: str, items: list[dict], log: list) -> dict:
     """LaTeX for each picture from one model, in its own Python (tools/read_formulas.py)."""
     env_name = dict((n, e) for n, _, e in READERS)[name]
-    cmd = [os.environ.get("MATH_MODEL_PYTHON", "").strip() or sys.executable, SCRIPT, "--model", name,
+    python = (os.environ.get(f"MATH_MODEL_PYTHON_{name.upper()}", "").strip()
+              or os.environ.get("MATH_MODEL_PYTHON", "").strip() or sys.executable)
+    cmd = [python, SCRIPT, "--model", name,
            "--path", os.environ[env_name].strip()]
     t0 = time.time()
     # the tool limits OCR to one thread (OMP_THREAD_LIMIT=1); the model needs all of them
