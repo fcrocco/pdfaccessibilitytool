@@ -347,6 +347,11 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             if not refs and not b.ordered and all(re.match(r"\s*\d{1,2}\.\s", it) for it in b.items):
                 cls = ' class="notes"'                    # numbered notes carry their own numbers
             st_attr = f' start="{start}"' if tag == "ol" and start > 1 else ""
+            if tag == "ol" and not refs and all(re.fullmatch(r"<li>\s*</li>", x) for x in items):
+                # numbers with no item words ("section" / "3." at a line break): not a list, the text as printed
+                out.append("<p>" + " ".join(html.escape(it) if doc.source_kind == "scanned" else inline(it)
+                                            for it in b.items) + "</p>")
+                continue
             out.append(f"<{tag}{cls}{st_attr}>" + "".join(items) + f"</{tag}>")
         elif k == "dl":
             parts = []
