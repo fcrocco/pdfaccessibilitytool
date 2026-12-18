@@ -1208,3 +1208,21 @@ def test_symbol_font_bracket_pieces_become_unicode():
     from pdfa11y.symbols import fix_text
     assert fix_text("CMSY10", " 1 0 ") == "⎡ 1 0 ⎤"
     assert fix_text("Times", "") == "⎣⎦⎜"
+
+
+def test_scan_not_headings_chart_labels_and_sentence_starts():
+    from pdfa11y.extract_scan import _not_headings
+    from pdfa11y.model import Block
+    blocks = [Block("heading", text="Space Physics", page=1),
+              Block("para", text="Probes and satellites", page=2),
+              Block("heading", text="No measurements", page=2),
+              Block("para", text="-10 -5", page=2),
+              Block("heading", text="Scientists want to know what the unadulterated", page=3),
+              Block("para", text="primary cosmic ray flux looks like.", page=3),
+              Block("heading", text="Cosmic Rays", page=3)]
+    out = _not_headings(blocks)
+    assert [(b.kind, b.text) for b in out] == [
+        ("heading", "Space Physics"), ("para", "Probes and satellites"), ("para", "No measurements"),
+        ("para", "-10 -5"),
+        ("para", "Scientists want to know what the unadulterated primary cosmic ray flux looks like."),
+        ("heading", "Cosmic Rays")]
