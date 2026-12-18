@@ -43,6 +43,14 @@ def page_image(doc, i) -> Image.Image:
 
 
 def find_gutter(img: Image.Image, columns: bool = False):
+    g = _find_gutter(img, columns)
+    if g is None and columns:
+        # a picture across the top of the page: the columns of text below it show the gap
+        g = _find_gutter(img, columns, rows=(0.5, 0.88))
+    return g
+
+
+def _find_gutter(img: Image.Image, columns: bool = False, rows=(0.12, 0.88)):
     """Return x of the gutter if the image is a two-page spread (wider than tall: two pages side by side), else
     None. columns=True: the same search on an upright page finds the gap between its two text columns."""
     if (img.width < 1.15 * img.height) != columns:
@@ -50,9 +58,18 @@ def find_gutter(img: Image.Image, columns: bool = False):
     small = ImageOps.autocontrast(img.resize((img.width // 4, img.height // 4)), cutoff=2)
     a = np.asarray(small, dtype=np.uint8)
     h, w = a.shape
-    band = a[int(h * 0.12):int(h * 0.88)]
-    ink = (band < 150).mean(axis=0)               # dark-pixel share per column
+    band = a[int(h * rows[0]):int(h * rows[1])]
     lo, hi = int(w * 0.33), int(w * 0.67)
+    narrowed = rows != (0.12, 0.88)
+    if columns and not narrowed:
+        # a picture set across both columns (a photo at the foot of the page) fills the gap between them: look for
+        # the gap only in the rows of text, leaving out rows where the middle of the page is mostly ink
+        mid = (band[:, lo:hi] < 150).mean(axis=1)
+        text_rows = mid < 0.35
+        if text_rows.sum() >= 0.4 * len(mid) and (~text_rows).sum() > 0.08 * len(mid):
+            band = band[text_rows]
+            narrowed = True
+    ink = (band < 150).mean(axis=0)               # dark-pixel share per column
     quiet = ink[lo:hi] < max(0.012, 0.4 * float(np.median(ink[lo:hi])))
     best, cur, start, bstart = 0, 0, 0, 0
     gap = 0
@@ -73,6 +90,8 @@ def find_gutter(img: Image.Image, columns: bool = False):
     left, right = ink[: lo + bstart].mean(), ink[lo + bstart + best:].mean()
     if left < 0.01 and right < 0.01:
         return None
+    if narrowed and (min(left, right) < 0.008 or best > 0.12 * w):
+        return None              # the lower part: two real columns of text with a narrow gap, not one column
     return (lo + bstart + best // 2) * 4
 
 
@@ -919,6 +938,7 @@ def build_document(path: str, source_name: str) -> Document:
             b.text = c
     blocks = _drop_caps(blocks)
     blocks = _merge_heading_leadins(blocks)
+    blocks = _join_title_lines(blocks)
     blocks = _title_page(blocks)
     fixes = []
     for b in blocks:
@@ -1453,12 +1473,43 @@ def _fit_edge(lines, key, body_h):
     return lambda y, a=a, b=b: a * y + b
 
 
+_TITLE_LEADS = {"the", "a", "an", "of", "to", "in", "on", "for", "and", "at", "from", "with", "by", "beyond", "into"}
+
+
+def _join_title_lines(blocks):
+    """A title set on stacked lines reads as one heading: "Wind From" + "The Sun", "Space Physics" + "And
+    Astronomy". The next piece is short and either follows a word that leaves the title open ("From", "the") or
+    starts with "And"/"Of". A chart's axis label in brackets ("(THOUSANDS OF KILOMETERS)") is not a heading."""
+    out = []
+    for b in blocks:
+        if b.kind == "heading" and (re.fullmatch(r"\s*\(.*\)\s*", b.text or "")
+                                    or re.search(r"\((?:[^)]{0,12})\)\s*$|\bMHz\b|%", b.text or "")):
+            # a chart's axis label in brackets, or with its unit ("Log mass (g)", "WAVELENGTH (MICRONS)")
+            b = Block("para", text=b.text, page=b.page)
+        prev = out[-1] if out else None
+        w = (b.text or "").split()
+        if prev is not None and prev.kind == "heading" and b.kind in ("para", "heading") and prev.page == b.page \
+                and 1 <= len(w) <= 4 and w[0][:1].isupper() and len(prev.text.split()) <= 6 \
+                and not re.search(r"[.:;!?]$", prev.text.strip()) \
+                and (prev.text.split()[-1].lower() in _TITLE_LEADS or w[0].lower() in ("and", "of", "&")):
+            prev.text = prev.text.rstrip() + " " + b.text.strip()
+            continue
+        out.append(b)
+    return out
+
+
 def _merge_heading_leadins(blocks):
     out = []
     for b in blocks:
+        lead_words = out[-1].text.split() if out and out[-1].kind == "para" else []
         if (b.kind == "heading" and out and out[-1].kind == "para" and out[-1].page == b.page
-                and len(out[-1].text) < 90 and out[-1].text.rstrip().endswith(",")
-                and b.text[:1].islower()):
+                and ((len(out[-1].text) < 90 and out[-1].text.rstrip().endswith(",") and b.text[:1].islower())
+                     # a title's first words on a line of their own ("At the" over "Fringes of Our Atmosphere")
+                     or (1 <= len(lead_words) <= 3 and b.text[:1].isupper() and len(b.text.split()) <= 6
+                         and (lead_words[-1].lower() in _TITLE_LEADS
+                              # or every word capitalized, no end punctuation ("The Magnetic" over "Shell ...")
+                              or all(x[:1].isupper() or x.lower() in _TITLE_LEADS for x in lead_words)
+                              and lead_words[0][:1].isupper() and not re.search(r"[.:;,!?\d]", out[-1].text.rstrip().rstrip(".")))))):
             lead = out.pop()
             b.text = lead.text + " " + b.text
         out.append(b)

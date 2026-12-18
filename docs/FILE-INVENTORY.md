@@ -2,21 +2,22 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 17, 2026. The tool's code is at commit 11602f5 (PR 105).
+**Last updated:** December 18, 2026. The tool's code is at commit e206fe0 (PR 108).
 
 ## Summary
 
-- **Total the tool needs to run: about 20 GB.**
-  - The tool's folder (about 6.0 GB on disk, of which the tool needs about 4.9 GB; the rest is an optional 1.1 GB test folder and other optional files), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
+- **Total the tool needs to run: about 21 GB.**
+  - The tool's folder (about 5.9 GB on disk, including an optional 1.1 GB test folder the tool doesn't need), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
-  - Shared software: Homebrew and its packages (1.2 GB), Google Chrome (1.5 GB), and Tailscale (77 MB).
+  - Shared software: Homebrew and its packages (2.0 GB), Google Chrome (1.5 GB), Tailscale (77 MB), and the Noto fonts (147 MB).
 - **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (286 MB). Back up that folder if you back up anything.
 - **Nothing the tool needs is in OneDrive.** OneDrive holds only this inventory, test results, and sample PDFs.
 
 ## Changes Log
 
-- **2026-12-17:**
+- **2026-12-17/18:**
   - Added a test folder, `math-reader/free-models-test` (1.1 GB, kept out of git), holding two free IBM formula models (Granite-Docling-258M, Apache 2.0, and CodeFormulaV2, CDLA-Permissive 2.0) for a test against Marker. The tool doesn't use them. They're optional and can be deleted.
+  - Languages (PR 108): installed lingua-language-detector 2.2.0 in `.venv` (293 MB; `.venv` now 1.6 GB), Homebrew `tesseract-lang` 4.1.0 (654 MB, OCR packs for 163 languages), and the Noto fonts (font-noto-sans 2.015, font-noto-sans-cjk 2.004, and Noto Sans Arabic, Hebrew, and Devanagari: 78 files, 147 MB, in `~/Library/Fonts`).
   - Added the optional scanned-table reader (IBM Docling TableFormer, accurate version, CDLA-Permissive 2.0, PR 105). It installed docling-ibm-models 4.0.6, opencv-python-headless 5.1.0.95, and torchvision 0.29.2 in `.venv` (now 1.4 GB) and put the model in `models/tableformer-accurate` (203 MB, kept out of git). To turn it off, delete that folder or set `TABLE_MODEL=off`.
   - Added the optional picture finder for scanned pages (IBM Docling layout model "Heron", Apache 2.0, PR 100). It installed torch 2.16.0 and transformers 5.27.1 in `.venv` (now 1.3 GB, up from 462 MB) and put the model in `models/docling-layout-heron` (164 MB, kept out of git). To turn it off, delete that folder or set `LAYOUT_MODEL=off`.
 - **2026-12-16:**
@@ -39,7 +40,7 @@
   - Removed the temporary imgcheck test folders.
   - About 44 GB freed in all.
 
-## Inside the Tool's Folder: ~/pdfaccessibilitytool (about 6.0 GB)
+## Inside the Tool's Folder: ~/pdfaccessibilitytool (about 5.9 GB)
 
 ### Code and Programs
 
@@ -47,7 +48,7 @@
 |---|---|---|---|
 | webapp | 0.6 MB | The website part of the tool (pages, sign-in, and uploads) | Required |
 | pdfa11y | 0.8 MB | The engine that checks and fixes PDFs | Required |
-| .venv | 1.4 GB | The tool's Python add-ons (Python 3.12.16), including WeasyPrint 70.0, PyMuPDF 2.2, pdfplumber 0.11.11, pikepdf 10.18.4, cydifflib 1.2.0, FastAPI 0.165.2, and uvicorn 0.56.0, plus torch 2.16.0 and transformers 5.27.1 for the picture finder, and torchvision 0.29.2, docling-ibm-models 4.0.6, and opencv-python-headless 5.1.0.95 for the scanned-table reader | Required |
+| .venv | 1.6 GB | The tool's Python add-ons (Python 3.12.16), including WeasyPrint 70.0, PyMuPDF 2.2, pdfplumber 0.11.11, pikepdf 10.18.4, cydifflib 1.2.0, FastAPI 0.165.2, and uvicorn 0.56.0, plus torch 2.16.0 and transformers 5.27.1 for the picture finder, and torchvision 0.29.2, docling-ibm-models 4.0.6, and opencv-python-headless 5.1.0.95 for the scanned-table reader, and lingua-language-detector 2.2.0 for document languages | Required |
 | models/docling-layout-heron | 164 MB | Picture finder for scanned pages: marks maps, photos, and drawings so they are kept as pictures | Optional (needed for pictures on scanned pages) |
 | models/tableformer-accurate | 203 MB | Scanned-table reader (IBM Docling TableFormer accurate, CDLA-Permissive 2.0, PR 105): sorts the OCR'd words of a table into rows and columns; turn off with `TABLE_MODEL=off` | Optional (needed for tables on scanned pages) |
 | tools (mostly node_modules) | 67 MB | Node helpers: the accessibility checker (axe-core, run in Chrome through playwright-core) and math speech (mathjax-full and speech-rule-engine) | Required |
@@ -91,11 +92,13 @@ These must live elsewhere because they are system programs or are managed by the
 | Ollama models: ~/.ollama/models | gemma4:26b | 15 GB | The alt text AI model, the only model installed | Required for AI alt text |
 | Ollama start-up: ~/Library/LaunchAgents/sh.brew.ollama.plist | n/a | 1 KB | Starts Ollama when you log in (flash attention on) | Required for AI alt text |
 | Ollama log: /opt/homebrew/var/log/ollama.log | n/a | 6 MB | Ollama's running diary | Optional |
-| Homebrew: /opt/homebrew | 7.0.20 | 1.2 GB in all | The installer for the programs below | Required |
+| Homebrew: /opt/homebrew | 7.0.20 | 2.0 GB in all | The installer for the programs below | Required |
 | Python: python@3.12 (Homebrew) | 3.12.16 | 79 MB | Runs the tool and the math reader (both of their add-on folders are built on it) | Required |
 | Python: python@3.15 (Homebrew) | 3.15.2 | 86 MB | Needed by other Homebrew packages, not by the tool directly | Leave installed |
 | Node: node (Homebrew) | 26.14.0 | 76 MB | Runs the accessibility checker and math speech helpers in `tools` | Required |
 | Tesseract: tesseract and leptonica (Homebrew) | 5.5.5 and 1.87.0 | 33 MB | Reads text from scanned pages | Required |
+| Tesseract languages: tesseract-lang (Homebrew) | 4.1.0 | 654 MB | OCR packs for 163 languages, so scans with French, Spanish, Chinese, and other passages are read in their own language | Optional (OCR for other languages) |
+| Noto fonts: ~/Library/Fonts (Homebrew casks font-noto-sans, font-noto-sans-cjk, font-noto-sans-arabic, font-noto-sans-hebrew, and font-noto-sans-devanagari) | 2.015, 2.004, and latest | 147 MB | Let the fixed PDFs print Chinese, Japanese, Korean, Arabic, Hebrew, Hindi, Russian, and Greek text | Optional (printing other scripts in PDFs) |
 | Drawing and font libraries: pango, cairo, harfbuzz, fontconfig, freetype, glib, and libffi (Homebrew) | 1.59.0, 1.18.6, 15.2.0, 2.18.4, 2.15.0, 2.90.2, and 3.8.3 | 70 MB | Used by WeasyPrint to build the fixed PDFs | Required |
 | SQLite: sqlite (Homebrew) | 3.54.1 | 4 MB | The database program | Required |
 | Google Chrome: /Applications/Google Chrome.app | 158.0 | 1.5 GB | Runs behind the scenes to check pages for accessibility and to take the page picture in reports | Required |

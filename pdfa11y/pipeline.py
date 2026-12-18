@@ -557,7 +557,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                    if re.search(r"\d", w) and (re.search(r"[A-Za-z]", w) or len(w) >= 5))
     doc_codes = " ".join(w for w, n in seen.items() if n >= 2)
     alts = alt_text.resolve(images, alt_json, contexts, kinds, provider=provider, ai_log=ai_log, reuse=reuse,
-                            icon_text=icon_text, doc_codes=doc_codes)
+                            icon_text=icon_text, doc_codes=doc_codes,
+                            pages={b.img_id: b.page for b in doc.blocks if b.kind == "figure" and getattr(b, "img_id", None)})
     if on:
         alt_cache_put(fp, reuse)
     with open(os.path.join(outdir, f"{name}_ai_log.json"), "w") as f:

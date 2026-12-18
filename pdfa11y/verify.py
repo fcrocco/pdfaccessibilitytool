@@ -701,7 +701,8 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         if t0 != t:
             cats["control characters from math fonts (not text)"] += 1
             t = t0
-        t2 = re.sub(r"(?:\s*\.\s*){4,}", " ", t)                       # dot leaders
+        # dot leaders (a spaced ellipsis and its full stop, ". . . . Then", is the sentence's own text)
+        t2 = re.sub(r"(?:\s*\.\s*){5,}|(?:\s*\.\s*){4}(?=\s*(?:\d|$))", " ", t)
         if t2 != t:
             cats["dot leaders (layout)"] += 1
         t3 = re.sub(r"^\s*[" + re.escape(BULLETS) + r"]\s+", "", t2)    # bullets -> <ul>
@@ -738,8 +739,10 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
             kept[k] = rest
             cats["list bullet → list markup"] += 1
     for k, t in enumerate(kept):
-        m = re.match(r"^\s*\d{1,2}[.)]\s+", t)
+        m = re.match(r"^\s*\d{1,2}[.)]\s+", t) or re.fullmatch(r"\s*\d{1,2}[.)]\s*", t)
         lk = key(t[m.end():]) if m else ""
+        if m and not lk and k + 1 < len(kept):
+            lk = key(kept[k + 1])                       # the number set alone on its line, the item's words beside it
         # the original line may end before the list item's first words do (a line break): compare the shorter
         hit = next((j for j, x in enumerate(li_keys) if len(lk) >= 2 and len(x) >= 2
                     and (x.startswith(lk) or lk.startswith(x))), None) if lk else None

@@ -31,7 +31,10 @@ Reply with JSON only: {{"alt": "...", "description": "..."}}
 - "description": only for complex images (charts, diagrams, data-dense screens) - the full detail a reader needs,
   1-4 sentences; otherwise "".
 If the image is purely decorative (ornament, divider, background), reply with the single word DECORATIVE
-instead of JSON."""
+instead of JSON. An icon or small illustration that only repeats what the heading or text beside it already
+says (a symbol for a character class, a subject, or a chapter, with no words or data of its own) is decorative too.
+A chart, diagram, or map, including an empty chart of boxes or columns for students to fill in, is never decorative;
+a page frame, border, torn-paper band, or background panel is decorative."""
 
 ALT_MAX = 120
 CTX_MAX = 1200     # caption, nearby text and words read from the image
@@ -40,7 +43,7 @@ CTX_MAX = 1200     # caption, nearby text and words read from the image
 MAX_TOKENS = {"icon": 100, "figure": 800, "equation": 800}
 
 
-PROMPT_VERSION = 2      # change when the prompts change, so earlier drafts are not reused
+PROMPT_VERSION = 3      # change when the prompts change, so earlier drafts are not reused
 
 
 def _max_tokens(kind):
@@ -139,7 +142,7 @@ def _plain_speech(t: str) -> str:
 
 
 _DECOR = re.compile(r"^(?:a |an )?[\w\s,-]{0,40}?\bdecorative\b[\w\s,-]{0,60}\b(?:divider|line|rule|border|bar|ornament|flourish|"
-                    r"separator|frame|pattern|zigzag|stripe|swirl|band|banner background)s?\.?$", re.I)
+                    r"separator|frame|pattern|zigzag|stripe|swirl|band|banner|banner background)s?\.?$", re.I)
 
 
 def _says_decorative(alt: str) -> bool:
@@ -267,7 +270,7 @@ def _is_rule(png: bytes) -> bool:
 
 def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None, kinds: dict | None = None,
             provider=None, ai_log: list | None = None, reuse: dict | None = None, icon_text: dict | None = None,
-            doc_codes: str = ""):
+            doc_codes: str = "", pages: dict | None = None):
     """images: key -> png bytes. Returns key -> {"alt", "decorative", "source", "needs_review"}.
 
     provider: an object from pdfa11y.providers (or None for no AI). Every request sent to it is
@@ -349,7 +352,65 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                 if ai_log is not None:
                     ai_log[-1]["error"] = str(e)[:300]
         out[key] = {"alt": "", "decorative": False, "source": "missing", "needs_review": True}
+    _same_kind_icons(out, images, kinds, ai_log, pages)
     return out
+
+
+def _two_tone(png: bytes) -> bool:
+    """A picture drawn in one dark ink on a light ground (a black symbol): nearly every pixel is near black or
+    near white."""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(png)).convert("L")
+        im.thumbnail((120, 120))
+        px = list(im.getdata())
+        dark = sum(v < 60 for v in px)
+        return sum(v < 60 or v > 200 for v in px) >= 0.9 * len(px) and 0.03 * len(px) <= dark <= 0.7 * len(px)
+    except Exception:
+        return False
+
+
+_ICON_ALT = re.compile(r"(?i)\b(?:icon|symbol|emblem|logo)\b")
+
+
+def _same_kind_icons(out, images, kinds, ai_log=None, pages=None):
+    """A set of the same kind of icon (4 or more black symbols, each drafted by the AI as decorative or as a short
+    "Sword and axe icon behind a shield"), such as one symbol beside each class in a game guide, is treated alike: when at least half were
+    judged decorative, or when there is one on each of 4 or more pages, all are, so a screen reader doesn't skip some and announce others. A person still checks each."""
+    group = [k for k, e in out.items() if e.get("source") == "ai-draft" and kinds.get(k) not in ("icon", "equation")
+             and (e.get("decorative") or (_ICON_ALT.search(e.get("alt") or "") and len((e.get("alt") or "").split()) <= 10
+                                          and not e.get("description")))
+             and _two_tone(images.get(k) or b"")]
+    if len(group) < 4:
+        return
+    pg = [(pages or {}).get(k) for k in group]
+    # one such symbol on each of 4 or more pages (a symbol beside each class or chapter): a recurring page
+    # ornament, decorative whatever each draft said; otherwise the majority of the drafts decides
+    one_per_page = None not in pg and len(set(pg)) == len(pg) >= 4
+    if not one_per_page and sum(bool(out[k].get("decorative")) for k in group) * 2 < len(group):
+        return
+    if one_per_page:
+        # the set's other members: a black symbol on a page of the run that has none yet, drafted in a few words
+        # without the word "icon" ("Two crossed swords above a paw print")
+        lo, hi = min(pg) - 1, max(pg) + 1         # and the page just before or after the run
+        for k, e in out.items():
+            p_ = (pages or {}).get(k)
+            if k not in group and e.get("source") == "ai-draft" and kinds.get(k) not in ("icon", "equation") \
+                    and p_ is not None and lo <= p_ <= hi and p_ not in pg and not e.get("description") \
+                    and len((e.get("alt") or "").split()) <= 16 and _two_tone(images.get(k) or b""):
+                group.append(k)
+                pg.append(p_)
+    for k in group:
+        if not out[k].get("decorative"):
+            if ai_log is not None:
+                import datetime
+                ai_log.append({"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                               "image_key": k, "kind": "same-kind icon", "image_bytes": 0, "context_sent": "",
+                               "reused": True,         # nothing was sent: counted with the drafts not sent
+                               "note": f"Draft \"{out[k].get('alt', '')}\" changed to decorative, like the other "
+                                       f"{len(group) - 1} icons of its kind in this document; nothing was sent."})
+            out[k] = {"alt": "", "decorative": True, "source": "ai-draft", "needs_review": True}
 
 
 PROMPT_SHORTER = """This alt text for the image is {n} characters long, but it must be at most 120:
