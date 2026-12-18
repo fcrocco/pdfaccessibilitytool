@@ -6,8 +6,8 @@
 
 ## Summary
 
-- **Total the tool needs to run: about 21 GB.**
-  - The tool's folder (about 5.9 GB on disk, including an optional 1.1 GB test folder the tool doesn't need), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
+- **Total the tool needs to run: about 23 GB.**
+  - The tool's folder (about 7.6 GB on disk, including an optional 2.7 GB test folder the tool doesn't need), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
   - Shared software: Homebrew and its packages (2.0 GB), Google Chrome (1.5 GB), Tailscale (77 MB), and the Noto fonts (147 MB).
 - **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (286 MB). Back up that folder if you back up anything.
@@ -15,6 +15,8 @@
 
 ## Changes Log
 
+- **2026-12-18:**
+  - The test folder `math-reader/free-models-test` grew to 2.7 GB: added `mlx-venv` (1.0 GB, its own Python 3.12 setup from Homebrew with mlx-vlm 0.8.5) and the Apple-chip (MLX) version of Granite-Docling-258M (616 MB, Apache 2.0) for a speed test. The tool doesn't use them. They're optional and can be deleted.
 - **2026-12-17/18:**
   - Added a test folder, `math-reader/free-models-test` (1.1 GB, kept out of git), holding two free IBM formula models (Granite-Docling-258M, Apache 2.0, and CodeFormulaV2, CDLA-Permissive 2.0) for a test against Marker. The tool doesn't use them. They're optional and can be deleted.
   - Languages (PR 108): installed lingua-language-detector 2.2.0 in `.venv` (293 MB; `.venv` now 1.6 GB), Homebrew `tesseract-lang` 4.1.0 (654 MB, OCR packs for 163 languages), and the Noto fonts (font-noto-sans 2.015, font-noto-sans-cjk 2.004, and Noto Sans Arabic, Hebrew, and Devanagari: 78 files, 147 MB, in `~/Library/Fonts`).
@@ -40,7 +42,7 @@
   - Removed the temporary imgcheck test folders.
   - About 44 GB freed in all.
 
-## Inside the Tool's Folder: ~/pdfaccessibilitytool (about 5.9 GB)
+## Inside the Tool's Folder: ~/pdfaccessibilitytool (about 7.6 GB)
 
 ### Code and Programs
 
@@ -56,7 +58,7 @@
 | math-reader/models/surya-ocr-2.5 | 1.3 GB | The formula reading model | Required for math reading |
 | math-reader/models/indra-ocr-v1.2.0 | 109 MB | Marker's page layout and text reader | Required for math reading |
 | math-reader/models/fonts | 14 MB | The font the math reader uses | Required for math reading |
-| math-reader/free-models-test | 1.1 GB | Two free IBM formula models (Granite-Docling-258M and CodeFormulaV2), downloaded only for a test against Marker; the tool doesn't use them | Optional (test only, safe to delete) |
+| math-reader/free-models-test | 2.7 GB | Free IBM formula models (Granite-Docling-258M, its Apple-chip MLX version, and CodeFormulaV2) plus `mlx-venv` (mlx-vlm 0.8.5 on Homebrew Python 3.12), downloaded only for tests against Marker; the tool doesn't use them | Optional (test only, safe to delete) |
 | run-server.sh | 1 KB | The start-up script. It holds all the tool's settings: sign-in on, math reader and model locations, offline mode for the math reader, and keep-awake | Required |
 | mac | 1.7 MB | Source and build of the "PDF Accessibility" app icon and launcher | Required to rebuild the launcher |
 | mac/build/PDF Accessibility (old).app | 0.6 MB | The previous launcher, kept after an update | Optional (safe to delete) |
