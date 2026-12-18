@@ -701,7 +701,8 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         if t0 != t:
             cats["control characters from math fonts (not text)"] += 1
             t = t0
-        t2 = re.sub(r"(?:\s*\.\s*){4,}", " ", t)                       # dot leaders
+        # dot leaders (a spaced ellipsis and its full stop, ". . . . Then", is the sentence's own text)
+        t2 = re.sub(r"(?:\s*\.\s*){5,}|(?:\s*\.\s*){4}(?=\s*(?:\d|$))", " ", t)
         if t2 != t:
             cats["dot leaders (layout)"] += 1
         t3 = re.sub(r"^\s*[" + re.escape(BULLETS) + r"]\s+", "", t2)    # bullets -> <ul>
