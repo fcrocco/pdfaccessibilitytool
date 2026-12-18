@@ -339,13 +339,15 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                 note = entry.pop("note", None)
                 if note and ai_log is not None:
                     ai_log[-1]["note"] = note
-                if kind not in ("equation", "icon"):
-                    for f in ("alt", "description"):          # (the long description spells codes the same way)
-                        if entry.get(f):
-                            entry[f] = _context_codes(_context_codes(entry[f], contexts.get(key, "")), doc_codes)
                 out[key] = {**entry, "source": "ai-draft", "needs_review": True}
                 if kind not in ("equation", "icon") and len(out[key].get("alt") or "") > ALT_MAX:
                     _ask_shorter(out[key], png, provider, ai_log, key)
+                if kind not in ("equation", "icon"):
+                    # codes spelled as the document spells them, in the alt (after any shortening) and the
+                    # long description alike
+                    for f in ("alt", "description"):
+                        if out[key].get(f):
+                            out[key][f] = _context_codes(_context_codes(out[key][f], contexts.get(key, "")), doc_codes)
                 _enforce_length(out[key], kind)
                 if reuse is not None:
                     reuse[rk] = {k: v for k, v in out[key].items() if k not in ("source", "needs_review")}

@@ -3214,20 +3214,24 @@ def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(),
     # subscript "j" under it), can be stored as a line of its own. When the PDF stores such pieces between
     # two parts of one text line, they belong inside that line, in the PDF's own order, not before or
     # after the whole line (which is where sorting by height puts them).
-    def tiny(L):
+    def tiny(L, bracketed=False):
         sp = [s_ for s_ in L["spans"] if s_["text"].strip()]
         t = _clean(L["text"])
-        # (a piece of an inline fraction or exponent beside its bracket: "(𝐿𝑗" over "𝑇𝑗", "2 · 𝑇" with a raised 2)
+        # (after a big bracket drawn as its own piece, the rest of an inline fraction or exponent: "(𝐿𝑗" over
+        # "𝑇𝑗", then "2 · 𝑇" with a raised 2)
         small = [s_ for s_ in sp if s_["size"] <= 0.86 * body]
         return bool(sp) and (re.fullmatch(r"\s*[√∛∜∫∬∭∮∑∏∐⋃⋂]+\s*", L["text"]) is not None
-                             or len(t) <= 4 and all(s_["size"] <= 0.86 * body or not s_["text"].strip(" \x00-\x1f")
-                                                    for s_ in sp)
-                             or len(t) <= 5 and small and not re.search(r"[A-Za-z]{2,}", t))
+                             or len(t) <= 4 and all(s_["size"] <= 0.86 * body for s_ in sp)
+                             or bracketed and len(t) <= 5 and bool(small) and not re.search(r"[A-Za-z]{2,}", t))
+    # (an inline bracket a little taller than the line: a display formula's tall brackets are another matter)
+    brk = lambda L: re.search(r"[\x01-\x1f]", L["text"]) is not None and len(_clean(L["text"])) <= 4 \
+        and L["bbox"].height <= 2 * body
     by_seq = sorted((L for L in free if "seq" in L), key=lambda L: L["seq"])
     i = 0
     while i < len(by_seq):
-        j = i + 1
-        while j < len(by_seq) and tiny(by_seq[j]):
+        j, bracketed = i + 1, False
+        while j < len(by_seq) and (brk(by_seq[j]) or tiny(by_seq[j], bracketed)):
+            bracketed = bracketed or brk(by_seq[j])
             j += 1
         if j > i + 1 and j < len(by_seq):
             A, B, run = by_seq[i], by_seq[j], by_seq[i + 1:j]

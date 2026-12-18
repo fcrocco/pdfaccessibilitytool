@@ -193,7 +193,11 @@ def reading_order_jumps(pdf_path: str) -> list:
         b = boxes.get((pg, m))
         if not b:
             continue
-        if prev and prev[0] == pg and b[1] < prev[1][0] - 2 and not th:
+        # (a raised piece of a formula read after the piece below it, an exponent after a stacked denominator,
+        # sits a little above it on the same line: short pieces a few points apart are not a jump)
+        short = prev and len(text[(pg, m)].strip()) <= 3 and len(text[prev[2]].strip()) <= 3 \
+            and b[1] >= prev[1][0] - 4
+        if prev and prev[0] == pg and b[1] < prev[1][0] - 2 and not th and not short:
             jumps.append({"page": pg + 1, "text": text[(pg, m)][:60], "after": text[prev[2]][:60],
                           "in_table": row is not None and row == prev[3]})
         prev = (pg, b, (pg, m), row)
