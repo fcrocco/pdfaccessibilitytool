@@ -1583,7 +1583,10 @@ def _sentence_heads(blocks):
         two_sentences = re.search(r"[a-z]{2}[.?!][’”\"]? [A-Z]", t) is not None and len(t.split()) >= 5
         # a sentence's end ("... was entitled Charivari.1°°", its note number misread), or an author's
         # signature with their university ("University of Toronto Natalie Zemon Davis")
-        sentence = re.search(r"[a-z]{2}[.!?]\s?[\d°*’”'\"]*$", t) is not None and len(t.split()) >= 4
+        sentence = re.search(r"[a-z]{2}[.!?]\s?[^\w\s]{0,4}\d{0,3}[^\w\s]{0,3}$", t) is not None \
+            and len(t.split()) >= 4
+        # a picture credit or citation ("Jean Tricou (Lyon, 1929), p. 6")
+        sentence = sentence or re.search(r"\(.*\d{4}\),?\s*pp?\.\s*\d+\s*$", t) is not None
         signature = re.search(r"\b(Universit\w*|College|Institut\w*)\b", t) is not None and len(t.split()) <= 8
         if runs_on or (open_paren and nxt is not None and nxt.kind == "para") or two_sentences or sentence or signature:
             if (runs_on or open_paren) and nxt is not None and nxt.kind == "para":
