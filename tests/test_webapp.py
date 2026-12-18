@@ -310,9 +310,10 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     import webapp.math_settings as ms
     tok = csrf(client)
     page = client.get("/settings").text
-    assert "Math Equations" in page and "isn't installed" in page and ">off<" in page
-    # both switches are off on a new server, and each can be turned on alone
-    assert not ms.arxiv_on() and not ms.any_on() and 'id="math_arxiv"' in page and 'id="math_marker"' in page
+    assert "Math Equations" in page and ">off<" in page
+    # the switches are off on a new server, and each can be turned on alone; Marker is offered only while ticked
+    assert not ms.arxiv_on() and not ms.any_on() and 'id="math_arxiv"' in page and 'id="math_free"' in page
+    assert 'id="math_marker"' not in page
     assert ms.env_for_jobs() == {"MATH_READER": "none", "MATH_ARXIV": "0"}
     client.post("/settings/math", data={"csrf": tok, "math_arxiv": "on"}, follow_redirects=False)
     assert ms.env_for_jobs() == {"MATH_READER": "arxiv", "MATH_ARXIV": "1"} and "using arXiv only" in client.get("/settings").text
