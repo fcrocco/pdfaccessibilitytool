@@ -1226,3 +1226,13 @@ def test_scan_not_headings_chart_labels_and_sentence_starts():
         ("para", "-10 -5"),
         ("para", "Scientists want to know what the unadulterated primary cosmic ray flux looks like."),
         ("heading", "Cosmic Rays")]
+
+
+def test_scan_not_headings_unit_legend():
+    from pdfa11y.extract_scan import _not_headings
+    from pdfa11y.model import Block
+    blocks = [Block("heading", text="Space Physics", page=1),
+              Block("para", text="= Angstrom unit = 10-3 x = x unit = 10-13 meters lkm", page=2),
+              Block("heading", text="WAVELENGTH", page=2),
+              Block("para", text="1 The Earth's magnetopause turns back most radiation", page=2)]
+    assert _not_headings(blocks)[2].kind == "para"

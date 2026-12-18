@@ -1508,7 +1508,9 @@ def _not_headings(blocks):
     label (a few words without a full stop, or a unit "= 10-13 meters"), with a numbered caption nearby."""
     first = next((b for b in blocks if b.kind == "heading"), None)
     key = lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower())
-    labelish = lambda o: o is not None and o.kind == "para" and len((o.text or "").split()) <= 8 \
+    # (a unit legend read as one line, "= Angstrom unit = 10-3 x = x unit = 10-13 meters", counts too)
+    labelish = lambda o: o is not None and o.kind == "para" and (
+        len((o.text or "").split()) <= 8 or (o.text or "").count("=") >= 2 and len(o.text.split()) <= 16) \
         and not re.search(r"[.!?]$", (o.text or "").strip()) and not _CAPTION_NO.match(o.text or "")
     # a chart's scale or unit label: mostly numbers and signs ("-10 -5", "To 0.5", "Log mass (g)")
     scale = lambda o: o is not None and o.kind == "para" and len((o.text or "").split()) <= 4 and (
