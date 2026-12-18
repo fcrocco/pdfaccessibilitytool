@@ -506,6 +506,10 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 w, h = int(w * 0.65), int(h * 0.65)
                 out.append(f'<div class="decorative-img" aria-hidden="true" style="width:{w}px;max-width:100%;height:{h}px;'
                            f'background:url({_b64(b.img_bytes)}) left top / contain no-repeat"></div>')
+                if b.caption:
+                    # the printed caption is text of the work: it stays even when its picture is decorative
+                    cap_h = inline(getattr(b, "caption_html", "") or html.escape(b.caption))
+                    out.append(f'<p class="caption">{cap_h}</p>')
             else:
                 alt = meta.get("alt") or "Image (description needed)"
                 cap_h = inline(getattr(b, "caption_html", "") or html.escape(b.caption)) if b.caption else ""
