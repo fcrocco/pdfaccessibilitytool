@@ -339,8 +339,10 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                 note = entry.pop("note", None)
                 if note and ai_log is not None:
                     ai_log[-1]["note"] = note
-                if kind not in ("equation", "icon") and entry.get("alt"):
-                    entry["alt"] = _context_codes(_context_codes(entry["alt"], contexts.get(key, "")), doc_codes)
+                if kind not in ("equation", "icon"):
+                    for f in ("alt", "description"):          # (the long description spells codes the same way)
+                        if entry.get(f):
+                            entry[f] = _context_codes(_context_codes(entry[f], contexts.get(key, "")), doc_codes)
                 out[key] = {**entry, "source": "ai-draft", "needs_review": True}
                 if kind not in ("equation", "icon") and len(out[key].get("alt") or "") > ALT_MAX:
                     _ask_shorter(out[key], png, provider, ai_log, key)

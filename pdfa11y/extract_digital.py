@@ -3216,8 +3216,13 @@ def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(),
     # after the whole line (which is where sorting by height puts them).
     def tiny(L):
         sp = [s_ for s_ in L["spans"] if s_["text"].strip()]
+        t = _clean(L["text"])
+        # (a piece of an inline fraction or exponent beside its bracket: "(𝐿𝑗" over "𝑇𝑗", "2 · 𝑇" with a raised 2)
+        small = [s_ for s_ in sp if s_["size"] <= 0.86 * body]
         return bool(sp) and (re.fullmatch(r"\s*[√∛∜∫∬∭∮∑∏∐⋃⋂]+\s*", L["text"]) is not None
-                             or len(_clean(L["text"])) <= 4 and all(s_["size"] <= 0.86 * body for s_ in sp))
+                             or len(t) <= 4 and all(s_["size"] <= 0.86 * body or not s_["text"].strip(" \x00-\x1f")
+                                                    for s_ in sp)
+                             or len(t) <= 5 and small and not re.search(r"[A-Za-z]{2,}", t))
     by_seq = sorted((L for L in free if "seq" in L), key=lambda L: L["seq"])
     i = 0
     while i < len(by_seq):
