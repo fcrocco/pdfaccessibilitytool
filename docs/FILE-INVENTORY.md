@@ -2,7 +2,7 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 18, 2026. The tool's code is at commit e206fe0 (PR 108).
+**Last updated:** December 18, 2026. The tool's code is at commit 9a61902 (PR 121).
 
 ## Summary
 
@@ -16,6 +16,7 @@
 ## Changes Log
 
 - **2026-12-18:**
+  - Code updates through PR 121 (main 9a61902), including the settings page (PR 120), older sample gaps (PR 116), and the leftovers fix (PR 121). No files were added, moved, or removed.
   - Switched the formula reading to the free reader (PR 118, owner's choice): moved the Apple-chip Granite model and its Python setup out of the test folder into `math-reader/free-reader` (1.6 GB: `venv` 1.0 GB with mlx-vlm 0.8.5, `granite-docling-258M-mlx` 616 MB). `run-server.sh` points at them. Marker is unticked but kept, in case it's ticked again. The test folder is now 1.1 GB. Added backups `data/run-server.sh.bak-pre-free-reader` and `data/math_settings.json.bak-pre-free-reader`.
   - The test folder `math-reader/free-models-test` grew to 2.7 GB: added `mlx-venv` (1.0 GB, its own Python 3.12 setup from Homebrew with mlx-vlm 0.8.5) and the Apple-chip (MLX) version of Granite-Docling-258M (616 MB, Apache 2.0) for a speed test. The tool doesn't use them. They're optional and can be deleted.
 - **2026-12-17/18:**

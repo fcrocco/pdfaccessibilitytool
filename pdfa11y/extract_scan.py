@@ -1479,6 +1479,21 @@ def _normalize_heading_levels(blocks):
     heads = [b for b in blocks if b.kind == "heading"]
     cands = [b for b in heads if len(b.text) > 5 and rh_score(b) >= 0.8]
     h1s = [b for b in heads if b.level == 1]
+    # the title repeated in the most running heads wins over a journal name printed on a few pages
+    # ("Simulating Physics with Computers" over "International Journal of Theoretical Physics")
+    def repeats(b):
+        k = re.sub(r"[^a-z]", "", b.text.lower())
+        return sum(1 for r in RUNNING_HEADS if len(r) >= 6 and SequenceMatcher(None, k, r).ratio() >= 0.8)
+    top = max(cands, key=lambda b: (repeats(b), -blocks.index(b))) if cands else None
+    # (or over a heading on the pages before it that is in no running head: a misread cover or contents line)
+    if top is not None and repeats(top) >= 3 and (
+            top is not cands[0] and repeats(top) >= 2 * repeats(cands[0])
+            or h1s and h1s[0] not in cands and blocks.index(h1s[0]) < blocks.index(top) and h1s[0].page < top.page):
+        for b in heads:                 # the journal's name or a cover line above the title is not a heading
+            if b is not top and blocks.index(b) < blocks.index(top) and (b in cands or b.page < top.page):
+                b.kind, b.level = "para", 0
+        cands, h1s = [top], []
+        heads = [b for b in blocks if b.kind == "heading"]
     if cands and not any(b.level == 1 for b in cands) and \
             (not h1s or blocks.index(h1s[0]) > blocks.index(cands[0])):
         best = cands[0]
@@ -1503,7 +1518,8 @@ def _normalize_heading_levels(blocks):
     heads = [b for b in blocks if b.kind == "heading"]
     h1 = [b for b in heads if b.level == 1]
     if h1 and heads[0].level == 2 and heads[0] is not h1[0] and \
-            all(b.level >= 2 for b in heads[:heads.index(h1[0])]) and heads.index(h1[0]) == 1:
+            all(b.level >= 2 for b in heads[:heads.index(h1[0])]) and heads.index(h1[0]) == 1 \
+            and not getattr(h1[0], "_from_running_head", False):
         # an author/section label right before the title (anthology: "Jonathan Swift" then "A Modest Proposal")
         heads[0].level, h1[0].level = 1, 2
     prev = 1 if any(b.kind == "heading" and b.level == 1 for b in blocks) else 0
@@ -1588,7 +1604,11 @@ def _sentence_heads(blocks):
         # a picture credit or citation ("Jean Tricou (Lyon, 1929), p. 6")
         sentence = sentence or re.search(r"\(.*\d{4}\),?\s*pp?\.\s*\d+\s*$", t) is not None
         signature = re.search(r"\b(Universit\w*|College|Institut\w*)\b", t) is not None and len(t.split()) <= 8
-        if runs_on or (open_paren and nxt is not None and nxt.kind == "para") or two_sentences or sentence or signature:
+        # a formula line ("Prob(match)=f,,+f-. [spin y up]"), a journal's code line ("0020-7748 /R2 /0600-0489$03.00
+        # ... Plenum Publishing Corporation"), or a run-in phrase leading into a quotation ("Mére Folle of Dijon:")
+        other = "=" in t or re.match(r"\d{4}-\d{3}[\dX]\b", t) is not None \
+            or (t.endswith(":") and t.upper() != t and nxt is not None and nxt.kind == "para")
+        if runs_on or other or (open_paren and nxt is not None and nxt.kind == "para") or two_sentences or sentence or signature:
             if (runs_on or open_paren) and nxt is not None and nxt.kind == "para":
                 nxt.text = t + " " + nxt.text.lstrip()
                 continue
