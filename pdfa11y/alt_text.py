@@ -393,12 +393,12 @@ def _same_kind_icons(out, images, kinds, ai_log=None, pages=None):
     if one_per_page:
         # the set's other members: a black symbol on a page of the run that has none yet, drafted in a few words
         # without the word "icon" ("Two crossed swords above a paw print")
-        lo, hi = min(pg), max(pg)
+        lo, hi = min(pg) - 1, max(pg) + 1         # and the page just before or after the run
         for k, e in out.items():
             p_ = (pages or {}).get(k)
             if k not in group and e.get("source") == "ai-draft" and kinds.get(k) not in ("icon", "equation") \
                     and p_ is not None and lo <= p_ <= hi and p_ not in pg and not e.get("description") \
-                    and len((e.get("alt") or "").split()) <= 12 and _two_tone(images.get(k) or b""):
+                    and len((e.get("alt") or "").split()) <= 16 and _two_tone(images.get(k) or b""):
                 group.append(k)
                 pg.append(p_)
     for k in group:
