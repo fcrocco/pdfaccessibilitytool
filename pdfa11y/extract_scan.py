@@ -1485,11 +1485,15 @@ def _normalize_heading_levels(blocks):
         k = re.sub(r"[^a-z]", "", b.text.lower())
         return sum(1 for r in RUNNING_HEADS if len(r) >= 6 and SequenceMatcher(None, k, r).ratio() >= 0.8)
     top = max(cands, key=lambda b: (repeats(b), -blocks.index(b))) if cands else None
-    if top is not None and top is not cands[0] and repeats(top) >= 2 * repeats(cands[0]):
-        for b in cands:                 # the journal's name printed above the title is a masthead, not a heading
-            if b is not top and blocks.index(b) < blocks.index(top):
+    # (or over a heading on the pages before it that is in no running head: a misread cover or contents line)
+    if top is not None and repeats(top) >= 3 and (
+            top is not cands[0] and repeats(top) >= 2 * repeats(cands[0])
+            or h1s and h1s[0] not in cands and blocks.index(h1s[0]) < blocks.index(top) and h1s[0].page < top.page):
+        for b in heads:                 # the journal's name or a cover line above the title is not a heading
+            if b is not top and blocks.index(b) < blocks.index(top) and (b in cands or b.page < top.page):
                 b.kind, b.level = "para", 0
         cands, h1s = [top], []
+        heads = [b for b in blocks if b.kind == "heading"]
     if cands and not any(b.level == 1 for b in cands) and \
             (not h1s or blocks.index(h1s[0]) > blocks.index(cands[0])):
         best = cands[0]
