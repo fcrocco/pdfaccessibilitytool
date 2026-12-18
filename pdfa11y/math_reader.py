@@ -38,11 +38,13 @@ def marker_on() -> bool:
 
 
 def enabled() -> bool:
-    """Formulas are read at all: by Marker, or from the article's LaTeX on arXiv alone."""
+    """Formulas are read at all: by Marker, by the free models (pdfa11y/formula_model.py), or from the article's
+    LaTeX on arXiv alone."""
     if marker_on():
         return True
     from . import arxiv_source
-    return os.environ.get("MATH_READER", "none").strip().lower() == "arxiv" and arxiv_source.enabled()
+    reader = os.environ.get("MATH_READER", "none").strip().lower()
+    return reader == "free" or (reader == "arxiv" and arxiv_source.enabled())
 
 
 # ---------------------------------------------------------------- characters
@@ -385,6 +387,7 @@ class Stream:
         self.tokens = TOKEN_RE.findall(h)
         self.chars, self.tok, self.level, self.mathy = [], [], [], []
         self.raw = []                      # the printed character each folded one comes from
+        self.styled = []                   # set in italic (<em>, <i>)
         self.space_before = []
         stack = []
         pending_space = False
@@ -407,6 +410,7 @@ class Stream:
                 # characters from both sides of it)
                 self.chars.append("\x00")
                 self.raw.append("\x00")
+                self.styled.append(False)
                 self.tok.append(i)
                 self.level.append([])
                 self.mathy.append(False)
@@ -422,6 +426,7 @@ class Stream:
             for f in fold(ch):
                 self.chars.append(f)
                 self.raw.append(ch)
+                self.styled.append(styled)
                 self.tok.append(i)
                 self.level.append(levels)
                 self.mathy.append(is_mathy(ch) or styled or bool(levels))

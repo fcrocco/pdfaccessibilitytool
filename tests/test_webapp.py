@@ -401,3 +401,18 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
         assert cache[0].exists() == (jid == job_id)          # kept while the other copy still uses it
     client.post("/settings/math", data={"csrf": tok})
     assert not ms.switched_on()
+
+
+def test_free_formula_reader_switch(app_env, monkeypatch):
+    client, webapp, pdfdir = app_env
+    import webapp.math_settings as ms
+    monkeypatch.delenv("MATH_MODEL_GRANITE", raising=False)
+    tok = csrf(client)
+    assert 'id="math_free"' in client.get("/settings").text and not ms.free_on()
+    client.post("/settings/math", data={"csrf": tok, "math_free": "on", "math_arxiv": "on"}, follow_redirects=False)
+    assert ms.free_on() and ms.any_on() and ms.env_for_jobs() == {"MATH_READER": "free", "MATH_ARXIV": "1"}
+    page = client.get("/settings").text
+    # without the models it still rebuilds formulas from the page's own letters, and says so
+    assert "using arXiv and the free reader" in page and "aren't set up" in page
+    monkeypatch.setenv("MATH_MODEL_GRANITE", "/models/granite-docling-258M-mlx")
+    assert "aren't set up" not in client.get("/settings").text

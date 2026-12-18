@@ -72,8 +72,10 @@
 {% endif %}
 
 <h2>Math Equations</h2>
-<p>These settings are only for math equations. They read the formulas in a document (such as X<sub>t</sub> or k/2π) as math, so screen readers say "X sub t" instead of "X t". The HTML gets MathML, and the PDF gets Formula tags with spoken text. A formula is used only when it matches the printed characters exactly; the rest stay as they are. They run only for documents whose AI switch is on, and each run is listed in the document's AI use log. Tick either one, or both. With both, the arXiv LaTeX is used first and Marker fills the gaps.</p>
-<div class="panel"><p>Math reading is <strong>{{ 'on' if (math.on and math.installed) or math.arxiv else 'off' }}</strong>{% if math.arxiv and math.on and math.installed %}, using arXiv and Marker{% elif math.arxiv %}, using arXiv only{% elif math.on and math.installed %}, using Marker only{% endif %}.
+<p>These settings are only for math equations. They read the formulas in a document (such as X<sub>t</sub> or k/2π) as math, so screen readers say "X sub t" instead of "X t". The HTML gets MathML, and the PDF gets Formula tags with spoken text. A formula is used only when it matches the printed characters exactly; the rest stay as they are. They run only for documents whose AI switch is on, and each run is listed in the document's AI use log. Tick any of them. The arXiv LaTeX is always used first, and the free reader or Marker fills the gaps (with both ticked, Marker is used).</p>
+{% set use_marker = math.on and math.installed %}{% set use_free = math.free and not use_marker %}
+<div class="panel"><p>Math reading is <strong>{{ 'on' if use_marker or use_free or math.arxiv else 'off' }}</strong>{% if math.arxiv and use_marker %}, using arXiv and Marker{% elif math.arxiv and use_free %}, using arXiv and the free reader{% elif math.arxiv %}, using arXiv only{% elif use_marker %}, using Marker only{% elif use_free %}, using the free reader only{% endif %}.
+{% if math.free and not math.models %}The free models aren't set up on this computer, so the free reader uses the page's own letters only. Setup steps are in docs/SETUP-IT.md.{% endif %}
 {% if math.installed %}The Marker program is installed.{% else %}The Marker program isn't installed on this computer{% if math.program %} (nothing found at {{ math.program }}){% endif %}, so its tick box has no effect yet. Setup steps are in docs/SETUP-IT.md.{% endif %}</p></div>
 <form method="post" action="/settings/math" class="stack" novalidate>
   {{ csrf_field(csrf) }}
@@ -82,6 +84,11 @@
     <label for="math_arxiv">Use the article's own LaTeX from arXiv</label>
   </div>
   <p class="hint" id="math_arxiv_hint">Many math and science articles are also posted on arXiv (arxiv.org) with the authors' LaTeX. The tool looks the article up by its title (or the arXiv number printed in it) and reads the formulas from that LaTeX, which is fast and accurate. Only the title or number is sent to arXiv, never the document. Articles that aren't on arXiv get no math reading from this setting.</p>
+  <div class="checkbox">
+    <input type="checkbox" id="math_free" name="math_free" value="on" aria-describedby="math_free_hint" {% if math.free %}checked{% endif %}>
+    <label for="math_free">Use the free formula reader on this computer</label>
+  </div>
+  <p class="hint" id="math_free_hint">The tool rebuilds formulas from the letters the PDF already holds, then reads the remaining equations with free models from IBM (Granite-Docling and CodeFormula) on this computer, so no document leaves it. It works for any typed article. License: free for any use, including courses (Apache 2.0 and CDLA-Permissive 2.0).</p>
   <div class="checkbox">
     <input type="checkbox" id="math_marker" name="math_marker" value="on" aria-describedby="math_marker_hint" {% if math.on %}checked{% endif %}>
     <label for="math_marker">Use the Marker model on this computer</label>

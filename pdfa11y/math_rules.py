@@ -9,7 +9,7 @@ doesn't print.
 What it can't rebuild (left to a model, or left as styled text): fractions and roots drawn with lines, big
 operators with limits above and below, matrices, and formulas split over several lines.
 
-Turned on with MATH_RULES=1 (a test switch for now).
+On whenever formulas are read at all; MATH_RULES=0 turns it off.
 """
 from __future__ import annotations
 import os
@@ -28,7 +28,7 @@ SPECIAL = {"{": r"\{", "}": r"\}", "#": r"\#", "$": r"\$", "%": r"\%", "&": r"\&
 
 
 def enabled() -> bool:
-    return os.environ.get("MATH_RULES", "0").strip() == "1"
+    return os.environ.get("MATH_RULES", "1").strip() not in ("0", "false", "no", "off")
 
 
 def _kind(st: Stream, i: int) -> str:
@@ -148,9 +148,17 @@ def latex(st: Stream, a: int, b: int) -> str:
         if accent:
             tok = "\\%s{%s}" % (accent, tok)
             accent = None
+            items.append((tok, list(st.level[i]), False))
+            continue
+        word = raw.isascii() and raw.isalpha() and not st.styled[i]
+        if (word and items and items[-1][2] and items[-1][1] == list(st.level[i]) and not st.space_before[i]):
+            # upright letters printed together are one name (log, Diam, Rm), not a product of variables
+            items[-1] = (items[-1][0] + tok, items[-1][1], True)
+            continue
         if st.space_before[i] and items and tok[0].isalpha() and items[-1][0][-1:].isalpha():
             tok = " " + tok
-        items.append((tok, list(st.level[i])))
+        items.append((tok, list(st.level[i]), word))
+    items = [(("\\mathrm{%s}" % t) if w and len(t) > 1 else t, lv) for t, lv, w in items]
 
     def build(seq, d):
         out, k = [], 0
@@ -174,8 +182,117 @@ def latex(st: Stream, a: int, b: int) -> str:
     return build(items, 0).strip()
 
 
-def read(doc) -> dict:
-    """{page: markdown with $...$ formulas}, in the same reading order the page check uses."""
+def _drawn(page, rect) -> bool:
+    """The equation has parts drawn as lines or shapes (fraction bars, root signs, tall brackets): the rules
+    can't tell what they cover, so a model reads it."""
+    import pymupdf
+    grow = pymupdf.Rect(rect) + (-1, -1, 1, 1)
+    for d in page.get_drawings():
+        r = d.get("rect")
+        if r is not None and grow.intersects(r) and (r.width > 2 or r.height > 2):
+            return True
+    return False
+
+
+def _display_html(page, rect) -> str | None:
+    """A one-line equation's characters as inline HTML: smaller characters set above or below the main line
+    become <sup> or <sub>. None when it isn't one line (stacked or split equations go to a model)."""
+    import pymupdf
+    R = pymupdf.Rect(rect)
+    chars = []
+    for b in page.get_text("rawdict", clip=R)["blocks"]:
+        for L in b.get("lines", []):
+            for sp in L["spans"]:
+                for c in sp["chars"]:
+                    cb = pymupdf.Rect(c["bbox"])
+                    mid = ((cb.x0 + cb.x1) / 2, (cb.y0 + cb.y1) / 2)
+                    if c["c"].strip() and R.contains(pymupdf.Point(*mid)):
+                        chars.append((cb.x0, cb.x1, c["origin"][1], sp["size"], c["c"], bool(sp["flags"] & 2)))
+    if not chars:
+        return None
+    sizes = {}
+    for c in chars:
+        sizes[round(c[3], 1)] = sizes.get(round(c[3], 1), 0) + 1
+    main = max(sizes, key=sizes.get)
+    base = sorted(c[2] for c in chars if abs(c[3] - main) < 0.3)
+    if not base or base[-1] - base[0] > 0.5 * main:
+        return None                                      # more than one line of full-size characters
+    y = base[len(base) // 2]
+    is_mark = lambda c: c[4] in ACCENT_CMD and c[4] not in "^~"     # ASCII ^ and ~ may be signs of their own
+    marks = [c for c in chars if is_mark(c)]
+    chars = sorted((c for c in chars if not is_mark(c)), key=lambda c: c[0])
+    for i, a in enumerate(chars):                         # one character above another: a stacked layout
+        for b in chars[i + 1:i + 4]:
+            over = min(a[1], b[1]) - max(a[0], b[0])
+            if over > 0.5 * min(a[1] - a[0], b[1] - b[0]) and abs(a[2] - b[2]) > 0.3 * main:
+                # a raised mark over a lowered index (J′ over α) is two scripts of one letter; anything else
+                # stacked (1 over 2, a fraction whose bar isn't drawn) is a layout the rules can't read
+                small = a[3] < 0.85 * main and b[3] < 0.85 * main
+                if not small or (a[4].isdigit() and b[4].isdigit()):
+                    return None
+    for m in marks:                                       # an accent goes just before the letter under it
+        mid = (m[0] + m[1]) / 2
+        k = min(range(len(chars)), key=lambda j: abs((chars[j][0] + chars[j][1]) / 2 - mid))
+        chars.insert(k, m)
+    out, cur, last_x1 = [], None, None
+    for x0, x1, oy, size, ch, italic in chars:
+        if ch in ACCENT_CMD and ch not in "^~":
+            out.append(ch)
+            continue
+        if size < 0.85 * main and oy < y - 0.12 * main:
+            lv = "sup"
+        elif size < 0.85 * main and oy > y + 0.08 * main:
+            lv = "sub"
+        elif abs(size - main) < 0.3 or size >= main:
+            lv = None
+        else:
+            return None                                   # small but on the line: not a layout the rules know
+        if lv != cur:
+            if cur:
+                out.append(f"</{cur}>")
+            if lv:
+                out.append(f"<{lv}>")
+            cur = lv
+        if last_x1 is not None and x0 - last_x1 > 0.25 * main:
+            out.append(" ")
+        out.append(f"<em>{ch}</em>" if italic and ch.isascii() and ch.isalpha() else _html_escape(ch))
+        last_x1 = x1
+    if cur:
+        out.append(f"</{cur}>")
+    return "".join(out)
+
+
+def _html_escape(ch: str) -> str:
+    return {"<": "&lt;", ">": "&gt;", "&": "&amp;"}.get(ch, ch)
+
+
+def read_displays(doc, src: str) -> dict:
+    """{page: [$$latex \\tag{N}$$, ...]} for the numbered display equations printed on one line with no drawn
+    parts (x = y^{2} + 1), rebuilt from the page's own characters like the inline ones."""
+    import pymupdf
+    out: dict = {}
+    todo = [b for b in doc.blocks if b.kind == "equation" and b.caption and getattr(b, "eq_rect", None)
+            and not getattr(b, "math", None) and not getattr(b, "math_kept", False)]
+    if not todo or not src:
+        return out
+    with pymupdf.open(src) as pdf:
+        for b in todo:
+            page = pdf[b.page - 1]
+            if _drawn(page, b.eq_rect):
+                continue
+            h = _display_html(page, b.eq_rect)
+            if not h:
+                continue
+            st = Stream(h)
+            t = latex(st, 0, len(st.chars))
+            if t:
+                out.setdefault(b.page, []).append("$$" + t + " \\tag{" + b.caption + "}$$")
+    return out
+
+
+def read(doc, src: str | None = None) -> dict:
+    """{page: markdown with $...$ formulas}, in the same reading order the page check uses, plus the one-line
+    display equations ($$...$$) when the PDF is given."""
     pages: dict = {}
     for b in doc.blocks:
         fields = []
@@ -192,4 +309,6 @@ def read(doc) -> dict:
                 t = latex(st, a, e)
                 if t:
                     pages.setdefault(page, []).append("$" + t + "$")
+    for page, eqs in read_displays(doc, src).items():
+        pages.setdefault(page, []).extend(eqs)
     return {p: " ".join(v) for p, v in pages.items()}

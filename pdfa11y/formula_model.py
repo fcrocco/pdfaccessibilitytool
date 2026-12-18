@@ -1,0 +1,226 @@
+"""The tool's own formula reader for display equations, with free models instead of Marker.
+
+After the article's arXiv LaTeX and the rules (pdfa11y/math_rules.py) have read what they can, the numbered
+display equations still shown as pictures are cut from the page and read by a free model:
+
+1. Granite-Docling-258M (IBM, Apache 2.0), on an Apple chip its MLX copy (about 0.6 s a formula on the owner's Mac);
+2. CodeFormulaV2 (IBM, CDLA-Permissive 2.0) for the ones Granite's reading didn't pass the page check.
+
+Each reading then goes through the same page check as Marker's (math_reader.apply_display): it is used only when
+it shows exactly the printed marks. Before that check, a reading that is off by one mark is repaired from the page
+itself (see repair): a hat read as a bar, a letter read as its look-alike. Only equations no earlier reading placed
+are sent to a model, so pages arXiv or the rules covered cost nothing.
+
+Settings (environment):
+  MATH_READER=free           read formulas this way (the admin's "free models" choice)
+  MATH_MODEL_PYTHON          the Python that has the model packages (mlx-vlm, or torch + transformers);
+                             default: the tool's own
+  MATH_MODEL_GRANITE         Granite's folder (an "...-mlx" folder runs on mlx-vlm)
+  MATH_MODEL_CODEFORMULA     CodeFormula's folder (optional: without it there is no second reader)
+  MATH_MODEL_DPI             picture resolution for the model (default 200)
+"""
+from __future__ import annotations
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+
+READERS = (("granite", "g", "MATH_MODEL_GRANITE"), ("codeformula", "c", "MATH_MODEL_CODEFORMULA"))
+SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "read_formulas.py")
+
+
+def free_on() -> bool:
+    return os.environ.get("MATH_READER", "none").strip().lower() == "free"
+
+
+def readers() -> list[tuple[str, str]]:
+    """The free models to run, in order: (name, id prefix). Empty unless MATH_READER=free."""
+    if not free_on():
+        return []
+    return [(name, prefix) for name, prefix, env in READERS if os.environ.get(env, "").strip()]
+
+
+def _pending(doc) -> list:
+    """Numbered display equations still pictures: not placed by an earlier reading, not kept as a picture."""
+    return [b for b in doc.blocks if b.kind == "equation" and b.caption and getattr(b, "eq_rect", None)
+            and not getattr(b, "math", None) and not getattr(b, "math_kept", False)]
+
+
+def crops(src: str, blocks: list, folder: str) -> list[dict]:
+    """Each equation cut from the page as a picture."""
+    import pymupdf
+    dpi = int(os.environ.get("MATH_MODEL_DPI", "200"))
+    out = []
+    with pymupdf.open(src) as pdf:
+        for k, b in enumerate(blocks):
+            # the equation's own box already has 2 pt around it; more would take in the neighbouring lines or
+            # the equation number (the tests read best with the formula alone)
+            r = pymupdf.Rect(b.eq_rect)
+            r = pymupdf.Rect(r.x0 - 1, r.y0 - 1, r.x1, r.y1) & pdf[b.page - 1].rect
+            fn = os.path.join(folder, f"eq{k}.png")
+            pdf[b.page - 1].get_pixmap(clip=r, dpi=dpi, alpha=False).save(fn)
+            out.append({"id": f"{b.page}.{b.caption}", "png": fn})
+    return out
+
+
+def run_model(name: str, items: list[dict], log: list) -> dict:
+    """LaTeX for each picture from one model, in its own Python (tools/read_formulas.py)."""
+    env_name = dict((n, e) for n, _, e in READERS)[name]
+    cmd = [os.environ.get("MATH_MODEL_PYTHON", "").strip() or sys.executable, SCRIPT, "--model", name,
+           "--path", os.environ[env_name].strip()]
+    t0 = time.time()
+    # the tool limits OCR to one thread (OMP_THREAD_LIMIT=1); the model needs all of them
+    env = {k: v for k, v in os.environ.items() if k not in ("OMP_THREAD_LIMIT", "OMP_NUM_THREADS")}
+    p = subprocess.run(cmd, input=json.dumps(items), capture_output=True, text=True, env=env,
+                       timeout=int(os.environ.get("JOB_TIMEOUT_SECONDS", "5400")))
+    entry = {"program": f"free model: {name}", "formulas": len(items), "seconds": round(time.time() - t0, 1)}
+    if p.returncode != 0:
+        entry["error"] = p.stderr[-500:]
+        log.append(entry)
+        raise RuntimeError(f"{name} failed: " + p.stderr[-300:])
+    res = json.loads(p.stdout)
+    entry["load_seconds"] = res.get("load_seconds")
+    log.append(entry)
+    return res.get("latex") or {}
+
+
+# ---------------------------------------------------------------- repairs from the page
+
+ACCENTS = ("bar", "hat", "tilde", "overline", "widehat", "widetilde", "dot", "check", "breve", "vec")
+GREEK = {"α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsilon", "ζ": "zeta", "η": "eta",
+         "θ": "theta", "ι": "iota", "κ": "kappa", "λ": "lambda", "μ": "mu", "ν": "nu", "ξ": "xi", "π": "pi",
+         "ρ": "rho", "σ": "sigma", "τ": "tau", "υ": "upsilon", "φ": "phi", "χ": "chi", "ψ": "psi", "ω": "omega",
+         "Γ": "Gamma", "Δ": "Delta", "Θ": "Theta", "Λ": "Lambda", "Ξ": "Xi", "Π": "Pi", "Σ": "Sigma",
+         "Υ": "Upsilon", "Φ": "Phi", "Ψ": "Psi", "Ω": "Omega"}
+
+
+def _plain(ch: str) -> str:
+    """A page character as the LaTeX for it (letters, digits, Greek)."""
+    import unicodedata
+    c = unicodedata.normalize("NFKC", ch)
+    if len(c) == 1 and c.isascii() and c.isalnum():
+        return c
+    return "\\" + GREEK[c] + " " if c in GREEK else ""
+
+
+def _token_spots(latex: str, ch: str) -> list[tuple[int, int]]:
+    """Where the LaTeX writes the character ch as a single token (a letter outside command names, or a Greek
+    command), as (start, end) spans."""
+    spots = []
+    if ch.isascii() and ch.isalnum():
+        for m in re.finditer(re.escape(ch), latex):
+            i = m.start()
+            j = i
+            while j > 0 and latex[j - 1].isalpha():
+                j -= 1
+            if j > 0 and latex[j - 1] == "\\":
+                continue                                   # part of a command name
+            if (ch.isalpha() and ((i > 0 and latex[i - 1].isalpha()) or
+                                  (i + 1 < len(latex) and latex[i + 1].isalpha()))):
+                # inside a run of letters (\mathrm{dim}, \text{...}): only plain runs outside commands count
+                k = i
+                while k > 0 and latex[k - 1].isalpha():
+                    k -= 1
+                if k > 0 and latex[k - 1] == "\\":
+                    continue
+            spots.append((i, i + 1))
+    elif ch in GREEK:
+        for m in re.finditer(r"\\" + GREEK[ch] + r"(?![a-zA-Z])", latex):
+            spots.append((m.start(), m.end()))
+    return spots
+
+
+def candidates(latex: str, shown: str, printed: str) -> list[str]:
+    """LaTeX one repair away from latex, guided by what the reading shows and the page prints:
+    an accent read as another accent, or one character read as another (only when exactly one mark is extra
+    and one is missing)."""
+    from .math_reader import fold
+    out = []
+    used = [a for a in ACCENTS if re.search(r"\\" + a + r"(?![a-zA-Z])", latex)]
+    for a in used:
+        for b in ACCENTS:
+            if b != a:
+                out.append(re.sub(r"\\" + a + r"(?![a-zA-Z])", lambda m: "\\" + b, latex, count=1))
+                out.append(re.sub(r"\\" + a + r"(?![a-zA-Z])", lambda m: "\\" + b, latex))
+    s = Counter(f for c in shown if not c.isspace() for f in fold(c))
+    p = Counter(f for c in printed if not c.isspace() for f in fold(c))
+    extra, missing = s - p, p - s
+    if sum(extra.values()) == 1 and sum(missing.values()) == 1:
+        bad, good = next(iter(extra)), next(iter(missing))
+        rep = _plain(good)
+        if rep:
+            for i, j in _token_spots(latex, bad):
+                out.append(latex[:i] + rep + latex[j:])
+    seen, uniq = {latex}, []
+    for c in out:
+        if c not in seen:
+            seen.add(c)
+            uniq.append(c)
+    return uniq[:40]
+
+
+def repair(readings: list[tuple[str, str]]) -> dict:
+    """For (latex, printed text) pairs whose reading doesn't pass the page check, the first one-step repair that
+    does: {index: repaired latex}."""
+    from . import math_reader as mr
+    conv = dict(zip([l for l, _ in readings], mr.convert([l for l, _ in readings]))) if readings else {}
+    tries, fixed = [], {}
+    for k, (latex, printed) in enumerate(readings):
+        c = conv.get(latex) or {}
+        if "mathml" not in c:
+            continue
+        if mr.display_matches(latex, c["mathml"], printed):
+            continue
+        shown = "".join(mr.mathml_chars(c["mathml"])[0][0])
+        for cand in candidates(latex, shown, printed):
+            tries.append((k, cand, printed))
+    if not tries:
+        return fixed
+    uniq = list(dict.fromkeys(t[1] for t in tries))
+    cconv = dict(zip(uniq, mr.convert(uniq)))
+    for k, cand, printed in tries:
+        if k in fixed:
+            continue
+        c = cconv.get(cand) or {}
+        if "mathml" in c and mr.display_matches(cand, c["mathml"], printed):
+            fixed[k] = cand
+    return fixed
+
+
+def clean(txt: str) -> str:
+    """A model's answer without wrapping tags or position tokens (tools/read_formulas.py cleans them too)."""
+    t = re.sub(r"</?(formula|code|loc_\d+)[^>]*>", " ", txt or "")
+    t = re.sub(r"^\s*(?:\d+>\s*)+", "", t).replace("<end_of_utterance>", " ")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def read(doc, src: str, name: str, log: list, workdir: str | None = None) -> dict:
+    """One free model's reading of the equations still shown as pictures, as page markdown
+    ({page: "$$latex \\tag{N}$$ ..."}) for math_reader.apply_display."""
+    blocks = _pending(doc)
+    if not blocks:
+        log.append({"program": f"free model: {name}", "formulas": 0, "seconds": 0})
+        return {}
+    with tempfile.TemporaryDirectory(dir=workdir) as tmp:
+        items = crops(src, blocks, tmp)
+        got = run_model(name, items, log)
+    texts = [(clean(got.get(f"{b.page}.{b.caption}", "")), b.text or "") for b in blocks]
+    # the model may write the equation number too: it is known, so it is dropped from the reading
+    texts = [(re.sub(r"(?:\\[qQ]?quad|\\[,;:!]|~|\s)*\\tag\*?\{[^}]*\}\s*$", "", t).strip(), p) for t, p in texts]
+    texts = [(re.sub(r"(?:\\[qQ]?quad|\\[,;:!]|~|\s)*\(\s*" + re.escape(b.caption) + r"\s*\)\s*\.?\s*$", "", t)
+              .strip(), p) for (t, p), b in zip(texts, blocks)]
+    fixed = repair([(t, p) for t, p in texts if t])
+    nonempty = [k for k, (t, _) in enumerate(texts) if t]
+    repaired = 0
+    pages: dict = {}
+    for idx, k in enumerate(nonempty):
+        latex = fixed.get(idx, texts[k][0])
+        repaired += idx in fixed
+        b = blocks[k]
+        pages.setdefault(b.page, []).append(f"$${latex} \\tag{{{b.caption}}}$$")
+    log[-1]["repaired_from_page"] = repaired
+    return {p: "\n\n".join(v) for p, v in pages.items()}
