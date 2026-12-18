@@ -7,7 +7,7 @@
 ## Summary
 
 - **Total the tool needs to run: about 20 GB.**
-  - The tool's folder (about 4.6 GB), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
+  - The tool's folder (about 5.7 GB, of which 1.1 GB is an optional test folder), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
   - Shared software: Homebrew and its packages (1.2 GB), Google Chrome (1.5 GB), and Tailscale (77 MB).
 - **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (286 MB). Back up that folder if you back up anything.
@@ -16,6 +16,7 @@
 ## Changes Log
 
 - **2026-12-17:**
+  - Added a test folder, `math-reader/free-models-test` (1.1 GB, kept out of git), holding two free IBM formula models (Granite-Docling-258M, Apache 2.0, and CodeFormulaV2, CDLA-Permissive 2.0) for a test against Marker. The tool doesn't use them. They're optional and can be deleted.
   - Added the optional scanned-table reader (IBM Docling TableFormer, accurate version, CDLA-Permissive 2.0, PR 105). It installed docling-ibm-models 4.0.6, opencv-python-headless 5.1.0.95, and torchvision 0.29.2 in `.venv` (now 1.4 GB) and put the model in `models/tableformer-accurate` (203 MB, kept out of git). To turn it off, delete that folder or set `TABLE_MODEL=off`.
   - Added the optional picture finder for scanned pages (IBM Docling layout model "Heron", Apache 2.0, PR 100). It installed torch 2.16.0 and transformers 5.27.1 in `.venv` (now 1.3 GB, up from 462 MB) and put the model in `models/docling-layout-heron` (164 MB, kept out of git). To turn it off, delete that folder or set `LAYOUT_MODEL=off`.
 - **2026-12-16:**
@@ -38,7 +39,7 @@
   - Removed the temporary imgcheck test folders.
   - About 44 GB freed in all.
 
-## Inside the Tool's Folder: ~/pdfaccessibilitytool (about 4.6 GB)
+## Inside the Tool's Folder: ~/pdfaccessibilitytool (about 5.7 GB)
 
 ### Code and Programs
 
@@ -54,6 +55,7 @@
 | math-reader/models/surya-ocr-2.5 | 1.3 GB | The formula reading model | Required for math reading |
 | math-reader/models/indra-ocr-v1.2.0 | 109 MB | Marker's page layout and text reader | Required for math reading |
 | math-reader/models/fonts | 14 MB | The font the math reader uses | Required for math reading |
+| math-reader/free-models-test | 1.1 GB | Two free IBM formula models (Granite-Docling-258M and CodeFormulaV2), downloaded only for a test against Marker; the tool doesn't use them | Optional (test only, safe to delete) |
 | run-server.sh | 1 KB | The start-up script. It holds all the tool's settings: sign-in on, math reader and model locations, offline mode for the math reader, and keep-awake | Required |
 | mac | 1.7 MB | Source and build of the "PDF Accessibility" app icon and launcher | Required to rebuild the launcher |
 | mac/build/PDF Accessibility (old).app | 0.6 MB | The previous launcher, kept after an update | Optional (safe to delete) |
