@@ -92,7 +92,7 @@ def xy_cut(items, depth=0, cuts=()):
         # text's own columns, after the picture
         pics = [it for it in items if it.kind != "line"]
         words = [it for it in items if it.kind == "line"]
-        if pics and len(words) >= 4:
+        if pics and len(words) >= 4 and all(p_.kind == "figure" for p_ in pics):
             xs_ = sorted(words, key=lambda it: it.bbox.x0)
             reach = xs_[0].bbox.x1
             for it in xs_[1:]:
@@ -100,7 +100,8 @@ def xy_cut(items, depth=0, cuts=()):
                     c = (reach + it.bbox.x0) / 2
                     left = [w for w in words if w.bbox.x1 <= c]
                     right = [w for w in words if w.bbox.x0 >= c]
-                    if len(left) >= 2 and len(right) >= 2 and len(left) + len(right) == len(words):
+                    if len(left) >= 2 and len(right) >= 2 and len(left) + len(right) == len(words) \
+                            and all(p_.bbox.x0 < c < p_.bbox.x1 for p_ in pics):
                         return sorted(pics, key=lambda it: (it.bbox.y0, it.bbox.x0)) + \
                             xy_cut(left, depth + 1, cuts) + xy_cut(right, depth + 1, cuts)
                 reach = max(reach, it.bbox.x1)
@@ -128,6 +129,12 @@ def xy_cut(items, depth=0, cuts=()):
     return xy_cut(upper, depth + 1, cuts) + xy_cut(lower, depth + 1, cuts)
 
 
+def _prose(col, n=25) -> bool:
+    """Lines of running text (a column of prose), not a table's column of symbols or a formula's number."""
+    t = [len((i.data.get("text", "") if isinstance(i.data, dict) else "").strip()) for i in col if i.kind == "line"]
+    return bool(t) and statistics.median(t) >= n
+
+
 def _same_columns(upper, lower, band_h):
     """(pictures of the upper part, left column, right column, inset box) when the text of both parts splits at
     one gutter: the lower part's own columns (or columns around an inset box), the upper part's lines on either
@@ -151,7 +158,7 @@ def _same_columns(upper, lower, band_h):
         l2, r2, box = [i for i in lines if i.bbox.x1 <= c2], [i for i in lines if i.bbox.x0 >= c2], []
         if len(l2) + len(r2) != len(lines):
             return None
-    if len(l2) < 3 or len(r2) < 3:
+    if len(l2) < 3 or len(r2) < 3 or not _prose(l2) or not _prose(r2):
         return None
     g0, g1 = max(i.bbox.x1 for i in l2), min(i.bbox.x0 for i in r2)
     words = [it for it in upper if it.kind == "line"]
@@ -187,7 +194,8 @@ def _inset_box_cut(items, band_h):
         rest = [it for it in items if it not in box]
         left = [it for it in rest if it.bbox.x1 <= c]
         right = [it for it in rest if it.bbox.x0 >= c]
-        if len(left) + len(right) != len(rest) or len(left) < 4 or len(right) < 4:
+        if len(left) + len(right) != len(rest) or len(left) < 4 or len(right) < 4 or not _prose(left) \
+                or not _prose(right):
             continue
         lx0, rx1 = min(i.bbox.x0 for i in left), max(i.bbox.x1 for i in right)
         lh = max(i.bbox.y1 for i in left) - min(i.bbox.y0 for i in left)
