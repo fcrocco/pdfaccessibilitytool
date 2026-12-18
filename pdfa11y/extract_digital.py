@@ -1270,6 +1270,9 @@ def build_document(path: str, source_name: str) -> Document:
             bullet = re.match(rf"^\s*([{re.escape(BULLETS)}])\s+", L["text"]) or re.match(r"^\s*(\d{1,2}|[a-z])[.)]\s+", L["text"]) \
                 or re.match(r"^\s*\[\d{1,3}\]\s+", L["text"])
             numbered_head = False
+            first_sp = next((s_ for s_ in L["spans"] if s_["text"].strip()), None)
+            if bullet and bullet.lastindex and bullet.group(1) == "o" and first_sp is not None and "italic" in first_sp["font"].lower():
+                bullet = None                       # an italic letter "o" (a pronunciation table's vowel), not a bullet
             if bullet and allbold and re.match(r"^\s*\d+(\.\d+)*\.?\s+\S", L["text"]) and len(lt) < 100:
                 bullet = None                       # "2.1. Molecular dynamics" is a numbered heading
                 numbered_head = True
@@ -1278,7 +1281,8 @@ def build_document(path: str, source_name: str) -> Document:
                 prev_line["block"] == L["block"]
                 or (gap < size * 0.75 and para is not None and abs(L["bbox"].x0 - para.first_x) < 2 * size
                     and not para.text.rstrip().endswith((":",))))
-            bullet_only = re.fullmatch(rf"\s*[{re.escape(BULLETS)}]\s*", L["text"]) is not None
+            bullet_only = re.fullmatch(rf"\s*[{re.escape(BULLETS)}]\s*", L["text"]) is not None \
+                and not (L["text"].strip() == "o" and first_sp is not None and "italic" in first_sp["font"].lower())
             if bullet_only:
                 pending_bullet = True
                 prev_line = L
@@ -1763,7 +1767,12 @@ def _aligned_tables(lines, body, hrules=()):
             if not s["text"].strip():
                 continue
             # words of one phrase stay together; a gap wider than ~1.5 spaces may be a column gap
-            if cs and not s.get("tab") and s["bbox"][0] - cs[-1][2] < 0.45 * s["size"]:
+            # (a row's list number, "10." before "叫", is a cell of its own: set a little wider than "9.", it
+            # comes close to the next column)
+            num = len(cs) == 1 and re.fullmatch(r"\d{1,3}[.)]", cs[0][1].strip()) is not None \
+                and s["bbox"][0] - cs[-1][2] > 0.1 * s["size"] \
+                and re.match(r"\s*[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]", s["text"]) is not None
+            if cs and not s.get("tab") and not num and s["bbox"][0] - cs[-1][2] < 0.45 * s["size"]:
                 sep = " " if s["bbox"][0] - cs[-1][2] > 0.1 * s["size"] and not cs[-1][1].endswith(" ") else ""
                 cs[-1][1] += sep + s["text"]; cs[-1][2] = s["bbox"][2]
             else:
@@ -1788,6 +1797,12 @@ def _aligned_tables(lines, body, hrules=()):
     def prose(r):
         # ("ratio = 16" is a cell of a table, not words of a sentence)
         multi = [c[1].strip() for c in r["cells"] if len(re.findall(r"[^\W\d_]{2,}", c[1])) >= 3]
+        if len(multi) == 1 and len(multi[0]) < 30 and not any(re.match(r"\s*[•▪●◦‣⁃■]", c[1])
+                                                              for c in r["cells"]) and (len(r["cells"]) >= 4 or len(r["cells"]) == 3 and all(
+                len(c[1].strip()) <= 8 for c in r["cells"] if c[1].strip() != multi[0])):
+            # one short phrase in a row of short cells ("10. | 叫 | jiào | (v) | to be named", "g | [k] |
+            # unaspirated k, as in skill"): a table row, not running text
+            return False
         return bool(multi) and sum(1 for t in multi if t[:1].islower()) > 0.3 * len(multi)
 
     found, i = [], 0

@@ -562,16 +562,26 @@ def _place_model_pictures(keys, pages):
         cx, cy = (L["x0"] + L["x1"]) / 2, (L["y0"] + L["y1"]) / 2
         return box[0] <= cx <= box[2] and box[1] <= cy <= box[3]
 
-    def keep_text(L, whole_page):
-        if real_line(L) or re.match(r"\s*(Fig(ure)?\.?|Map|Plate)\s*[\dIVX]+\b", L["text"]):
+    def keep_text(L, whole_page, box):
+        # clear words inside a picture stay text only across most of its width (text the box overlaps); a
+        # shorter line is the picture's own legend ("Limit of 50% French surnames" under a map)
+        if real_line(L) and (L["x1"] - L["x0"] >= 0.7 * (box[2] - box[0]) or whole_page) or re.match(r"\s*(Fig(ure)?\.?|Map|Plate)\s*[\dIVX]+\b", L["text"]):
             return True                                    # (a caption printed beside or across its picture)
         # a picture that fills most of the page is usually a cover: its clearly printed words are its title
         return whole_page and st.mean(L["conf"]) >= 80 and _real_ratio(L["words"]) >= 0.99
 
+    def title_above(L, box):
+        # a map's own title printed just above its frame ("CAJUN TERRITORY"): short, set in from the box's
+        # left edge, and touching the top of the box
+        h = L["y1"] - L["y0"]
+        return L["y0"] < box[1] <= L["y1"] + 0.5 * h and box[0] + 0.1 * (box[2] - box[0]) < L["x0"] \
+            and L["x1"] <= box[2] + h and not real_line(L) and not keep_text(L, False, box)
+
     def take(lines, box, whole_page=False):
         kept, gone = [], []
         for L in lines:
-            (gone if inside(L, box) and not keep_text(L, whole_page) else kept).append(L)
+            (gone if inside(L, box) and not keep_text(L, whole_page, box) or title_above(L, box)
+             else kept).append(L)
         for L in gone:
             DISPOSITIONS.append({"category": "OCR of a picture's labels (the picture is kept as an image)",
                                  "text": L["text"], "page": L.get("page")})
@@ -863,9 +873,15 @@ def build_document(path: str, source_name: str) -> Document:
     def is_running_head(L, p):
         if L is not p[0] and L is not (p[1] if len(p) > 1 else None) and L is not p[-1]:
             return False
+        if L.get("figure") is not None:                    # a picture at the top of a column, not a running head
+            return False
         # an article's title under the journal line, read with the band across the first page: it repeats as
         # the running head on later pages but here it is the title
         if L.get("band") and L is not p[0]:
+            return False
+        # the second line of a page sitting well below the margin is text (a title's second line that matches
+        # the running head of later pages: "YOUTH GROUPS AND CHARIVARIS IN" under "THE REASONS OF MISRULE:")
+        if L is not p[0] and L is not p[-1] and L["y0"] / L["H"] > first_y + 0.06 and L["y1"] < 0.85 * L["H"]:
             return False
         # running heads live in the page margins; a chapter title lower on the page is kept even if it repeats
         if L is p[0] and L["y0"] / L["H"] > first_y + 0.08 and L["y1"] < 0.85 * L["H"]:
@@ -967,7 +983,18 @@ def build_document(path: str, source_name: str) -> Document:
             if wraps and not heading_like and not cur0["lines"][-1]["text"].rstrip().endswith((",", ":")) \
                     and L["y1"] - L["y0"] >= 0.8 * (cur0["lines"][-1]["y1"] - cur0["lines"][-1]["y0"]):
                 heading_like = big = True                  # a big title's second line ("regional identity")
-            if heading_like and not wraps and not L.get("figure") and not _heading_text_ok(L["text"], short, big):
+            # a capitals title's next line ("THE REASONS OF MISRULE:" / "YOUTH GROUPS AND CHARIVARIS IN"): the
+            # title above is left open and this line is set in the same capitals right under it
+            caps_wrap = cur0 is not None and cur0["kind"] == "heading" and prev is not None \
+                and cur0["page"] == L["page"] and cur0["lines"][-1] is prev \
+                and (prev["text"].rstrip().endswith((",", ":"))
+                     or (re.findall(r"[A-Za-z]+", prev["text"]) or [""])[-1].lower() in _FUNC) \
+                and prev["text"].upper() == prev["text"] and L["text"].upper() == L["text"] \
+                and len(L["text"].split()) >= 2 and re.search(r"[A-Z]{3}", L["text"]) and no_term \
+                and gap_above < 1.2 * L["h"] and abs((L["y1"] - L["y0"]) - (prev["y1"] - prev["y0"])) < 0.25 * body_h
+            if caps_wrap:
+                heading_like = True
+            if heading_like and not wraps and not caps_wrap and not L.get("figure") and not _heading_text_ok(L["text"], short, big):
                 heading_like = False
             indent = L["x0"] - margin > body_h * 0.9
             if indent and prev is not None and abs(L["x0"] - prev["x0"]) < body_h * 0.5 and \
@@ -1079,6 +1106,7 @@ def build_document(path: str, source_name: str) -> Document:
         notes.append(f"Auto-corrected {len(fixes)} OCR misreadings using look-alike character rules "
                      f"(e.g., {', '.join(sorted(set(fixes))[:6])}).")
     blocks = _not_headings(blocks)
+    blocks = _sentence_heads(blocks)
     blocks = _relevel(blocks)
     blocks = _normalize_heading_levels(blocks)
     blocks = _references_and_punct(blocks)
@@ -1519,6 +1547,53 @@ def _title_page(blocks):
             continue
         if b in first and b.kind == "heading":
             b = Block("para", text=b.text, page=b.page)
+        out.append(b)
+    return out
+
+
+def _sentence_heads(blocks):
+    """A line of running text taken for a heading (the first line of a paragraph after a break, set apart at the
+    top of a page): it carries on into the paragraph below in lower case ("... between childhood and adolescence"
+    / "before the end of ..."), leaves a bracket open ("(like Guillaume" / "Paradin, ..."), or holds the end of
+    one sentence and the start of the next ("Fools. Catholic reformers ..."). It goes back into its paragraph."""
+    out = []
+    first = True
+    skip = set()
+    for n, b in enumerate(blocks):
+        if n in skip:
+            continue
+        if b.kind != "heading" or first:
+            first = first and b.kind != "heading"
+            out.append(b)
+            continue
+        t = (b.text or "").strip()
+        nxt = blocks[n + 1] if n + 1 < len(blocks) else None
+        runs_on = nxt is not None and nxt.kind == "para" and nxt.page in (b.page, b.page + 1) and \
+            (nxt.text or "")[:1].islower() and not t.endswith((".", ":", "?", "!"))
+        # a title-case heading stays a heading ("The Network is the Message"); a short lower-case line under it
+        # on the same page is its second line ("Self-evolution of the Internet: Shaping the Network" / "by Using it")
+        long_words = [w for w in t.split() if len(re.sub(r"\W", "", w)) >= 4]
+        if runs_on and long_words and sum(w[:1].isupper() for w in long_words) >= 0.75 * len(long_words):
+            if nxt.page == b.page and len(nxt.text.split()) <= 4 and not nxt.text.rstrip().endswith("."):
+                b.text = t + " " + nxt.text.strip()
+                skip.add(n + 1)
+            out.append(b)
+            continue
+        open_paren = t.count("(") > t.count(")")
+        two_sentences = re.search(r"[a-z]{2}[.?!][’”\"]? [A-Z]", t) is not None and len(t.split()) >= 5
+        # a sentence's end ("... was entitled Charivari.1°°", its note number misread), or an author's
+        # signature with their university ("University of Toronto Natalie Zemon Davis")
+        sentence = re.search(r"[a-z]{2}[.!?]\s?[^\w\s]{0,4}\d{0,3}[^\w\s]{0,3}$", t) is not None \
+            and len(t.split()) >= 4
+        # a picture credit or citation ("Jean Tricou (Lyon, 1929), p. 6")
+        sentence = sentence or re.search(r"\(.*\d{4}\),?\s*pp?\.\s*\d+\s*$", t) is not None
+        signature = re.search(r"\b(Universit\w*|College|Institut\w*)\b", t) is not None and len(t.split()) <= 8
+        if runs_on or (open_paren and nxt is not None and nxt.kind == "para") or two_sentences or sentence or signature:
+            if (runs_on or open_paren) and nxt is not None and nxt.kind == "para":
+                nxt.text = t + " " + nxt.text.lstrip()
+                continue
+            out.append(Block("para", text=t, page=b.page))
+            continue
         out.append(b)
     return out
 

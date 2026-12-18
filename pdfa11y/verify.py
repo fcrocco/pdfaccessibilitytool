@@ -732,16 +732,21 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
     # Only lines whose words start one of those list items lose their number, so a numbered heading
     # ("5. Perturbation ...") keeps its printed number.
     key = lambda t: re.sub(r"\s+", "", t)[:12]
-    li_keys = []
+    li_keys, li_nums = [], []                   # (the number the browser prints for each item)
     for h_ in htmls:
         for ol in BeautifulSoup(h_, "lxml").find_all("ol"):
             if ol.find_parent(attrs={"data-a11y": "added"}) or "refs" in (ol.get("class") or []) \
                     or ol.find_parent("nav", class_="toc"):      # a printed contents list keeps its own numbers
                 continue
-            for li in ol.find_all("li", recursive=False):
+            try:
+                n0 = int(ol.get("start") or 1)
+            except ValueError:
+                n0 = 1
+            for n, li in enumerate(ol.find_all("li", recursive=False)):
                 for t in li.select("[data-a11y-original]"):      # a formula reads as the page printed it
                     t.replace_with(t["data-a11y-original"])
                 li_keys.append(key(li.get_text("")))
+                li_nums.append(n0 + n)
     ul_keys = [key(li.get_text("")) for h_ in htmls for ul in BeautifulSoup(h_, "lxml").find_all("ul")
                for li in ul.find_all("li", recursive=False)]
     for k in stars:
@@ -750,17 +755,25 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
             kept[k] = rest
             cats["list bullet → list markup"] += 1
     for k, t in enumerate(kept):
-        m = re.match(r"^\s*\d{1,2}[.)]\s+", t) or re.fullmatch(r"\s*\d{1,2}[.)]\s*", t)
+        m = re.match(r"^\s*\d{1,2}[.)](?:\s+|(?=[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]))", t) \
+            or re.fullmatch(r"\s*\d{1,2}[.)]\s*", t)
         lk = key(t[m.end():]) if m else ""
         if m and not lk and k + 1 < len(kept):
             lk = key(kept[k + 1])                       # the number set alone on its line, the item's words beside it
         # the original line may end before the list item's first words do (a line break): compare the shorter
         # (one Chinese, Japanese, or Korean character is a whole word: "1. 一")
-        long_enough = lambda x: len(x) >= 2 or bool(re.match(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]", x))
-        hit = next((j for j, x in enumerate(li_keys) if long_enough(lk) and long_enough(x)
-                    and (x.startswith(lk) or lk.startswith(x))), None) if lk else None
+        # (a one-character item must also carry the printed number: "5. 我" is item 5, not another list's "我")
+        num = int(re.match(r"\s*(\d{1,2})", t).group(1)) if m else 0
+        long_enough = lambda x, j: len(x) >= 2 or bool(re.match(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]", x)) \
+            and li_nums[j] == num
+        cands = [j for j, x in enumerate(li_keys) if long_enough(lk, j) and long_enough(x, j)
+                 and (x.startswith(lk) or lk.startswith(x))] if lk else []
+        # (the item that carries the same number first: two lists can start alike, "2. 艾美是中国人")
+        # (a short start, "3. 艾美" in a table, may only take an item with its own number)
+        hit = next((j for j in cands if li_nums[j] == num), cands[0] if cands and len(lk) >= 12 else None)
         if hit is not None:
             li_keys.pop(hit)
+            li_nums.pop(hit)
             kept[k] = t[m.end():]
             cats["list number → <ol> numbering"] += 1
     out_text = "\n".join(remediated_text(h_) for h_ in htmls)
