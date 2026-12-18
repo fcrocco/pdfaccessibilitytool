@@ -755,7 +755,9 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         if m and not lk and k + 1 < len(kept):
             lk = key(kept[k + 1])                       # the number set alone on its line, the item's words beside it
         # the original line may end before the list item's first words do (a line break): compare the shorter
-        hit = next((j for j, x in enumerate(li_keys) if len(lk) >= 2 and len(x) >= 2
+        # (one Chinese, Japanese, or Korean character is a whole word: "1. 一")
+        long_enough = lambda x: len(x) >= 2 or bool(re.match(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]", x))
+        hit = next((j for j, x in enumerate(li_keys) if long_enough(lk) and long_enough(x)
                     and (x.startswith(lk) or lk.startswith(x))), None) if lk else None
         if hit is not None:
             li_keys.pop(hit)

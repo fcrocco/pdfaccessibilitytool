@@ -330,6 +330,10 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             if refs:
                 tag = "ol"
             items = []
+            # a numbered list that carries on after a break ("4. 四" after "1. 一 ... 3. 三") keeps its printed
+            # numbers: the <ol> starts at its first item's number
+            first = re.match(r"^\s*(?:<[^>]+>\s*)*(\d{1,2})(?:</[^>]+>)*[.)]", b.items[0]) if b.items else None
+            start = int(first.group(1)) if b.ordered and first and not refs else 1
             for it in b.items:
                 it = html.escape(it) if doc.source_kind == "scanned" else inline(it)
                 if b.ordered and not refs:
@@ -342,7 +346,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             cls = ' class="refs"' if refs else ""
             if not refs and not b.ordered and all(re.match(r"\s*\d{1,2}\.\s", it) for it in b.items):
                 cls = ' class="notes"'                    # numbered notes carry their own numbers
-            out.append(f"<{tag}{cls}>" + "".join(items) + f"</{tag}>")
+            st_attr = f' start="{start}"' if tag == "ol" and start > 1 else ""
+            out.append(f"<{tag}{cls}{st_attr}>" + "".join(items) + f"</{tag}>")
         elif k == "dl":
             parts = []
             for term, vals in b.items:
