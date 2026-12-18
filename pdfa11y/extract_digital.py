@@ -63,6 +63,12 @@ def xy_cut(items, depth=0, cuts=()):
             top_l, top_r = min(i.bbox.y0 for i in left), min(i.bbox.y0 for i in right)
             if abs(top_l - top_r) < 30 or not _has_hgap(items):
                 return xy_cut(left, depth + 1, cuts) + xy_cut(right, depth + 1, cuts)
+    # two columns with a box set into the bottom of both (a textbook's "Thinking Critically" questions under a
+    # Point/Counterpoint feature): each column, then the box
+    inset = _inset_box_cut(items, band_h)
+    if inset:
+        left, right, box = inset
+        return xy_cut(left, depth + 1, cuts) + xy_cut(right, depth + 1, cuts) + xy_cut(box, depth + 1, cuts)
     # horizontal cut at the widest clear gap (classic XY-cut), then recurse
     ys = sorted(items, key=lambda it: it.bbox.y0)
     bottom, best, at = ys[0].bbox.y1, 0, None
@@ -82,6 +88,23 @@ def xy_cut(items, depth=0, cuts=()):
         rest = xy_cut([o for o in items if o not in note], depth + 1, cuts)
         return _insert_note(rest, sorted(note, key=lambda o: (o.bbox.y0, o.bbox.x0)))
     if at is None:
+        # no clear gap because a picture behind the text (a banner across two columns) touches every row: the
+        # text's own columns, after the picture
+        pics = [it for it in items if it.kind != "line"]
+        words = [it for it in items if it.kind == "line"]
+        if pics and len(words) >= 4 and all(p_.kind == "figure" for p_ in pics):
+            xs_ = sorted(words, key=lambda it: it.bbox.x0)
+            reach = xs_[0].bbox.x1
+            for it in xs_[1:]:
+                if it.bbox.x0 - reach >= 9:
+                    c = (reach + it.bbox.x0) / 2
+                    left = [w for w in words if w.bbox.x1 <= c]
+                    right = [w for w in words if w.bbox.x0 >= c]
+                    if len(left) >= 2 and len(right) >= 2 and len(left) + len(right) == len(words) \
+                            and all(p_.bbox.x0 < c < p_.bbox.x1 for p_ in pics):
+                        return sorted(pics, key=lambda it: (it.bbox.y0, it.bbox.x0)) + \
+                            xy_cut(left, depth + 1, cuts) + xy_cut(right, depth + 1, cuts)
+                reach = max(reach, it.bbox.x1)
         # no clear gap, e.g. a full-width table touching the columns above it: split where the
         # item that spans a known column boundary starts or ends, so the columns stay apart
         for c in cuts:
@@ -94,7 +117,98 @@ def xy_cut(items, depth=0, cuts=()):
                 if above and below and len(above) + len(below) == len(items):
                     return xy_cut(above, depth + 1, cuts) + xy_cut(below, depth + 1, cuts)
         return sorted(items, key=lambda it: (round(it.bbox.y0 / 3), it.bbox.x0))
-    return xy_cut(ys[:at], depth + 1, cuts) + xy_cut(ys[at:], depth + 1, cuts)
+    upper, lower = ys[:at], ys[at:]
+    if best < 6:
+        # a narrow gap between two parts set in the same two columns (a feature's headings and quotes, then its
+        # columns of text, with a box set into their bottoms): each column read top to bottom across both parts
+        both = _same_columns(upper, lower, band_h)
+        if both:
+            pics, left, right, box = both
+            return sorted(pics, key=lambda it: (it.bbox.y0, it.bbox.x0)) + xy_cut(left, depth + 1, cuts) + \
+                xy_cut(right, depth + 1, cuts) + xy_cut(box, depth + 1, cuts)
+    return xy_cut(upper, depth + 1, cuts) + xy_cut(lower, depth + 1, cuts)
+
+
+def _prose(col, n=25) -> bool:
+    """Lines of running text (a column of prose), not a table's column of symbols or a formula's number."""
+    t = [len((i.data.get("text", "") if isinstance(i.data, dict) else "").strip()) for i in col if i.kind == "line"]
+    return bool(t) and statistics.median(t) >= n
+
+
+def _same_columns(upper, lower, band_h):
+    """(pictures of the upper part, left column, right column, inset box) when the text of both parts splits at
+    one gutter: the lower part's own columns (or columns around an inset box), the upper part's lines on either
+    side of the same gutter. Else None."""
+    inset = _inset_box_cut(lower, band_h)
+    if inset:
+        l2, r2, box = inset
+    else:
+        lines = [it for it in lower if it.kind == "line"]
+        if len(lines) != len(lower) or len(lines) < 6:
+            return None
+        xs = sorted(lines, key=lambda it: it.bbox.x0)
+        reach, c2 = xs[0].bbox.x1, None
+        for it in xs[1:]:
+            if it.bbox.x0 - reach >= 9:
+                c2 = (reach + it.bbox.x0) / 2
+                break
+            reach = max(reach, it.bbox.x1)
+        if c2 is None:
+            return None
+        l2, r2, box = [i for i in lines if i.bbox.x1 <= c2], [i for i in lines if i.bbox.x0 >= c2], []
+        if len(l2) + len(r2) != len(lines):
+            return None
+    if len(l2) < 3 or len(r2) < 3 or not _prose(l2) or not _prose(r2):
+        return None
+    g0, g1 = max(i.bbox.x1 for i in l2), min(i.bbox.x0 for i in r2)
+    words = [it for it in upper if it.kind == "line"]
+    pics = [it for it in upper if it.kind != "line"]
+    l1 = [w for w in words if w.bbox.x1 <= g1 - 2 and w.bbox.x0 < g0]
+    r1 = [w for w in words if w.bbox.x0 >= g0 + 2 and w.bbox.x1 > g1]
+    if not l1 or not r1 or len(l1) + len(r1) != len(words):
+        return None
+    return pics, l1 + l2, r1 + r2, box
+
+
+def _inset_box_cut(items, band_h):
+    """Two columns whose bottoms narrow around a box set into the middle of the page, over the gutter. The
+    gutter is clear above the box; the box's lines cross it. Returns (left column, right column, box) or None."""
+    lines = [it for it in items if it.kind == "line"]
+    if len(lines) < 12:
+        return None
+    ys = sorted(items, key=lambda it: it.bbox.y0)
+    upper = ys[: max(6, len(ys) // 2)]
+    xs = sorted(upper, key=lambda it: it.bbox.x0)
+    reach, cands = xs[0].bbox.x1, []
+    for it in xs[1:]:
+        if it.bbox.x0 - reach >= 9:
+            cands.append((reach + it.bbox.x0) / 2)
+        reach = max(reach, it.bbox.x1)
+    for c in cands:
+        cross = [it for it in items if it.bbox.x0 < c - 3 and it.bbox.x1 > c + 3]
+        if len(cross) < 2:
+            continue
+        top = min(it.bbox.y0 for it in cross)
+        bx0, bx1 = min(it.bbox.x0 for it in cross), max(it.bbox.x1 for it in cross)
+        box = [it for it in items if it.bbox.y0 >= top - 2 and it.bbox.x0 >= bx0 - 2 and it.bbox.x1 <= bx1 + 2]
+        rest = [it for it in items if it not in box]
+        left = [it for it in rest if it.bbox.x1 <= c]
+        right = [it for it in rest if it.bbox.x0 >= c]
+        if len(left) + len(right) != len(rest) or len(left) < 4 or len(right) < 4 or not _prose(left) \
+                or not _prose(right):
+            continue
+        lx0, rx1 = min(i.bbox.x0 for i in left), max(i.bbox.x1 for i in right)
+        lh = max(i.bbox.y1 for i in left) - min(i.bbox.y0 for i in left)
+        rh = max(i.bbox.y1 for i in right) - min(i.bbox.y0 for i in right)
+        # (set into the columns: narrower than both together, below their tops, and the columns run on beside it)
+        if bx0 < lx0 + 20 or bx1 > rx1 - 20 or lh < 0.5 * band_h or rh < 0.5 * band_h:
+            continue
+        if top < min(i.bbox.y0 for i in left) + 0.3 * band_h or top < min(i.bbox.y0 for i in right) + 0.3 * band_h:
+            continue
+        if not any(i.bbox.y1 > top + 2 for i in left) or not any(i.bbox.y1 > top + 2 for i in right):
+            continue
+        return left, right, box
+    return None
 
 
 def _sidebar(side, other):

@@ -950,6 +950,7 @@ def build_document(path: str, source_name: str) -> Document:
     if fixes:
         notes.append(f"Auto-corrected {len(fixes)} OCR misreadings using look-alike character rules "
                      f"(e.g., {', '.join(sorted(set(fixes))[:6])}).")
+    blocks = _not_headings(blocks)
     blocks = _relevel(blocks)
     blocks = _normalize_heading_levels(blocks)
     blocks = _references_and_punct(blocks)
@@ -1498,6 +1499,33 @@ def _join_title_lines(blocks):
     return out
 
 
+_CAPTION_NO = re.compile(r"^\s*\d{1,3}\s+[A-Z]")
+
+
+def _not_headings(blocks):
+    """Headings that are not: the document's title printed again (on the title page, over the first chapter),
+    and a chart's labels read beside the picture ("WAVELENGTH", "Satellite"): a short heading next to a short
+    label (a few words without a full stop, or a unit "= 10-13 meters"), with a numbered caption nearby."""
+    first = next((b for b in blocks if b.kind == "heading"), None)
+    key = lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower())
+    labelish = lambda o: o is not None and o.kind == "para" and len((o.text or "").split()) <= 8 \
+        and not re.search(r"[.!?]$", (o.text or "").strip()) and not _CAPTION_NO.match(o.text or "")
+    out = []
+    for i, b in enumerate(blocks):
+        if b.kind == "heading" and b is not first:
+            if first is not None and key(b.text) == key(first.text):
+                b = Block("para", text=b.text, page=b.page)
+            elif len((b.text or "").split()) <= 3:
+                prev = blocks[i - 1] if i else None
+                nxt = blocks[i + 1] if i + 1 < len(blocks) else None
+                near = [o for o in blocks[max(0, i - 3):i + 4] if o.page == b.page]
+                if (labelish(prev) and prev.page == b.page or labelish(nxt) and nxt.page == b.page) \
+                        and any(o.kind == "para" and _CAPTION_NO.match(o.text or "") for o in near):
+                    b = Block("para", text=b.text, page=b.page)
+        out.append(b)
+    return out
+
+
 def _merge_heading_leadins(blocks):
     out = []
     for b in blocks:
@@ -1511,7 +1539,12 @@ def _merge_heading_leadins(blocks):
                               or all(x[:1].isupper() or x.lower() in _TITLE_LEADS for x in lead_words)
                               and lead_words[0][:1].isupper() and not re.search(r"[.:;,!?\d]", out[-1].text.rstrip().rstrip(".")))))):
             lead = out.pop()
-            b.text = lead.text + " " + b.text
+            lt = lead.text.rstrip()
+            if lt.endswith(".") and not re.search(r"[.:;,!?\d]", lt[:-1]):
+                # (a speck read as a full stop after a title's first words: "The Magnetic." over "Shell ...")
+                _log_change("OCR cleanup (specks, look-alike characters)", lead.text + " " + b.text, lt[:-1] + " " + b.text)
+                lt = lt[:-1]
+            b.text = lt + " " + b.text
         out.append(b)
     return out
 
