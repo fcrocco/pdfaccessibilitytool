@@ -249,6 +249,7 @@ def ai_context() -> dict:
     """What a document's AI switch does on this server, for the pages that describe it."""
     return {"ai_available": ai_available(), "alt_available": ai_settings.available(), "math_on": math_settings.any_on(),
             "math_marker": math_settings.enabled(), "math_arxiv": math_settings.arxiv_on(),
+            "math_free": math_settings.free_on() and not math_settings.enabled(),
             "ai": ai_settings.describe()}
 
 
@@ -882,7 +883,8 @@ def _settings_page(request, status_code=200, errors=None, form=None, test=None):
                 locked=ai_settings.locked(), allow_ai=settings.allow_ai, ai=ai_settings.describe(),
                 ai_available=ai_settings.available(), test=test,
                 math={"on": math_settings.switched_on(), "installed": math_settings.installed(),
-                      "arxiv": math_settings.arxiv_on(),
+                      "arxiv": math_settings.arxiv_on(), "free": math_settings.free_on(),
+                      "models": math_settings.models_installed(),
                       "program": math_settings.program()})
 
 
@@ -941,10 +943,10 @@ async def settings_save(request: Request):
 
 @app.post("/settings/math")
 def math_settings_save(request: Request, csrf: str = Form(""), math_marker: str = Form(""),
-                       math_arxiv: str = Form("")):
+                       math_arxiv: str = Form(""), math_free: str = Form("")):
     require_ai_admin(request)
     check_csrf(request, csrf)
-    math_settings.save(math_marker == "on", math_arxiv == "on")
+    math_settings.save(math_marker == "on", math_arxiv == "on", math_free == "on")
     return RedirectResponse("/settings?msg=math_saved", status_code=303)
 
 

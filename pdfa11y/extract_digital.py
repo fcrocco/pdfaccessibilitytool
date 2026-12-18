@@ -1234,6 +1234,7 @@ def build_document(path: str, source_name: str) -> Document:
                 blocks[-1].y = it.bbox.y0
                 blocks[-1].eq_size = it.data.get("size")
                 blocks[-1].preview_png = it.data.get("preview")
+                blocks[-1].eq_rect = it.data.get("rect")      # where it is printed (formula_model crops it)
                 prev_line = None
                 continue
             if it.kind == "figure":
@@ -3762,7 +3763,7 @@ def _find_equations(page, lines, body):
             png = equation_image(page, body_rect)
             lin = _stream_text(band, N)
             items.append(Item("equation", rect, 0, {"png": png, "num": _clean(N["text"]).strip("()"), "text": lin,
-                                                    "size": (body_rect.width, body_rect.height),
+                                                    "size": (body_rect.width, body_rect.height), "rect": tuple(body_rect),
                                                 "preview": _preview(page, body_rect, png)}))
             used |= {id(L) for L in band}
             continue
@@ -3822,7 +3823,7 @@ def _find_equations(page, lines, body):
         lin = _stream_text(band, N)
         num = _clean(N["text"]).strip("()")
         items.append(Item("equation", rect, 0, {"png": png, "num": num, "text": lin,
-                                                "size": (body_rect.width, body_rect.height),
+                                                "size": (body_rect.width, body_rect.height), "rect": tuple(body_rect),
                                                 "preview": _preview(page, body_rect, png)}))
         used |= {id(L) for L in band}
     return items, used, extra

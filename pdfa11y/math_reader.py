@@ -38,11 +38,13 @@ def marker_on() -> bool:
 
 
 def enabled() -> bool:
-    """Formulas are read at all: by Marker, or from the article's LaTeX on arXiv alone."""
+    """Formulas are read at all: by Marker, by the free models (pdfa11y/formula_model.py), or from the article's
+    LaTeX on arXiv alone."""
     if marker_on():
         return True
     from . import arxiv_source
-    return os.environ.get("MATH_READER", "none").strip().lower() == "arxiv" and arxiv_source.enabled()
+    reader = os.environ.get("MATH_READER", "none").strip().lower()
+    return reader == "free" or (reader == "arxiv" and arxiv_source.enabled())
 
 
 # ---------------------------------------------------------------- characters
@@ -385,6 +387,7 @@ class Stream:
         self.tokens = TOKEN_RE.findall(h)
         self.chars, self.tok, self.level, self.mathy = [], [], [], []
         self.raw = []                      # the printed character each folded one comes from
+        self.styled = []                   # set in italic (<em>, <i>)
         self.space_before = []
         stack = []
         pending_space = False
@@ -407,6 +410,7 @@ class Stream:
                 # characters from both sides of it)
                 self.chars.append("\x00")
                 self.raw.append("\x00")
+                self.styled.append(False)
                 self.tok.append(i)
                 self.level.append([])
                 self.mathy.append(False)
@@ -422,6 +426,7 @@ class Stream:
             for f in fold(ch):
                 self.chars.append(f)
                 self.raw.append(ch)
+                self.styled.append(styled)
                 self.tok.append(i)
                 self.level.append(levels)
                 self.mathy.append(is_mathy(ch) or styled or bool(levels))
@@ -960,7 +965,10 @@ def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
     allowing only for marks a PDF draws as lines or pictures instead of storing them as characters: over- and
     underlines, wide hats and tildes, big operators (∑, ∫), and stretched brackets and braces (which the page
     may store as pieces, or not at all). Every other printed character must be in the formula, and nothing else."""
-    shown_t = _dots("".join(mathml_chars(mathml)[0][0])).replace("◻", "□")
+    try:
+        shown_t = _dots("".join(mathml_chars(mathml)[0][0])).replace("◻", "□")
+    except Exception:                                  # noqa: BLE001  MathML the parser refuses never matches
+        return False
     printed_t = _dots("".join(fold(ch) for ch in printed_text)).replace("◻", "□")
     printed_t = _drawn_arrows(latex, printed_t)
     if not re.search(r"\\(square|Box)(?![a-zA-Z])", latex):
