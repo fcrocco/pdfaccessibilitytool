@@ -190,8 +190,8 @@ Even with a provider configured, AI is off for each upload unless the uploader t
 
 Reads formulas inside sentences (X_t, CP^{n+1}, k/2π) as math: MathML in the HTML and `<Formula>` tags with
 spoken text in the PDF, so a screen reader says "X sub t" instead of "X t". The **Math Equations** section of the
-AI settings page has three tick boxes, each usable alone: "Use the article's own LaTeX from arXiv" (fast, needs no
-install, only for articles posted on arXiv; see below), "Use the free formula reader on this computer" (any typed
+AI settings page has three tick boxes, each usable alone: "Also use the article's LaTeX from arXiv" (fast, needs no
+install, only for articles posted on arXiv; see below), "Read formulas as math" (any typed
 article, free for any use; see "The free formula reader" below), and "Use the Marker model on this computer" (any
 article; a math-reading model on this server, nothing is sent anywhere; steps 1 and 2 below). With Marker and the
 free reader both ticked, Marker is used.
@@ -240,7 +240,7 @@ Setup (models in their own Python environment, about 1.7 GB with the models):
    (`docling-project/CodeFormulaV2`, about 1.2 GB) needs `torch` and `transformers` in the same environment.
 2. In `.env` (or `run-server.sh`): `MATH_MODEL_PYTHON=<that venv>/bin/python`, `MATH_MODEL_GRANITE=<Granite's
    folder>` (a folder name ending in `-mlx` runs on mlx-vlm), and optionally `MATH_MODEL_CODEFORMULA=<its folder>`.
-3. Tick "Use the free formula reader on this computer". Without the models it still rebuilds what the page's
+3. Tick "Read formulas as math". Without the models it still rebuilds what the page's
    letters allow, and the settings page says the models aren't set up.
 
 Speed on the owner's M4 Pro (24 GB): Apple-chip Granite reads an equation in about 0.6 s (3.7 GB of memory).
