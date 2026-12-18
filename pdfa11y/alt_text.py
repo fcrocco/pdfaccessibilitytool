@@ -142,7 +142,7 @@ def _plain_speech(t: str) -> str:
 
 
 _DECOR = re.compile(r"^(?:a |an )?[\w\s,-]{0,40}?\bdecorative\b[\w\s,-]{0,60}\b(?:divider|line|rule|border|bar|ornament|flourish|"
-                    r"separator|frame|pattern|zigzag|stripe|swirl|band|banner background)s?\.?$", re.I)
+                    r"separator|frame|pattern|zigzag|stripe|swirl|band|banner|banner background)s?\.?$", re.I)
 
 
 def _says_decorative(alt: str) -> bool:
@@ -390,6 +390,17 @@ def _same_kind_icons(out, images, kinds, ai_log=None, pages=None):
     one_per_page = None not in pg and len(set(pg)) == len(pg) >= 4
     if not one_per_page and sum(bool(out[k].get("decorative")) for k in group) * 2 < len(group):
         return
+    if one_per_page:
+        # the set's other members: a black symbol on a page of the run that has none yet, drafted in a few words
+        # without the word "icon" ("Two crossed swords above a paw print")
+        lo, hi = min(pg), max(pg)
+        for k, e in out.items():
+            p_ = (pages or {}).get(k)
+            if k not in group and e.get("source") == "ai-draft" and kinds.get(k) not in ("icon", "equation") \
+                    and p_ is not None and lo <= p_ <= hi and p_ not in pg and not e.get("description") \
+                    and len((e.get("alt") or "").split()) <= 12 and _two_tone(images.get(k) or b""):
+                group.append(k)
+                pg.append(p_)
     for k in group:
         if not out[k].get("decorative"):
             if ai_log is not None:
