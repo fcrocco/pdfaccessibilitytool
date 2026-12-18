@@ -871,17 +871,24 @@ def build_document(path: str, source_name: str) -> Document:
     # ---------- running headers / footers
     def norm(t):
         return re.sub(r"\d+", "#", _clean(t).lower())
+
+    def note_start(L):
+        # a footnote at the foot of the page ("4  Op. cit., p. 104."): its number is set smaller than its text
+        # or raised. Notes repeat in shape from page to page ("# op. cit., p. #.") but are not furniture.
+        sp = [s_ for s_ in L["spans"] if s_["text"].strip()]
+        return len(sp) >= 2 and re.fullmatch(r"\s*\d{1,3}\s*", sp[0]["text"]) is not None \
+            and (sp[0]["size"] < 0.85 * sp[1]["size"] or bool(sp[0]["flags"] & 1))
     zone_count = Counter()
     zone_sets = []
     for pno, lines in enumerate(page_lines):
         H = doc[pno].rect.height
         seen = set()
         for L in lines:
-            if L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H:
+            if (L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H) and not note_start(L):
                 seen.add(norm(L["text"]))
         zone_count.update(seen)
         # (footers only: a first page's journal line under a running head is the work's citation, not furniture)
-        zone_sets.append({norm(L["text"]) for L in lines if L["bbox"].y0 > 0.85 * H})
+        zone_sets.append({norm(L["text"]) for L in lines if L["bbox"].y0 > 0.85 * H and not note_start(L)})
     # a footer that carries more on one page ("Form 1040 (2026)" and, on page 1 only, "Created 11/17/26"):
     # the part every page repeats counts on that page too
     for k in [k for k in zone_count if len(k) >= 8]:
@@ -916,6 +923,10 @@ def build_document(path: str, source_name: str) -> Document:
                     (L["bbox"].y1 < 0.09 * H or L["bbox"].y0 > 0.85 * H) and _alone_but_header(L, lines):
                 num_y[round(L["bbox"].y0 / 4)] += 1
     folio_y = {y for y, c in num_y.items() if c >= max(2, 0.4 * npages)}
+    # the journal's name as the running header ("Convergențe Divergențe"): on the first page, set larger in the
+    # masthead ("Convergențe / Divergențe"), it is not the article's title or a heading
+    letters = lambda t: re.sub(r"[\W\d_]+", "", t.lower())
+    mastheads = {letters(k) for k in repeated if len(letters(k)) >= 6}
     artifacts = 0
     for pno, lines in enumerate(page_lines):
         H = doc[pno].rect.height
@@ -1370,7 +1381,7 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _fix_headerless_tables(blocks)
     blocks = _letterspaced(blocks)
     blocks = _merge_continued(blocks)
-    blocks = _classify_headings(blocks, body)
+    blocks = _classify_headings(blocks, body, mastheads)
     blocks = _join_across_page_notes(blocks)
     blocks = _join_across_footnotes(blocks)
     blocks = _group_lists(blocks)
@@ -2274,7 +2285,27 @@ def _inside(a, r, tol=2):
     return a.x0 >= r.x0 - tol and a.y0 >= r.y0 - tol and a.x1 <= r.x1 + tol and a.y1 <= r.y1 + tol
 
 
-def _classify_headings(blocks, body):
+_AFFILIATION = re.compile(r"\b(Universit\w*|Univ\.|College|Coll[eè]ge|Institut\w*|Department|D[ée]partement|Faculty|"
+                          r"Facult\w*|School of|Laborato\w*|Academy|Acad[ée]mie)\b", re.I)
+
+
+def _byline(blocks, n, first_page):
+    """An article's byline on its first page: an author's institution under the title ("University of
+    Craiova"), and the author's name just above it ("Ionel BUŞE"). Neither is a heading."""
+    b = blocks[n]
+    if b.page != first_page:
+        return False
+    is_aff = lambda x: x is not None and x.kind in ("para", "heading") and x.page == first_page and x.text \
+        and _AFFILIATION.search(x.text) is not None and len(x.text.split()) <= 10 and getattr(x, "nlines", 1) <= 2 \
+        and not x.text.rstrip().endswith((".", ":"))
+    if is_aff(b):
+        return True
+    nxt = blocks[n + 1] if n + 1 < len(blocks) else None
+    return is_aff(nxt) and 1 <= len((b.text or "").split()) <= 5 and getattr(b, "nlines", 1) == 1 \
+        and not re.search(r"\d", b.text or "")
+
+
+def _classify_headings(blocks, body, mastheads=()):
     cands = []
     # a column label of a numbered series ("Dependent 4" after "Dependent 1  Dependent 2  Dependent 3"): the others
     # are in the page's text, so this one is a label like them, not a heading
@@ -2293,8 +2324,13 @@ def _classify_headings(blocks, body):
     for b in blocks:
         if b.kind in ("para", "listitem") and getattr(b, "rect", None) is not None and b.text:
             lines_on.setdefault(b.page, []).append(b)
-    for b in blocks:
+    first_page = min((b.page for b in blocks if b.text), default=1)
+    for n, b in enumerate(blocks):
         if b.kind != "para" or "\ue000" in (b.html or ""):      # a form label with its box is not a heading
+            continue
+        if b.page == first_page and mastheads and re.sub(r"[\W\d_]+", "", (b.text or "").lower()) in mastheads:
+            continue                                     # the journal's name in the first page's masthead
+        if _byline(blocks, n, first_page):
             continue
         m = re.fullmatch(r"\s*([A-Z][a-z]+) (\d{1,2})\s*", b.text or "")
         if m and getattr(b, "form_page", False) and len(series.get((b.page, m.group(1)), ())) >= 3:
@@ -3419,6 +3455,11 @@ def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(),
         sa = [s_ for s_ in A["spans"] if s_["text"].strip()]
         sl = [s_ for s_ in L["spans"] if s_["text"].strip()]
         if not (sa and sl) or sa[-1]["size"] > 0.86 * body or sl[0]["size"] > 0.86 * body:
+            return False
+        # footnotes in small print: a line that ends in the notes' own text size is not a raised piece, and the
+        # next note ("2  Voir ...", its number set smaller than its text) is not a lowered one
+        if len(sl) >= 2 and re.fullmatch(r"\s*\d{1,3}\s*", sl[0]["text"]) and sl[0]["size"] < 0.85 * sl[1]["size"] \
+                and sa[-1]["size"] >= 0.95 * sl[1]["size"]:
             return False
         k = len(sa) - 1                                  # the raised piece may be several spans ("𝑛", "−", "2")
         while k > 0 and sa[k - 1]["size"] <= 0.86 * body:

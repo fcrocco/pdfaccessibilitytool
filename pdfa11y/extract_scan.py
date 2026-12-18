@@ -30,6 +30,15 @@ TERMINAL = tuple('.!?:;"”’)')
 def page_image(doc, i) -> Image.Image:
     page = doc[i]
     infos = sorted(page.get_image_info(xrefs=True), key=lambda x: -abs(pymupdf.Rect(x["bbox"])))
+    big = abs(page.rect)
+    over = [x for x in infos[1:] if abs(pymupdf.Rect(x["bbox"])) > 0.02 * big]
+    if infos and infos[0]["xref"] and over and abs(pymupdf.Rect(infos[0]["bbox"])) > 0.8 * big:
+        # a picture laid over the page scan (a halftone plate on a JSTOR page, stored apart from the bilevel
+        # text scan): the page is drawn whole, at the scan's own resolution, so the picture is on it too
+        w = infos[0]["width"]
+        zoom = min(w / page.rect.width, 600 / 72)
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY)
+        return Image.open(io.BytesIO(pix.tobytes("png"))).convert("L")
     if infos and infos[0]["xref"]:
         try:
             pix = pymupdf.Pixmap(doc, infos[0]["xref"])
@@ -93,6 +102,90 @@ def _find_gutter(img: Image.Image, columns: bool = False, rows=(0.12, 0.88)):
     if narrowed and (min(left, right) < 0.008 or best > 0.12 * w):
         return None              # the lower part: two real columns of text with a narrow gap, not one column
     return (lo + bstart + best // 2) * 4
+
+
+def _top_band(img: Image.Image, g: int, regions=()) -> int:
+    """On a page read as two columns: the height of a band set across the whole page above them (an article's
+    title, author, and abstract), or 0. Its lines cross the gap between the columns; below it, nothing does.
+    regions: the layout model's regions on the page; a picture or table in the band means it is not a title."""
+    small = ImageOps.autocontrast(img.resize((img.width // 4, img.height // 4)), cutoff=2)
+    a = (np.asarray(small, dtype=np.uint8) < 150)
+    h, w = a.shape
+    x, reach, need = g // 4, max(6, int(0.05 * w)), max(4, int(0.012 * w))
+    k = max(4, h // 60)                                    # about two lines of text
+    y0, y1 = int(0.04 * h), int(0.88 * h)
+
+    def has_gap(y):
+        quiet = a[y:y + k, max(0, x - reach):x + reach].mean(axis=0) < 0.02
+        run = best = 0
+        for q in quiet:
+            run = run + 1 if q else 0
+            best = max(best, run)
+        return best >= need
+    blocks = [(y, has_gap(y)) for y in range(y0, y1, k)]
+    crossing = [n for n, (y, ok) in enumerate(blocks) if not ok and y < 0.6 * h]
+    if len(crossing) < 2:
+        return 0
+    last = crossing[-1]
+    below = [ok for _, ok in blocks[last + 1:]]
+    if len(below) < 8 or sum(below) < 0.95 * len(below):
+        return 0                                          # the gap between the columns is not clear below it
+    top = blocks[last][0] + k
+    # the band must be text: no picture or table the layout model sees in it
+    if any(r["label"] in ("picture", "table") and r["box"][1] < 4 * top - 20 for r in regions):
+        return 0
+    # the clear rows under the band's last line, before the columns start
+    y = top
+    while y < y1 and a[y].mean() < 0.005:
+        y += 1
+    return min(4 * ((top + y) // 2), img.height)
+
+
+def _join_split_heads(left, right):
+    """A short line set across the gap between a page's two columns (a centred "REFERENCES") is cut in two
+    when the columns are read apart ("REFER" | "ENCES"): the right piece joins the left one. Both pieces touch
+    the cut; body lines of the columns stop short of it."""
+    for R in list(right):
+        if R.get("figure") is not None or R["x0"] > 0.006 * R["W"] or len(R["text"]) > 30:
+            continue
+        for L in left:
+            if L.get("figure") is not None or L["x1"] < L["W"] * 0.994 or len(L["text"]) > 30:
+                continue
+            ov = min(L["y1"], R["y1"]) - max(L["y0"], R["y0"])
+            if ov < 0.6 * min(L["y1"] - L["y0"], R["y1"] - R["y0"]):
+                continue
+            # a word cut by the split runs on without a space
+            cut_word = L["text"][-1:].isalpha() and R["text"][:1].isalpha()
+            L["text"] = L["text"] + ("" if cut_word else " ") + R["text"]
+            if cut_word:
+                L["words"] = L["words"][:-1] + [L["words"][-1] + R["words"][0]] + R["words"][1:]
+            else:
+                L["words"] = L["words"] + R["words"]
+            off = L["W"]
+            rwx = [(a + off, b + off) for a, b in R["wx"]]
+            if cut_word and L["wx"] and rwx:
+                L["wx"][-1] = (L["wx"][-1][0], rwx[0][1])
+                rwx = rwx[1:]
+            L["wx"] = L["wx"] + rwx
+            L["conf"] = L["conf"] + R["conf"][1 if cut_word else 0:]
+            L["x1"] = L["W"]                              # (kept inside its column: the column's edges stay)
+            L["y0"], L["y1"] = min(L["y0"], R["y0"]), max(L["y1"], R["y1"])
+            right.remove(R)
+            break
+
+
+def _band_into_column(band_lines, col_lines, col_img, band_img):
+    """The lines read from the band across the top of a page, in the first column's pixels (both pieces start at
+    the page's top left corner; _prep may have doubled either), put before that column's own lines."""
+    f = (2 if col_img.width < 1400 else 1) / (2 if band_img.width < 1400 else 1)
+    W = col_lines[0]["W"] if col_lines else int(col_img.width * (2 if col_img.width < 1400 else 1))
+    H = col_lines[0]["H"] if col_lines else int(col_img.height * (2 if col_img.width < 1400 else 1))
+    for L in band_lines:
+        for k in ("x0", "x1", "y0", "y1", "h"):
+            L[k] = L[k] * f
+        L["wx"] = [(a * f, b * f) for a, b in L["wx"]]
+        L["W"], L["H"], L["band"] = W, H, True
+    return band_lines + col_lines
 
 
 def deskew(img: Image.Image):
@@ -256,6 +349,8 @@ def ocr_document(path: str, workers: int = 4):
     ocr_document.pt_scale = {}
     ocr_document.column_pages = 0
     ocr_document.deskewed = 0
+    bands = {}                                            # job index of a first column -> the band above it
+    col_jobs = []                                         # job index of the first column of a two-column page
     for i in range(len(doc)):
         img, ang = orient(page_image(doc, i))
         rotated += ang != 0
@@ -270,18 +365,41 @@ def ocr_document(path: str, workers: int = 4):
         if g is not None:
             g = refine_gutter(img, g)
         halves = [img] if g is None else [img.crop((0, 0, g, img.height)), img.crop((g, 0, img.width, img.height))]
-        _model_pictures(img, g, i + 1, columns=col is not None)
+        regions = layout_model.find_regions(img) if layout_model.available() else None
+        top = _top_band(img, g, regions or ()) if col is not None else 0
+        if top:
+            # an article's first page: title, author, and abstract set across the whole page above the two
+            # columns. That band is read as one piece (split at the gutter its lines would be cut in half), and
+            # the columns below it are read on their own.
+            band = img.crop((0, 0, img.width, top))
+            for h in halves:
+                h.paste(255, (0, 0, h.width, top))
+            b = io.BytesIO(); band.save(b, "PNG")
+            bands[len(jobs)] = (b.getvalue(), i + 1, 0)
+        _model_pictures(img, g, i + 1, columns=col is not None, regions=regions)
         spreads += g is not None and col is None
         ocr_document.column_pages = getattr(ocr_document, "column_pages", 0) + (col is not None)
+        if col is not None:
+            col_jobs.append(len(jobs))
         for hidx, h in enumerate(halves):
             h, ang = deskew(h)
             ocr_document.deskewed = getattr(ocr_document, "deskewed", 0) + (ang != 0)
             ocr_document.halves[(i + 1, hidx)] = h
             b = io.BytesIO(); h.save(b, "PNG")
             jobs.append((b.getvalue(), i + 1, hidx))
+    # (the bands across the top of column pages are read after the columns: each joins its page's first column)
+    order = sorted(bands)
+    all_jobs = jobs + [bands[k] for k in order]
     with ProcessPoolExecutor(workers) as ex:
-        pages = list(ex.map(_ocr_half, jobs))
-        pages = _ocr_languages(jobs, pages, ex)
+        pages = list(ex.map(_ocr_half, all_jobs))
+        pages = _ocr_languages(all_jobs, pages, ex)
+    for k in col_jobs:
+        _join_split_heads(pages[k], pages[k + 1])
+    for n, k in enumerate(order):
+        pages[k] = _band_into_column(pages[len(jobs) + n], pages[k], ocr_document.halves[(all_jobs[k][1], 0)],
+                                     Image.open(io.BytesIO(bands[k][0])))
+    pages = pages[:len(jobs)]
+    ocr_document.bands = len(order)
     ocr_document.rotated = rotated
     return pages, spreads, len(doc)
 
@@ -367,13 +485,14 @@ def _dispose(cat, L):
     DISPOSITIONS.append({"category": cat, "text": L["text"], "page": L.get("page")})
 
 
-def _model_pictures(img, g, page_no, columns=False):
+def _model_pictures(img, g, page_no, columns=False, regions=None):
     """Ask the optional layout model (layout_model.py) where the pictures are on a whole page image, before it is
     split into book pages or columns, so a photo that crosses the split stays one picture. Each picture is cropped
     now and filed under the book page or column where it starts (ocr_document.pictures)."""
     if not layout_model.available():
         return
-    regions = layout_model.find_regions(img)
+    if regions is None:
+        regions = layout_model.find_regions(img)
     if layout_model.tables_available():
         for x0, y0, x1, y1 in layout_model.tables(img, regions=regions):
             if g is not None and x0 < g - 20 < g + 20 < x1:
@@ -444,8 +563,8 @@ def _place_model_pictures(keys, pages):
         return box[0] <= cx <= box[2] and box[1] <= cy <= box[3]
 
     def keep_text(L, whole_page):
-        if real_line(L):
-            return True
+        if real_line(L) or re.match(r"\s*(Fig(ure)?\.?|Map|Plate)\s*[\dIVX]+\b", L["text"]):
+            return True                                    # (a caption printed beside or across its picture)
         # a picture that fills most of the page is usually a cover: its clearly printed words are its title
         return whole_page and st.mean(L["conf"]) >= 80 and _real_ratio(L["words"]) >= 0.99
 
@@ -744,6 +863,10 @@ def build_document(path: str, source_name: str) -> Document:
     def is_running_head(L, p):
         if L is not p[0] and L is not (p[1] if len(p) > 1 else None) and L is not p[-1]:
             return False
+        # an article's title under the journal line, read with the band across the first page: it repeats as
+        # the running head on later pages but here it is the title
+        if L.get("band") and L is not p[0]:
+            return False
         # running heads live in the page margins; a chapter title lower on the page is kept even if it repeats
         if L is p[0] and L["y0"] / L["H"] > first_y + 0.08 and L["y1"] < 0.85 * L["H"]:
             return False
@@ -837,8 +960,13 @@ def build_document(path: str, source_name: str) -> Document:
             heading_like = heading_like or bool(caps_line)
             cur0 = paras[-1] if paras else None
             wraps = (cur0 is not None and cur0["kind"] == "heading" and prev is not None and cur0["page"] == L["page"]
-                     and cur0["lines"][-1]["text"].rstrip().endswith((",", ":")) and gap_above < line_gap * 2.2
-                     and len(L["text"]) < 60)
+                     and (cur0["lines"][-1]["text"].rstrip().endswith((",", ":"))
+                          or cur0["size"] > body_h * 1.18
+                          and (re.findall(r"[A-Za-z]+", cur0["lines"][-1]["text"]) or [""])[-1].lower() in _FUNC)
+                     and gap_above < line_gap * 2.2 and len(L["text"]) < 60)
+            if wraps and not heading_like and not cur0["lines"][-1]["text"].rstrip().endswith((",", ":")) \
+                    and L["y1"] - L["y0"] >= 0.8 * (cur0["lines"][-1]["y1"] - cur0["lines"][-1]["y0"]):
+                heading_like = big = True                  # a big title's second line ("regional identity")
             if heading_like and not wraps and not L.get("figure") and not _heading_text_ok(L["text"], short, big):
                 heading_like = False
             indent = L["x0"] - margin > body_h * 0.9
@@ -1181,8 +1309,14 @@ def _heading_text_ok(t, short, big=False):
     words = re.findall(r"[A-Za-z][A-Za-z'’-]*", t)
     if not words or t[:1].islower():
         return False
-    # larger type: a heading may wrap ("The Unlikely Formula: Big Science, Military Research,")
-    if (words[-1].lower() in _FUNC and len(words) > 3) or (not short and len(words) > 8):
+    # a caption ("Fig. 1. Communities visited"), a table's "Notes:", a copyright line, or a map's legend
+    # ("@ Outside the culture region"): not headings (a title that leads to its subtitle, "THE REASONS OF
+    # MISRULE:", still is)
+    if t.endswith(":") and len(words) <= 1 or re.match(r"(Fig(ure)?\.?|Map|Plate|Table)\s*[\dIVX]+\b|Sources?:", t, re.I) or not (t[:1].isalnum() or t[:1] in "“\"‘'("):
+        return False
+    # larger type: a heading may wrap ("The Unlikely Formula: Big Science, Military Research,"; "The
+    # Cajunization of French Louisiana: forging a" over "regional identity")
+    if (words[-1].lower() in _FUNC and len(words) > 3 and not big) or (not short and len(words) > 8):
         return False
     long_w = [w for w in words if len(w) > 3]
     title_case = bool(long_w) and sum(1 for w in long_w if w[:1].isupper()) >= 0.7 * len(long_w)
@@ -1493,6 +1627,14 @@ def _join_title_lines(blocks):
                 and 1 <= len(w) <= 4 and w[0][:1].isupper() and len(prev.text.split()) <= 6 \
                 and not re.search(r"[.:;!?]$", prev.text.strip()) \
                 and (prev.text.split()[-1].lower() in _TITLE_LEADS or w[0].lower() in ("and", "of", "&")):
+            prev.text = prev.text.rstrip() + " " + b.text.strip()
+            continue
+        # a long title left open on a small word ("... Louisiana: forging a") goes on in lower case on the next
+        # line ("regional identity")
+        if prev is not None and prev.kind == "heading" and b.kind in ("para", "heading") \
+                and not any(x.kind == "heading" and x.page < prev.page for x in out[:-1]) \
+                and prev.page == b.page and 1 <= len(w) <= 4 and w[0][:1].islower() \
+                and not re.search(r"[.:;!?,]$", prev.text.strip()) and prev.text.split()[-1].lower() in _FUNC:
             prev.text = prev.text.rstrip() + " " + b.text.strip()
             continue
         out.append(b)
