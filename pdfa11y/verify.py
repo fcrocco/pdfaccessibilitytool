@@ -419,7 +419,13 @@ def original_pdf_lines(path: str) -> list:
             x0, x1 = l["bbox"][0], l["bbox"][2]
             side = up(l) and (x0 > 0.85 * W or x1 < 0.15 * W)
             # 7th: the line runs up or down the page (a sideways table): never a running header or footer
-            out.append((pno, l["bbox"][1], l["bbox"][3], H, t, side, up(l)))
+            # 8th: the line starts a footnote (its number smaller than its text, or raised): never furniture,
+            # though notes repeat in shape from page to page ("4  Op. cit., p. 104.")
+            sp = [s for s in l["spans"] if s["chars"] and "".join(c["c"] for c in s["chars"]).strip()]
+            first = "".join(c["c"] for c in sp[0]["chars"]) if sp else ""
+            note = len(sp) >= 2 and re.fullmatch(r"\s*\d{1,3}\s*", first) is not None \
+                and (sp[0]["size"] < 0.85 * sp[1]["size"] or bool(sp[0]["flags"] & 1))
+            out.append((pno, l["bbox"][1], l["bbox"][3], H, t, side, up(l), note))
     return out
 
 
@@ -474,7 +480,8 @@ def _page_artifacts(lines):
     pages = sorted({l[0] for l in lines})
     npages = max(1, len(pages))
     zone, numy = Counter(), Counter()
-    inz = lambda l: (l[2] < 0.09 * l[3] or l[1] > 0.85 * l[3]) and not (len(l) > 6 and l[6])
+    inz = lambda l: (l[2] < 0.09 * l[3] or l[1] > 0.85 * l[3]) and not (len(l) > 6 and l[6]) \
+        and not (len(l) > 7 and l[7])
     edge = lambda l: l[2] < 0.07 * l[3] or l[1] > 0.92 * l[3]
     alone = lambda i, l: not any(j != i and m[0] == l[0] and abs(m[1] - l[1]) < 3 for j, m in enumerate(lines))
     isnum = lambda t: re.fullmatch(r"(page\s*)?#+(\s*(of|/)\s*#+)?", norm(t)) is not None

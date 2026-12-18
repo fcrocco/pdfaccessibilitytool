@@ -95,6 +95,47 @@ def _find_gutter(img: Image.Image, columns: bool = False, rows=(0.12, 0.88)):
     return (lo + bstart + best // 2) * 4
 
 
+def _top_band(img: Image.Image, g: int) -> int:
+    """On a page read as two columns: the height of a band set across the whole page above them (an article's
+    title, author, and abstract), or 0. Its lines cross the gap between the columns; below it, nothing does."""
+    small = ImageOps.autocontrast(img.resize((img.width // 4, img.height // 4)), cutoff=2)
+    a = np.asarray(small, dtype=np.uint8)
+    h, w = a.shape
+    x = g // 4
+    strip = (a[:, max(0, x - 3):x + 4] < 150).mean(axis=1)
+    cross = strip > 0.15
+    lo, hi = int(0.05 * h), int(0.88 * h)
+    rows = [y for y in range(lo, int(0.5 * h)) if cross[y]]
+    if len(rows) < 0.03 * h:
+        return 0                                          # no more than a line or two: no band
+    end = max(rows)
+    if cross[end + 1:hi].mean() > 0.02:
+        return 0                                          # the gap between the columns is not clear below it
+    # the band's text rows must have ink beside the gap too (a title or an abstract, not a rule or a picture)
+    side = (a[lo:end + 1, :] < 150).mean(axis=1)
+    if (side > 0.02).sum() < 0.03 * h:
+        return 0
+    # the clear rows under the band's last line, before the columns start
+    y = end + 1
+    while y < hi and (a[y] < 150).mean() < 0.005:
+        y += 1
+    return min(4 * ((end + 1 + y) // 2), img.height)
+
+
+def _band_into_column(band_lines, col_lines, col_img, band_img):
+    """The lines read from the band across the top of a page, in the first column's pixels (both pieces start at
+    the page's top left corner; _prep may have doubled either), put before that column's own lines."""
+    f = (2 if col_img.width < 1400 else 1) / (2 if band_img.width < 1400 else 1)
+    W = col_lines[0]["W"] if col_lines else int(col_img.width * (2 if col_img.width < 1400 else 1))
+    H = col_lines[0]["H"] if col_lines else int(col_img.height * (2 if col_img.width < 1400 else 1))
+    for L in band_lines:
+        for k in ("x0", "x1", "y0", "y1", "h"):
+            L[k] = L[k] * f
+        L["wx"] = [(a * f, b * f) for a, b in L["wx"]]
+        L["W"], L["H"], L["band"] = W, H, True
+    return band_lines + col_lines
+
+
 def deskew(img: Image.Image):
     """Straighten a tilted photocopy: pick the small rotation that makes text rows sharpest (projection profile)."""
     small = ImageOps.autocontrast(img.resize((max(1, img.width // 3), max(1, img.height // 3))), cutoff=1)
@@ -256,6 +297,7 @@ def ocr_document(path: str, workers: int = 4):
     ocr_document.pt_scale = {}
     ocr_document.column_pages = 0
     ocr_document.deskewed = 0
+    bands = {}                                            # job index of a first column -> the band above it
     for i in range(len(doc)):
         img, ang = orient(page_image(doc, i))
         rotated += ang != 0
@@ -270,6 +312,16 @@ def ocr_document(path: str, workers: int = 4):
         if g is not None:
             g = refine_gutter(img, g)
         halves = [img] if g is None else [img.crop((0, 0, g, img.height)), img.crop((g, 0, img.width, img.height))]
+        top = _top_band(img, g) if col is not None else 0
+        if top:
+            # an article's first page: title, author, and abstract set across the whole page above the two
+            # columns. That band is read as one piece (split at the gutter its lines would be cut in half), and
+            # the columns below it are read on their own.
+            band = img.crop((0, 0, img.width, top))
+            for h in halves:
+                h.paste(255, (0, 0, h.width, top))
+            b = io.BytesIO(); band.save(b, "PNG")
+            bands[len(jobs)] = (b.getvalue(), i + 1, 0)
         _model_pictures(img, g, i + 1, columns=col is not None)
         spreads += g is not None and col is None
         ocr_document.column_pages = getattr(ocr_document, "column_pages", 0) + (col is not None)
@@ -279,9 +331,17 @@ def ocr_document(path: str, workers: int = 4):
             ocr_document.halves[(i + 1, hidx)] = h
             b = io.BytesIO(); h.save(b, "PNG")
             jobs.append((b.getvalue(), i + 1, hidx))
+    # (the bands across the top of column pages are read after the columns: each joins its page's first column)
+    order = sorted(bands)
+    all_jobs = jobs + [bands[k] for k in order]
     with ProcessPoolExecutor(workers) as ex:
-        pages = list(ex.map(_ocr_half, jobs))
-        pages = _ocr_languages(jobs, pages, ex)
+        pages = list(ex.map(_ocr_half, all_jobs))
+        pages = _ocr_languages(all_jobs, pages, ex)
+    for n, k in enumerate(order):
+        pages[k] = _band_into_column(pages[len(jobs) + n], pages[k], ocr_document.halves[(all_jobs[k][1], 0)],
+                                     Image.open(io.BytesIO(bands[k][0])))
+    pages = pages[:len(jobs)]
+    ocr_document.bands = len(order)
     ocr_document.rotated = rotated
     return pages, spreads, len(doc)
 
