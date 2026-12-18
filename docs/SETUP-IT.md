@@ -190,9 +190,11 @@ Even with a provider configured, AI is off for each upload unless the uploader t
 
 Reads formulas inside sentences (X_t, CP^{n+1}, k/2π) as math: MathML in the HTML and `<Formula>` tags with
 spoken text in the PDF, so a screen reader says "X sub t" instead of "X t". The **Math Equations** section of the
-AI settings page has two tick boxes, each usable alone: "Use the article's own LaTeX from arXiv" (fast, needs no
-install, only for articles posted on arXiv; see below) and "Use the Marker model on this computer" (any article;
-a math-reading model on this server, nothing is sent anywhere; steps 1 and 2 below).
+AI settings page has three tick boxes, each usable alone: "Use the article's own LaTeX from arXiv" (fast, needs no
+install, only for articles posted on arXiv; see below), "Use the free formula reader on this computer" (any typed
+article, free for any use; see "The free formula reader" below), and "Use the Marker model on this computer" (any
+article; a math-reading model on this server, nothing is sent anywhere; steps 1 and 2 below). With Marker and the
+free reader both ticked, Marker is used.
 
 1. Install Marker in its own Python environment (it brings PyTorch and its own models, about 3 GB):
    `python3 -m venv /opt/marker && /opt/marker/bin/pip install marker-pdf`. On an Apple-chip Mac, also
@@ -219,6 +221,31 @@ not on arXiv get no math reading. This needs outbound HTTPS to `arxiv.org` and
 the document. Like Marker, it runs only for documents whose AI switch is on, and each lookup is
 listed in the document's AI use log. For the engine run from the command line, `MATH_READER=marker` runs Marker
 (plus arXiv unless `MATH_ARXIV=0`) and `MATH_READER=arxiv` uses arXiv alone.
+
+### The free formula reader
+
+Formulas are first rebuilt from the letters the PDF already holds (`pdfa11y/math_rules.py`, no model, a few
+seconds for a long article): x<sub>1</sub> becomes `x_{1}`, `log` stays one word, one-line numbered equations are
+read too. This runs whenever any math reading is on. The numbered equations still shown as pictures (fractions,
+roots, stacked layouts) are then read by two free IBM models (`pdfa11y/formula_model.py`): Granite-Docling-258M
+(Apache 2.0) first, then CodeFormulaV2 (CDLA-Permissive 2.0) for the ones Granite misread. A reading that is one
+mark off (a hat read as a bar, one letter misread) is repaired from the page's own characters, then every reading
+goes through the same page check as Marker's.
+
+Setup (models in their own Python environment, about 1.7 GB with the models):
+
+1. On an Apple-chip Mac: `python3.12 -m venv math-reader/free-venv && math-reader/free-venv/bin/pip install
+   mlx-vlm` and download `ibm-granite/granite-docling-258M-mlx` (about 0.6 GB). Elsewhere: a venv with `torch` and
+   `transformers` and `ibm-granite/granite-docling-258M` (slow on a CPU: about 30 s an equation). CodeFormulaV2
+   (`docling-project/CodeFormulaV2`, about 1.2 GB) needs `torch` and `transformers` in the same environment.
+2. In `.env` (or `run-server.sh`): `MATH_MODEL_PYTHON=<that venv>/bin/python`, `MATH_MODEL_GRANITE=<Granite's
+   folder>` (a folder name ending in `-mlx` runs on mlx-vlm), and optionally `MATH_MODEL_CODEFORMULA=<its folder>`.
+3. Tick "Use the free formula reader on this computer". Without the models it still rebuilds what the page's
+   letters allow, and the settings page says the models aren't set up.
+
+Speed on the owner's M4 Pro (24 GB): Apple-chip Granite reads an equation in about 0.6 s (3.7 GB of memory).
+Reading several at once was slower, so they are read one at a time. Each run is listed in the document's AI use
+log. For the engine run from the command line, `MATH_READER=free`; `MATH_RULES=0` turns the page's-letters step off.
 
 Saved readings: each reading is kept in `DATA_DIR/math_cache/`, named by a fingerprint (SHA-256) of the PDF's
 bytes, the pages read, and the program's settings. Another upload of the exact same PDF reuses it, so a long math

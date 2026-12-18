@@ -6,6 +6,8 @@ sys.path.insert(0, ROOT)
 os.environ.setdefault("CHROME", "/usr/bin/google-chrome")
 # no arXiv lookups from tests (pdfa11y/arxiv_source.py is tested offline)
 os.environ["MATH_ARXIV"] = "0"
+# formulas rebuilt from the page's own letters (pdfa11y/math_rules.py) are on in the tool; tests turn them on themselves
+os.environ["MATH_RULES"] = "0"
 
 
 def make_pdf(path, scanned=False):

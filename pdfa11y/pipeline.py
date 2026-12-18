@@ -318,7 +318,9 @@ def start_math_reading(src, outdir, math_json, scanned):
         if not pages:
             return h
         h["fingerprint"] = key = math_reader.fingerprint(src, pages)
-        if not math_reader.marker_on():              # the admin turned Marker off: the article's arXiv LaTeX only
+        if not math_reader.marker_on():              # no Marker: the article's arXiv LaTeX first (when allowed)
+            if not arxiv_source.enabled():
+                return h
             front = arxiv_source.prepare(src)
 
             def arxiv_alone():
@@ -378,18 +380,34 @@ def start_math_reading(src, outdir, math_json, scanned):
     return h
 
 
-def place_readings(doc, info) -> dict:
-    """Put the formulas in: the article's own LaTeX from arXiv first (ids "a..."), when there is one, then Marker's
-    reading for what is still styled text. Both go through the same page check. Counts are the two together, with
-    each reading's own under "by_reading"."""
-    from . import math_reader
+def place_readings(doc, info, src: str | None = None, workdir: str | None = None) -> dict:
+    """Put the formulas in: the article's own LaTeX from arXiv first (ids "a..."), when there is one, then the
+    formulas rebuilt from the page's own letters (ids "r..."), then Marker's reading, or the free models' readings of
+    the equations still shown as pictures (Granite "g...", then CodeFormula "c..."). All go through the same page
+    check. Counts are all of them together, with each reading's own under "by_reading"."""
+    from . import formula_model, math_reader
     readings = []
     if (info.get("arxiv") or {}).get("pages"):
         readings.append(("arxiv", "a", {int(k): v for k, v in info["arxiv"]["pages"].items()}))
+    from . import math_rules
+    if math_rules.enabled():
+        readings.append(("rules", "r", None))      # read from the text as it stands after the readings before it
     if info.get("pages"):
         readings.append(("marker", "", {int(k): v for k, v in info["pages"].items()}))
+    if src:
+        readings += [(name, prefix, None) for name, prefix in formula_model.readers()]
     total, by = None, {}
     for n, (name, prefix, pages_md) in enumerate(readings):
+        if pages_md is None:                       # read now, from the document as the readings before left it
+            if name == "rules":
+                pages_md = math_rules.read(doc, src)
+            else:
+                try:
+                    pages_md = formula_model.read(doc, src, name, info.setdefault("log", []), workdir)
+                except Exception as e:             # noqa: BLE001  a model failure leaves the equations as pictures
+                    info.setdefault("model_errors", []).append(str(e)[:300])
+                    pages_md = {}
+            readings[n] = (name, prefix, pages_md)
         c = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix, more=n > 0)
         c["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix)
         by[name] = {"inline_used": c["used"], "display_used": c["display"]["used"]}
@@ -404,10 +422,13 @@ def place_readings(doc, info) -> dict:
         # a formula the first reading couldn't place but the second did is not a miss: only the last reading's
         # misses are listed (a person's own "leave as text" choices are always kept)
         last = readings[-1][1]
-        keep = [u for u in doc.math_unmatched if u.get("kept") or _reading_of(u["id"]) == last]
+        # the free models read only display equations: inline misses are the last reading before them
+        last_inline = next((r[1] for r in reversed(readings) if r[1] not in ("g", "c")), last)
+        keep = [u for u in doc.math_unmatched if u.get("kept")
+                or _reading_of(u["id"]) == (last if u.get("display") else last_inline)]
         total["not_matched"] = sum(1 for u in keep if not u.get("kept") and not u.get("display"))
         total["display"]["not_matched"] = sum(1 for u in keep if not u.get("kept") and u.get("display")
-                                             and str(u["id"]).lstrip("a").startswith("d"))
+                                             and str(u["id"]).lstrip("argc").startswith("d"))
         doc.math_unmatched = keep
     total["by_reading"] = by
     total["style_fixed"] = math_reader.fix_styles(doc)
@@ -415,7 +436,8 @@ def place_readings(doc, info) -> dict:
 
 
 def _reading_of(fid) -> str:
-    return "a" if str(fid).startswith("a") else ""
+    f = str(fid)
+    return f[0] if f[:1] in ("a", "r", "g", "c") else ""
 
 
 def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict | None:
@@ -450,9 +472,10 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
             if h.get("error"):
                 info["error"] = h["error"]
                 doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + h["error"][:200])
-    if info["pages"] or (info["arxiv"] or {}).get("pages"):
+    from . import formula_model, math_rules
+    if info["pages"] or (info["arxiv"] or {}).get("pages") or math_rules.enabled() or formula_model.readers():
         try:
-            counts = place_readings(doc, info)
+            counts = place_readings(doc, info, src, outdir)
         except Exception as e:                       # noqa: BLE001
             info["error"] = str(e)[:500]
             counts = None
@@ -473,7 +496,10 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
     with open(os.path.join(outdir, f"{name}_math.json"), "w") as f:
         json.dump(info, f, indent=1, ensure_ascii=False)
     out = {k: info.get(k) for k in ("counts", "error")}
-    out["reading"] = (info["log"][-1] if info["log"] else {}) | {"this_run": ran_now}
+    models = [x for x in info["log"] if str(x.get("program", "")).startswith("free model")]
+    marker_log = [x for x in info["log"] if not str(x.get("program", "")).startswith("free model")]
+    out["reading"] = (marker_log[-1] if marker_log else {}) | {"this_run": ran_now}
+    out["models"] = models[-2:] if models else []
     out["arxiv"] = {"id": (info.get("arxiv") or {}).get("id"), "log": info.get("arxiv_log") or []}
     return out
 
@@ -579,6 +605,14 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                                "pages": r.get("pages"), "seconds": r.get("seconds"), "this_run": r.get("this_run"),
                                "reused_saved": bool(r.get("reused")) and not r.get("this_run"),
                                "counts": math_info.get("counts"), "error": math_info.get("error")}
+        if math_info.get("models"):
+            names = {"free model: granite": "IBM Granite-Docling-258M (Apache 2.0)",
+                     "free model: codeformula": "IBM CodeFormulaV2 (CDLA-Permissive 2.0)"}
+            log["math_reading"]["free_models"] = {
+                "what": "Free models that read the pictures of display equations as LaTeX, on this server",
+                "runs": [{"model": names.get(x.get("program"), x.get("program")), "formulas": x.get("formulas"),
+                          "seconds": x.get("seconds"), "repaired_from_page": x.get("repaired_from_page"),
+                          "error": x.get("error")} for x in math_info["models"]]}
         ax = math_info.get("arxiv") or {}
         if ax.get("log"):
             # not AI, but sent outside: the arXiv number or the title (never the PDF or its text) went to arXiv

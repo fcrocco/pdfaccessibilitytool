@@ -572,3 +572,99 @@ def test_plain_text_table_cells_become_html_when_a_formula_is_placed():
     doc = Document("t", "en", [t], "t.pdf", "born-digital")
     mr.apply(doc, {1: "nothing here"})
     assert not getattr(t, "html_cells", False) and t.rows[0][0] == "a < b"
+
+
+def make_equations_pdf(path):
+    """Two numbered display equations: (1) x² = y + 1 on one line, (2) m = a/b with a drawn fraction bar."""
+    import pymupdf
+    d = pymupdf.open()
+    p = d.new_page()
+    p.insert_text((72, 80), "Notes on Lines", fontsize=20)
+    p.insert_text((72, 120), "The line through the origin has the equation below, which we use in every example.",
+                  fontsize=11, fontname="helv")
+    p.insert_text((250, 150), "x", fontsize=11, fontname="Times-Italic")
+    p.insert_text((256, 145), "2", fontsize=7, fontname="Times-Roman")
+    p.insert_text((264, 150), "= ", fontsize=11, fontname="Symbol")
+    p.insert_text((276, 150), "y", fontsize=11, fontname="Times-Italic")
+    p.insert_text((284, 150), "+ 1", fontsize=11, fontname="Times-Roman")
+    p.insert_text((520, 150), "(1)", fontsize=11, fontname="Times-Roman")
+    p.insert_text((72, 180), "The slope is a ratio, written as a fraction of two lengths in the next line.",
+                  fontsize=11, fontname="helv")
+    p.insert_text((250, 212), "m", fontsize=11, fontname="Times-Italic")
+    p.insert_text((262, 212), "=", fontsize=11, fontname="Times-Roman")
+    p.insert_text((276, 205), "a", fontsize=11, fontname="Times-Italic")
+    p.draw_line((274, 208), (284, 208), width=0.5)
+    p.insert_text((276, 220), "b", fontsize=11, fontname="Times-Italic")
+    p.insert_text((520, 212), "(2)", fontsize=11, fontname="Times-Roman")
+    p.insert_text((72, 250), "Both equations hold for every point on the line that we study here.",
+                  fontsize=11, fontname="helv")
+    d.set_metadata({"title": "Notes on Lines"})
+    d.save(path)
+    return path
+
+
+# stands in for the free models' Python: it ignores tools/read_formulas.py and answers by model and picture id
+FAKE_MODEL = """import json, sys
+model = sys.argv[sys.argv.index("--model") + 1]
+items = json.load(sys.stdin)
+answers = {"granite": {"1.2": "m = \\\\frac{a}{c} \\\\tag{2}"}, "codeformula": {"1.2": "<loc_0>m=\\\\frac{a}{b}"}}
+open(sys.argv[0] + "." + model, "w").write(json.dumps([it["id"] for it in items]))
+json.dump({"latex": {it["id"]: answers[model].get(it["id"], "") for it in items}, "seconds": 0}, sys.stdout)
+"""
+
+
+@needs_node
+def test_free_reader_rules_then_models_on_whats_left(tmp_path, monkeypatch):
+    from pdfa11y import pipeline
+    prog = tmp_path / "model_python"
+    prog.write_text(f"#!{sys.executable}\n" + FAKE_MODEL)
+    prog.chmod(0o755)
+    for k, v in {"MATH_READER": "free", "MATH_RULES": "1", "MATH_MODEL_PYTHON": str(prog),
+                 "MATH_MODEL_GRANITE": "granite-docling-258M-mlx", "MATH_MODEL_CODEFORMULA": "CodeFormulaV2",
+                 "MATH_CACHE_DIR": str(tmp_path / "cache")}.items():
+        monkeypatch.setenv(k, v)
+    pdf = make_equations_pdf(str(tmp_path / "lines.pdf"))
+    r = pipeline.remediate(pdf, str(tmp_path / "out"), name="n", ai=False)
+    c = r["math"]["counts"]
+    # (1) from the page's own letters; (2) has a drawn bar: Granite misreads b as c, and the page repairs it
+    assert c["display"]["used"] == 2 and c["by_reading"]["rules"]["display_used"] == 1
+    assert c["by_reading"]["granite"]["display_used"] == 1 and c["by_reading"]["codeformula"]["display_used"] == 0
+    assert r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
+    info = json.load(open(tmp_path / "out" / "n_math.json"))
+    got = {f["id"]: f["latex"] for f in info["formulas"]}
+    assert got == {"rd1.1": "x^{2}=y+1", "gd1.2": "m = \\frac{a}{b}"}
+    # only what the readings before left is sent to each model: CodeFormula gets nothing
+    assert json.loads(open(str(prog) + ".granite").read()) == ["1.2"]
+    assert not os.path.exists(str(prog) + ".codeformula")
+    runs = json.load(open(tmp_path / "out" / "n_ai_log.json"))["math_reading"]["free_models"]["runs"]
+    assert [x["model"] for x in runs] == ["IBM Granite-Docling-258M (Apache 2.0)",
+                                          "IBM CodeFormulaV2 (CDLA-Permissive 2.0)"]
+
+
+@needs_node
+def test_rules_names_and_one_step_repairs():
+    from pdfa11y import formula_model as fm
+    from pdfa11y.math_reader import Stream
+    from pdfa11y.math_rules import latex
+    st = Stream("log <em>x</em> + Diam<sub>t</sub>")
+    assert latex(st, 0, len(st.chars)) == "\\mathrm{log} x+\\mathrm{Diam}_{t}"
+    # a hat read as a bar, and one letter read as another: tried from what the page prints
+    assert "\\hat{x}+y" in fm.candidates("\\bar{x}+y", "x‾+y", "x^+y")
+    assert "a+\\beta " in fm.candidates("a+b", "a+b", "a+β")
+    assert fm.candidates("a+b", "a+b", "a+b") == []
+
+
+def test_control_codes_from_drawn_pieces_never_break_the_reading():
+    from pdfa11y.math_rules import _token
+    assert _token("\x13") == "" and _token("x") == "x"
+    # MathML the parser refuses (a control code inside) is simply not a match
+    assert mr.display_matches("x", "<math><mi>x\x13</mi></math>", "x") is False
+
+
+def test_apple_chip_copy_found_by_its_path(monkeypatch):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+    from read_formulas import use_mlx
+    monkeypatch.delenv("MATH_MODEL_BACKEND", raising=False)
+    assert use_mlx("/hub/models--ibm-granite--granite-docling-258M-mlx/snapshots/0a1b2c")
+    monkeypatch.setenv("MATH_MODEL_BACKEND", "torch")
+    assert not use_mlx("/x/granite-docling-258M-mlx")
