@@ -2110,6 +2110,24 @@ def _join_stacked_titles(blocks):
                 b.rect = pymupdf.Rect(b.rect) | o.rect
                 b.nlines = getattr(b, "nlines", 1) + getattr(o, "nlines", 1)
                 gone.add(id(o))
+        elif b.kind in ("para", "heading") and getattr(b, "form_page", False) and getattr(b, "allbold", False) \
+                and getattr(b, "rect", None) is not None and b.rect.x0 < 60 and len(w) <= 3:
+            # a form's margin title set over two or three short lines ("Paid" / "Preparer" / "Use Only")
+            while True:
+                r = b.rect
+                nxt = [o for o in blocks if o is not b and id(o) not in gone and o.kind in ("para", "heading")
+                       and o.page == b.page and getattr(o, "allbold", False) and getattr(o, "rect", None) is not None
+                       and abs(getattr(o, "level_size", 0) - getattr(b, "level_size", 0)) < 0.5
+                       and -3 <= o.rect.y0 - r.y1 <= 0.5 and abs(o.rect.x0 - r.x0) < 3
+                       and o.text.strip()[:1].isupper() and len(o.text.split()) <= 3]
+                if not nxt:
+                    break
+                o = nxt[0]
+                b.text = b.text.rstrip() + " " + o.text.strip()
+                b.html = (b.html or "").rstrip() + " " + (o.html or "")
+                b.rect = pymupdf.Rect(b.rect) | o.rect
+                b.nlines = getattr(b, "nlines", 1) + getattr(o, "nlines", 1)
+                gone.add(id(o))
         out.append(b)
     return [b for b in out if id(b) not in gone]
 
@@ -2679,6 +2697,14 @@ def _insert_field_tokens(lhtml, fields):
     return out
 
 
+def _margin_title(L, body) -> bool:
+    """A form's section title in its left margin ("Amount" over "You Owe", "Sign" over "Here"): bold, set larger
+    than the form's text, a few words, at the page's left edge."""
+    sp = [s_ for s_ in L["spans"] if s_["text"].strip()]
+    return bool(sp) and all(s_["flags"] & 16 or "bold" in s_["font"].lower() or "-bd" in s_["font"].lower() for s_ in sp) \
+        and min(s_["size"] for s_ in sp) >= 1.15 * body and len(L["text"].split()) <= 3 and L["bbox"].x0 < 60
+
+
 def _join_form_rows(lines, specs, body):
     """A form row with tick boxes ("Will you attend?  [] Yes  [] No") prints as separate pieces of text that the
     layout step could read as columns. The pieces on a tick box's row become one line, read left to right."""
@@ -2688,7 +2714,10 @@ def _join_form_rows(lines, specs, body):
         return lines
     groups, used = [], set()
     for r in sorted(rows, key=lambda r: r.y0):
-        on = [L for L in lines if id(L) not in used and _row(L, r, 0.3) and L["bbox"].height < 3 * body]
+        # (a section title set large and bold in the form's left margin, "Third Party" beside a question, is not
+        # part of the question's row)
+        on = [L for L in lines if id(L) not in used and _row(L, r, 0.3) and L["bbox"].height < 3 * body
+              and not _margin_title(L, body)]
         if len(on) >= 2:
             groups.append(sorted(on, key=lambda L: L["bbox"].x0))
             used |= {id(L) for L in on}
