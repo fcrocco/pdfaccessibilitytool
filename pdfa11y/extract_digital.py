@@ -1268,8 +1268,10 @@ def build_document(path: str, source_name: str) -> Document:
             allbold = all(is_bold(s) for s in L["spans"] if s["text"].strip())
             bullet = re.match(rf"^\s*([{re.escape(BULLETS)}])\s+", L["text"]) or re.match(r"^\s*(\d{1,2}|[a-z])[.)]\s+", L["text"]) \
                 or re.match(r"^\s*\[\d{1,3}\]\s+", L["text"])
+            numbered_head = False
             if bullet and allbold and re.match(r"^\s*\d+(\.\d+)*\.?\s+\S", L["text"]) and len(lt) < 100:
                 bullet = None                       # "2.1. Molecular dynamics" is a numbered heading
+                numbered_head = True
             gap = (L["bbox"].y0 - prev_line["bbox"].y1) if prev_line else 99
             same_block = prev_line is not None and gap < size * 0.9 and (
                 prev_line["block"] == L["block"]
@@ -1306,6 +1308,9 @@ def build_document(path: str, source_name: str) -> Document:
             if notice != bool(para is not None and getattr(para, "notice", False)):
                 same_block = False                   # a licence notice under the notes stands alone
             continuing = (para is not None and para.kind in ("para", "listitem") and same_block and not bullet
+                          # (a numbered bold line starts its own piece: "1. Human-Environment Interaction"
+                          # under a box's title "GEOGRAPHY SKILLBUILDER")
+                          and not (numbered_head and para.text.strip())
                           and (foot or abs(size - para.level_size) < 0.5) and para.allbold == allbold)
             if continuing:
                 m_h = re.search(r"([A-Za-z0-9]+)-$", para.text)
@@ -2360,6 +2365,10 @@ def _classify_headings(blocks, body, mastheads=()):
                 or (getattr(b, "allbold", False) and nlines == 1 and len(t) < 80 and not t.endswith(":")
                     and size >= 0.9 * body and not t.endswith("-") and not t[:1].islower())
                 or (caps and nlines == 1 and 2 <= len(t.split()) <= 9 and len(t) < 70 and not re.search(r"\d{3}", t))
+                # a numbered capitals title set over two lines ("3. DEVELOPING HISTORICAL" / "PERSPECTIVE"),
+                # like its one-line peers ("4. SUMMARIZING")
+                or (caps and getattr(b, "allbold", False) and nlines == 2 and len(t.split()) <= 6
+                    and re.match(r"^\d{1,2}\.\s+[A-Z]", t) and not re.search(r"[.:;,!?]$", t))
                 or (nlines == 1 and len(t) < 80 and re.match(r"^\d+(\.\d+)+\.?\s+[A-Z][^.]*$", t))):
             cands.append((b, round(size * 2) / 2 + (0.25 if getattr(b, "allbold", False) else 0)))
     sizes = sorted({s for _, s in cands}, reverse=True)

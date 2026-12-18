@@ -1650,8 +1650,14 @@ def _not_headings(blocks):
     label (a few words without a full stop, or a unit "= 10-13 meters"), with a numbered caption nearby."""
     first = next((b for b in blocks if b.kind == "heading"), None)
     key = lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower())
-    labelish = lambda o: o is not None and o.kind == "para" and len((o.text or "").split()) <= 8 \
+    # (a unit legend read as one line, "= Angstrom unit = 10-3 x = x unit = 10-13 meters", counts too)
+    labelish = lambda o: o is not None and o.kind == "para" and (
+        len((o.text or "").split()) <= 8 or (o.text or "").count("=") >= 2 and len(o.text.split()) <= 16) \
         and not re.search(r"[.!?]$", (o.text or "").strip()) and not _CAPTION_NO.match(o.text or "")
+    # a chart's scale or unit label: mostly numbers and signs ("-10 -5", "To 0.5", "Log mass (g)")
+    scale = lambda o: o is not None and o.kind == "para" and len((o.text or "").split()) <= 4 and (
+        len(re.findall(r"\d", o.text or "")) >= len(re.findall(r"[A-Za-z]", o.text or ""))
+        or re.search(r"\([A-Za-z]{1,8}\)\s*$", o.text or ""))
     out = []
     for i, b in enumerate(blocks):
         if b.kind == "heading" and b is not first:
@@ -1660,10 +1666,19 @@ def _not_headings(blocks):
             elif len((b.text or "").split()) <= 3:
                 prev = blocks[i - 1] if i else None
                 nxt = blocks[i + 1] if i + 1 < len(blocks) else None
-                near = [o for o in blocks[max(0, i - 3):i + 4] if o.page == b.page]
-                if (labelish(prev) and prev.page == b.page or labelish(nxt) and nxt.page == b.page) \
-                        and any(o.kind == "para" and _CAPTION_NO.match(o.text or "") for o in near):
+                near = [o for o in blocks[max(0, i - 5):i + 6] if o.page == b.page]
+                close = [o for o in (prev, nxt) if o is not None and o.page == b.page]
+                if (any(labelish(o) for o in close)
+                        and any(o.kind == "para" and _CAPTION_NO.match(o.text or "") for o in near)
+                        or any(scale(o) for o in close)):
                     b = Block("para", text=b.text, page=b.page)
+            elif (len(b.text.split()) >= 4 and i + 1 < len(blocks) and blocks[i + 1].kind == "para"
+                  and blocks[i + 1].page == b.page and blocks[i + 1].text[:1].islower()
+                  and sum(w[:1].islower() and w not in _TITLE_LEADS for w in b.text.split()) >= 2):
+                # a sentence's first line read as a heading ("Scientists want to know what the" over
+                # "primary cosmic ray flux looks like."): it joins the rest of its sentence
+                blocks[i + 1].text = b.text.rstrip() + " " + blocks[i + 1].text
+                continue
         out.append(b)
     return out
 
