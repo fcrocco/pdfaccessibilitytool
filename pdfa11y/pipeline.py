@@ -386,10 +386,16 @@ def place_readings(doc, info) -> dict:
     readings = []
     if (info.get("arxiv") or {}).get("pages"):
         readings.append(("arxiv", "a", {int(k): v for k, v in info["arxiv"]["pages"].items()}))
+    from . import math_rules
+    if math_rules.enabled():
+        readings.append(("rules", "r", None))      # read from the text as it stands after the readings before it
     if info.get("pages"):
         readings.append(("marker", "", {int(k): v for k, v in info["pages"].items()}))
     total, by = None, {}
     for n, (name, prefix, pages_md) in enumerate(readings):
+        if pages_md is None:
+            pages_md = math_rules.read(doc)
+            readings[n] = (name, prefix, pages_md)
         c = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix, more=n > 0)
         c["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix)
         by[name] = {"inline_used": c["used"], "display_used": c["display"]["used"]}
@@ -415,7 +421,8 @@ def place_readings(doc, info) -> dict:
 
 
 def _reading_of(fid) -> str:
-    return "a" if str(fid).startswith("a") else ""
+    f = str(fid)
+    return f[0] if f[:1] in ("a", "r") else ""
 
 
 def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict | None:
