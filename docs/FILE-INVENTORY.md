@@ -7,7 +7,7 @@
 ## Summary
 
 - **Total the tool needs to run: about 23 GB.**
-  - The tool's folder (about 7.6 GB on disk, including an optional 2.7 GB test folder the tool doesn't need), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
+  - The tool's folder (about 7.6 GB on disk, including an optional 1.1 GB test folder the tool doesn't need), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
   - Shared software: Homebrew and its packages (2.0 GB), Google Chrome (1.5 GB), Tailscale (77 MB), and the Noto fonts (147 MB).
 - **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (286 MB). Back up that folder if you back up anything.
@@ -16,6 +16,7 @@
 ## Changes Log
 
 - **2026-12-18:**
+  - Switched the formula reading to the free reader (PR 118, owner's choice): moved the Apple-chip Granite model and its Python setup out of the test folder into `math-reader/free-reader` (1.6 GB: `venv` 1.0 GB with mlx-vlm 0.8.5, `granite-docling-258M-mlx` 616 MB). `run-server.sh` points at them. Marker is unticked but kept, in case it's ticked again. The test folder is now 1.1 GB. Added backups `data/run-server.sh.bak-pre-free-reader` and `data/math_settings.json.bak-pre-free-reader`.
   - The test folder `math-reader/free-models-test` grew to 2.7 GB: added `mlx-venv` (1.0 GB, its own Python 3.12 setup from Homebrew with mlx-vlm 0.8.5) and the Apple-chip (MLX) version of Granite-Docling-258M (616 MB, Apache 2.0) for a speed test. The tool doesn't use them. They're optional and can be deleted.
 - **2026-12-17/18:**
   - Added a test folder, `math-reader/free-models-test` (1.1 GB, kept out of git), holding two free IBM formula models (Granite-Docling-258M, Apache 2.0, and CodeFormulaV2, CDLA-Permissive 2.0) for a test against Marker. The tool doesn't use them. They're optional and can be deleted.
@@ -54,11 +55,12 @@
 | models/docling-layout-heron | 164 MB | Picture finder for scanned pages: marks maps, photos, and drawings so they are kept as pictures | Optional (needed for pictures on scanned pages) |
 | models/tableformer-accurate | 203 MB | Scanned-table reader (IBM Docling TableFormer accurate, CDLA-Permissive 2.0, PR 105): sorts the OCR'd words of a table into rows and columns; turn off with `TABLE_MODEL=off` | Optional (needed for tables on scanned pages) |
 | tools (mostly node_modules) | 67 MB | Node helpers: the accessibility checker (axe-core, run in Chrome through playwright-core) and math speech (mathjax-full and speech-rule-engine) | Required |
-| math-reader/venv | 1.2 GB | The math reader: Marker 2.2.1 with Surya 0.24.1, Indra 1.2.0, and MLX 0.32.5 (Python 3.12.16) | Required for math reading |
-| math-reader/models/surya-ocr-2.5 | 1.3 GB | The formula reading model | Required for math reading |
-| math-reader/models/indra-ocr-v1.2.0 | 109 MB | Marker's page layout and text reader | Required for math reading |
-| math-reader/models/fonts | 14 MB | The font the math reader uses | Required for math reading |
-| math-reader/free-models-test | 2.7 GB | Free IBM formula models (Granite-Docling-258M, its Apple-chip MLX version, and CodeFormulaV2) plus `mlx-venv` (mlx-vlm 0.8.5 on Homebrew Python 3.12), downloaded only for tests against Marker; the tool doesn't use them | Optional (test only, safe to delete) |
+| math-reader/venv | 1.2 GB | The math reader: Marker 2.2.1 with Surya 0.24.1, Indra 1.2.0, and MLX 0.32.5 (Python 3.12.16) | Needed only if Marker is ticked again (unticked since December 18) |
+| math-reader/models/surya-ocr-2.5 | 1.3 GB | The formula reading model | Needed only if Marker is ticked again (unticked since December 18) |
+| math-reader/models/indra-ocr-v1.2.0 | 109 MB | Marker's page layout and text reader | Needed only if Marker is ticked again (unticked since December 18) |
+| math-reader/models/fonts | 14 MB | The font the math reader uses | Needed only if Marker is ticked again (unticked since December 18) |
+| math-reader/free-reader | 1.6 GB | The free formula reader: `venv` (1.0 GB, mlx-vlm 0.8.5 on Homebrew Python 3.12) and `granite-docling-258M-mlx` (616 MB, IBM, Apache 2.0) | Required for the free formula reader (the current math setting) |
+| math-reader/free-models-test | 1.1 GB | The regular Granite-Docling-258M and CodeFormulaV2 downloads, kept from the tests; the tool doesn't use them | Optional (test only, safe to delete) |
 | run-server.sh | 1 KB | The start-up script. It holds all the tool's settings: sign-in on, math reader and model locations, offline mode for the math reader, and keep-awake | Required |
 | mac | 1.7 MB | Source and build of the "PDF Accessibility" app icon and launcher | Required to rebuild the launcher |
 | mac/build/PDF Accessibility (old).app | 0.6 MB | The previous launcher, kept after an update | Optional (safe to delete) |
@@ -81,7 +83,7 @@ The files that are kept only on this Mac (not in the code repository) are listed
 | data/alt_cache | none yet | Saved AI alt-text drafts by PDF, so the same PDF uploaded again doesn't ask the AI again. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
 | data/jobs.sqlite3.bak-pre-pr11, .bak-pre-signin, and .bak-pre-rename | 104 KB | Safety copies of the database from before past updates | Optional (safe to delete) |
 | data/ai_settings.json.bak-pre-26b | 4 KB | Safety copy of the AI settings from before the switch to gemma4:26b | Optional (safe to delete) |
-| data/run-server.sh.bak-pre-signin, .bak-pre-math, .bak-pre-move, .bak-pre-models, and .bak-pre-parallel16 | 20 KB | Safety copies of the start-up script from before past changes. The newest is .bak-pre-parallel16 (December 15) | Optional (safe to delete) |
+| data/run-server.sh.bak-pre-signin, .bak-pre-math, .bak-pre-move, .bak-pre-models, .bak-pre-parallel16, and .bak-pre-free-reader, plus data/math_settings.json.bak-pre-free-reader | 28 KB | Safety copies from before past changes. The newest are the .bak-pre-free-reader pair (December 18): copy them back and restart to return to Marker | Optional (safe to delete) |
 
 ## Needed Outside the Tool's Folder
 
