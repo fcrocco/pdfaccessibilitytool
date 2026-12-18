@@ -7,7 +7,7 @@
 ## Summary
 
 - **Total the tool needs to run: about 20 GB.**
-  - The tool's folder (about 5.7 GB, of which 1.1 GB is an optional test folder), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
+  - The tool's folder (about 6.0 GB on disk, of which the tool needs about 4.9 GB; the rest is an optional 1.1 GB test folder and other optional files), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
   - Shared software: Homebrew and its packages (1.2 GB), Google Chrome (1.5 GB), and Tailscale (77 MB).
 - **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (286 MB). Back up that folder if you back up anything.
@@ -39,7 +39,7 @@
   - Removed the temporary imgcheck test folders.
   - About 44 GB freed in all.
 
-## Inside the Tool's Folder: ~/pdfaccessibilitytool (about 5.7 GB)
+## Inside the Tool's Folder: ~/pdfaccessibilitytool (about 6.0 GB)
 
 ### Code and Programs
 
