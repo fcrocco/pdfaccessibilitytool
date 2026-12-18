@@ -563,8 +563,8 @@ def _place_model_pictures(keys, pages):
         return box[0] <= cx <= box[2] and box[1] <= cy <= box[3]
 
     def keep_text(L, whole_page):
-        if real_line(L):
-            return True
+        if real_line(L) or re.match(r"\s*(Fig(ure)?\.?|Map|Plate)\s*[\dIVX]+\b", L["text"]):
+            return True                                    # (a caption printed beside or across its picture)
         # a picture that fills most of the page is usually a cover: its clearly printed words are its title
         return whole_page and st.mean(L["conf"]) >= 80 and _real_ratio(L["words"]) >= 0.99
 
@@ -862,6 +862,10 @@ def build_document(path: str, source_name: str) -> Document:
 
     def is_running_head(L, p):
         if L is not p[0] and L is not (p[1] if len(p) > 1 else None) and L is not p[-1]:
+            return False
+        # an article's title under the journal line, read with the band across the first page: it repeats as
+        # the running head on later pages but here it is the title
+        if L.get("band") and L is not p[0]:
             return False
         # running heads live in the page margins; a chapter title lower on the page is kept even if it repeats
         if L is p[0] and L["y0"] / L["H"] > first_y + 0.08 and L["y1"] < 0.85 * L["H"]:

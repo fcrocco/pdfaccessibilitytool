@@ -3446,12 +3446,14 @@ def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(),
         sl = [s_ for s_ in L["spans"] if s_["text"].strip()]
         if not (sa and sl) or sa[-1]["size"] > 0.86 * body or sl[0]["size"] > 0.86 * body:
             return False
+        # footnotes in small print: a line that ends in the notes' own text size is not a raised piece, and the
+        # next note ("2  Voir ...", its number set smaller than its text) is not a lowered one
+        if len(sl) >= 2 and re.fullmatch(r"\s*\d{1,3}\s*", sl[0]["text"]) and sl[0]["size"] < 0.85 * sl[1]["size"] \
+                and sa[-1]["size"] >= 0.95 * sl[1]["size"]:
+            return False
         k = len(sa) - 1                                  # the raised piece may be several spans ("𝑛", "−", "2")
         while k > 0 and sa[k - 1]["size"] <= 0.86 * body:
             k -= 1
-        # (a short raised piece: a line of small print, such as a footnote, is not a script)
-        if len("".join(s_["text"] for s_ in sa[k:]).strip()) > 8:
-            return False
         return L["bbox"].y0 < A["bbox"].y1 - 1 and L["bbox"].y1 > A["bbox"].y0 + 1 \
             and sa[k]["bbox"][0] - 1 <= L["bbox"].x0 < sa[-1]["bbox"][2] + 1 \
             and sl[0]["bbox"][1] > min(s_["bbox"][1] for s_ in sa[k:]) + 1
