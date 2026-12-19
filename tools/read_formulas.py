@@ -43,7 +43,7 @@ def mlx_reader(path, prompt_text):
     prompt = apply_chat_template(processor, load_config(path), prompt_text, num_images=1)
 
     def read(png):
-        r = generate(model, processor, prompt, [png], max_tokens=400, temperature=0.0, verbose=False)
+        r = generate(model, processor, prompt, [png], max_tokens=1024, temperature=0.0, verbose=False)
         return r.text if hasattr(r, "text") else (r[0] if isinstance(r, tuple) else r)
     return read
 
