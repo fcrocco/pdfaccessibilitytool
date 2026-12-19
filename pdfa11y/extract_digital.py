@@ -3907,8 +3907,7 @@ def _edge_lines(band, N, lines, taken, body):
             brace_left = small and rect.x0 - 5 <= b.x1 <= rect.x0 + 1 and cut >= 0.5 * b.height
             # a piece hanging off a sentence's line (the subscript of "Ω₀" in the lead-in) belongs to the sentence
             in_sentence = any(M is not L and id(M) not in ids and re.search(r"[A-Za-z]{2,}", MATH_WORDS.sub(" ", M["text"]))
-                              and min(b.y1, M["bbox"].y1) - max(b.y0, M["bbox"].y0) > 0
-                              and M["bbox"].x0 - 10 < b.x1 and b.x0 < M["bbox"].x1 + 10 for M in lines)
+                              and min(b.y1, M["bbox"].y1) - max(b.y0, M["bbox"].y0) > 0 for M in lines)
             if (row_above or limit_above or brace_left) and not in_sentence:
                 band.append(L); ids.add(id(L)); added = True
         if not added:

@@ -203,7 +203,11 @@ def clean(txt: str) -> str:
     """A model's answer without wrapping tags or position tokens (tools/read_formulas.py cleans them too)."""
     t = re.sub(r"</?(formula|code|loc_\d+)[^>]*>", " ", txt or "")
     t = re.sub(r"^\s*(?:\d+>\s*)+", "", t).replace("<end_of_utterance>", " ")
-    return re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"\s+", " ", t).strip()
+    # rows and alignment marks with no environment around them (the model sometimes leaves it out)
+    if re.search(r"(?<!\\)&|\\\\", t) and not re.search(r"\\begin\{", t):
+        t = "\\begin{aligned} " + t + " \\end{aligned}"
+    return t
 
 
 def read(doc, src: str, name: str, log: list, workdir: str | None = None) -> dict:
