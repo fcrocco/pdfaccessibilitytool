@@ -1288,3 +1288,12 @@ def test_arxiv_side_stamp_is_kept(tmp_path):
     texts = [b.text for b in doc.blocks]
     assert "arXiv:2612.00353v1 [quant-ph] 30 Nov 2026" in texts
     assert next(b for b in doc.blocks if b.kind == "heading").text == "A Study of Things"
+
+
+def test_form_leader_lines_are_not_a_table():
+    """A tax form's numbered lines run out to their amounts with dot leaders: text, not a table."""
+    from pdfa11y.extract_digital import _leader_lines
+    assert _leader_lines([["21", "Add lines 19 and 20", ". . . . .", ""],
+                          ["22", "Subtract line 21 from line 18", ". . .", ""],
+                          ["24a", "Add lines 22 and 23", ". . . .", ""]])
+    assert not _leader_lines([["Year", "Sales", "Cost"], ["2024", "10", "4"], ["2025", "12", "5"]])
