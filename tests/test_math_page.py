@@ -24,9 +24,9 @@ def _pdf(path):
     pg.draw_line((x0, 51.5), (x, 51.5), width=0.4)
     x = put(x, 60, " is taken, and the mean ")
     x0 = x
-    x = put(x, 60, "a + b", "tiit")
-    pg.draw_line((x0, 62.5), (x, 62.5), width=0.4)
-    put(x0 + 8, 72, "c", "tiit")
+    x = put(x, 55, "a + b", "tiit")          # a fraction's numerator stands above the text line
+    pg.draw_line((x0, 57.5), (x, 57.5), width=0.4)
+    put(x0 + 8, 67, "c", "tiit")
     x = put(x + 2, 60, " is large for every ")
     x = put(x, 60, "n", "tiit")
     put(x, 60, ".")
@@ -191,3 +191,76 @@ def test_old_math_font_slot_letters_become_their_signs():
     assert fix_text("CMEX10", "(") == "(" and fix_text("CMEX10", "∑") == "∑"
     # TeX's mapsto is a short bar (stored as 7) and an arrow; other fonts are untouched
     assert fix_text("CMSY10", "x 7→ y") == "x ↦ y" and fix_text("Times-Roman", "7→ P") == "7→ P"
+
+
+def _own_line_pdf(path):
+    """A paragraph whose second line is an equation by itself: s = (a + b) / c, the fraction drawn with a bar."""
+    import pymupdf
+    pdf = pymupdf.open()
+    pg = pdf.new_page(width=400, height=300)
+
+    def put(x, y, t, font="tiro", size=11):
+        pg.insert_text((x, y), t, fontname=font, fontsize=size)
+        return x + pymupdf.get_text_length(t, fontname=font, fontsize=size)
+    put(40, 60, "We define the mean of the three values as")
+    x = put(150, 90, "s", "tiit")
+    x = put(x + 3, 90, "=")
+    x0 = x + 4
+    x1 = put(x0, 84.5, "a + b", "tiit")
+    pg.draw_line((x0, 86.5), (x1, 86.5), width=0.4)
+    put(x0 + 8, 95.5, "c", "tiit")
+    put(40, 120, "and use it in what follows.")
+    pdf.save(path)
+    pdf.close()
+    return str(path)
+
+
+@needs_node
+def test_equation_on_its_own_line_inside_a_paragraph_is_read_whole(tmp_path, monkeypatch):
+    from pdfa11y import formula_model as fm
+    from pdfa11y import math_rules, pipeline
+    src = _own_line_pdf(tmp_path / "e.pdf")
+    html = ("We define the mean of the three values as <em>s</em> = <em>c</em> <em>a + b</em> "
+            "and use it in what follows.")           # the text stores the denominator first: the rules hold it
+
+    def doc():
+        d = Document("t", "en", [Block(kind="para", page=1, html=html)], "t.pdf", "born-digital")
+        d.blocks[0].rect = (38, 48, 300, 124)
+        return d
+    asked = []
+
+    def reader(items):
+        asked.extend(items)
+        return {}
+    notes = {}
+    math_rules.read(doc(), src, notes, reader)
+    assert len(asked) == 1 and asked[0]["why"] == "lines" and len(asked[0]["group"]) >= 1
+    st = asked[0]["stream"]
+    assert "".join(st.raw[asked[0]["start"]:asked[0]["end"]]) == "s=ca+b"
+    x0, y0, x1, y1 = asked[0]["rect"]
+    assert x0 < 151 and x1 > 185 and y0 < 78 and y1 > 97          # the whole equation, both halves
+    assert "bar" in notes["holds"].values()
+
+    # through the pipeline, with a model that reads it right: one formula, checked like a display equation
+    monkeypatch.setenv("MATH_RULES", "1")
+    monkeypatch.setenv("MATH_READER", "free")
+    monkeypatch.setenv("MATH_MODEL_GRANITE", "/x/granite")
+
+    def answer(text):
+        def fake_model(name, items, log):
+            log.append({"program": "free model: granite", "formulas": len(items), "seconds": 0})
+            return {it["id"]: text for it in items}
+        monkeypatch.setattr(fm, "run_model", fake_model)
+        monkeypatch.setattr(fm, "_pending", lambda d: [])
+        d = doc()
+        c = pipeline.place_readings(d, {"edits": {}, "keep_text": [], "log": [], "pages": {}}, src, str(tmp_path))
+        return d, c
+    d, c = answer("s = \\frac{a+b}{c}")
+    assert [f["latex"] for f in d.math.values()] == ["s = \\frac{a+b}{c}"]
+    assert c["by_reading"]["granite"]["inline_used"] == 1 and not c.get("held")
+    assert d.blocks[0].html.startswith("We define the mean of the three values as \x00MATH:0\x00")
+    assert d.blocks[0].html.endswith(" and use it in what follows.")
+    # a reading with another character in it is not used: the pieces stay as they were, held
+    d, c = answer("s = \\frac{a+b}{d}+1")
+    assert c["held"] >= 1 and not any("frac" in f["latex"] for f in d.math.values())
+    assert "<em>a + b</em>" in d.blocks[0].html

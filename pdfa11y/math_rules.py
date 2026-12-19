@@ -529,6 +529,20 @@ def drawn_parts(pm, glyphs: list, raws: list) -> str | None:
             same = [L for L in lines if L[0] == g.page]
             if same:
                 min(same, key=lambda L: abs(L[1] - g.oy))[2].append(g)
+    # a short row of characters right over or under another row with no line between them (a binomial, a limit
+    # under its sign, a fraction whose bar isn't drawn). A formula that goes on to the next text line has its rows
+    # side by side instead: the first at the line's end, the second at the next line's start
+    for (p1, b1, r1), (p2, b2, r2) in zip(lines, lines[1:]):
+        if p1 != p2 or not 0.5 * main <= b2 - b1 <= 2.2 * main:
+            continue
+        a0, a1 = min(g.x0 for g in r1), max(g.x1 for g in r1)
+        c0, c1 = min(g.x0 for g in r2), max(g.x1 for g in r2)
+        (n0, n1), (w0, w1) = sorted(((a0, a1), (c0, c1)), key=lambda t: t[1] - t[0])
+        if any(x0 < n1 and x1 > n0 for x0, y0, x1, y1 in pm.bars(p1, b1 - 0.6 * main, b2)):
+            continue                         # a line between the rows: a fraction, read from its bar below
+        if n1 - n0 <= 6 * main and w0 - 0.5 <= (n0 + n1) / 2 <= w1 + 0.5 and \
+                not all(ext_font(g.font) for g in (r1 if (a0, a1) == (n0, n1) else r2) if g.size >= 0.85 * main):
+            return "stacked"                 # (a tall sign of an extension font hangs below the line by itself)
     for page, base, row in lines:
         X0, X1 = min(g.x0 for g in row), max(g.x1 for g in row)
         Y0, Y1 = min(g.y0 for g in row), max(g.y1 for g in row)
@@ -705,6 +719,91 @@ def _comma_parts(st: Stream, a: int, b: int) -> list[tuple[int, int]]:
     return out
 
 
+def own_lines(pm, st: Stream, gl: list, placed: list) -> list[dict]:
+    """Equations set on text lines of their own inside a paragraph (the paragraph's text runs straight through
+    them), each with at least one held formula: {"keys": the formulas it was read as, in order, "start", "end",
+    "page", "rect"}. Everything on those lines is formula (or the commas and periods between its parts), and the
+    lines hold nothing else of the paragraph."""
+    out, seen = [], set()
+    in_run = {}
+    for a, e, k, why in placed:
+        for i in range(a, e):
+            in_run[i] = k
+    for a, e, k, why in placed:
+        if not why or why == "place" or k in seen:
+            continue
+        idx = [i for i in range(a, e) if gl[i] is not None]
+        if not idx or len({gl[i].page for i in idx}) != 1:
+            continue
+        page, main = gl[idx[0]].page, max(gl[i].size for i in idx)
+        y0, y1 = min(gl[i].y0 for i in idx), max(gl[i].y1 for i in idx)
+        region = set(idx)
+        for _ in range(4):                   # everything of the paragraph on the same lines
+            more = {i for i, g in enumerate(gl) if g is not None and g.page == page
+                    and y0 < (g.y0 + g.y1) / 2 < y1}
+            if more <= region:
+                break
+            region |= more
+            y0, y1 = min(gl[i].y0 for i in region), max(gl[i].y1 for i in region)
+        A, E = min(region), max(region) + 1
+        if y1 - y0 > 9 * main or any(gl[i] is None and st.raw[i] != "\x00" for i in range(A, E)) \
+                or any(i not in region for i in range(A, E) if gl[i] is not None):
+            continue
+        if any(i not in in_run and st.raw[i] not in ",.;:" for i in range(A, E)):
+            continue                         # words on those lines too: a formula inside a line of text
+        while E > A and E - 1 not in in_run:
+            E -= 1                           # the comma or period after the equation stays text
+        E0 = E
+        # the equation's number at the line's end, "(12)", stays text too
+        tail = re.search(r"[.,;]?\(\d{1,3}(?:\.\d{1,3})?[a-z]?\)$", "".join(st.raw[A:E]))
+        if tail and tail.start() > 0:
+            first = A + tail.start()
+            paren = A + tail.group().index("(") + tail.start()
+            before = [gl[i] for i in range(A, paren) if gl[i] is not None]
+            if gl[paren] is not None and before and gl[paren].x0 - max(g.x1 for g in before) > 1.5 * main:
+                E = first
+                while E > A and E - 1 not in in_run:
+                    E -= 1
+        while A < E and A not in in_run:
+            A += 1
+        keys = list(dict.fromkeys(in_run[i] for i in range(A, E) if i in in_run))
+        # whole formulas only: none that begins before these lines or goes on after them
+        if any((ra < A or re_ > E0) for ra, re_, rk, _ in placed if rk in keys):
+            continue
+        gs = [gl[i] for i in range(A, E) if gl[i] is not None]
+        box = [min(g.x0 for g in gs), min(g.y0 for g in gs), max(g.x1 for g in gs), max(g.y1 for g in gs)]
+        for x0, by0, x1, by1 in pm.bars(page, box[1] - 0.5 * main, box[3] + 0.5 * main):
+            if x1 > box[0] and x0 < box[2]:
+                box = [min(box[0], x0), min(box[1], by0), max(box[2], x1), max(box[3], by1)]
+        for g in pm.special(page):
+            if box[0] - 1.5 * main <= (g.x0 + g.x1) / 2 <= box[2] + 1.5 * main and \
+                    box[1] - 0.3 * main <= (g.y0 + g.y1) / 2 <= box[3] + 0.3 * main:
+                box = [min(box[0], g.x0), min(box[1], g.y0), max(box[2], g.x1), max(box[3], g.y1)]
+        mine = {id(g) for g in gs}
+        others = [g for g in pm.page(page) if id(g) not in mine and not g.ch.isspace()
+                  and not ext_font(g.font) and g.ch not in "√∛∜"]
+        if any(box[0] < (g.x0 + g.x1) / 2 < box[2] and box[1] < (g.y0 + g.y1) / 2 < box[3] for g in others):
+            continue                         # characters of another piece of text inside: not the whole equation
+        cut = False
+        for x0, by0, x1, by1 in pm.bars(page, box[1] - 0.5 * main, box[3] + 0.5 * main):
+            y = (by0 + by1) / 2
+            near = [g for g in others if x0 - 0.5 <= (g.x0 + g.x1) / 2 <= x1 + 0.5
+                    and -0.9 * main <= g.oy - y <= 1.3 * main] if x1 > box[0] and x0 < box[2] else []
+            if near:
+                # characters of another piece of text right over or under a line of the equation: half of a
+                # fraction, unless they are the neighbouring text line, which goes on past the line's ends
+                base = sorted(g.oy for g in near)[len(near) // 2]
+                if not any(abs(g.oy - base) < 0.2 * main and (x0 - 2 * main < g.x1 < x0 - 0.2
+                                                              or x1 + 0.2 < g.x0 < x1 + 2 * main) for g in others):
+                    cut = True
+        if cut:
+            continue
+        seen.update(keys)
+        out.append({"keys": keys, "start": A, "end": E, "page": page,
+                    "rect": (box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2)})
+    return out
+
+
 def picture_rect(pm, st: Stream, gl: list, a: int, b: int):
     """(page, (x0, y0, x1, y1)) of a held formula on the page, with its drawn lines and root signs, for a model
     that reads pictures (formula_model.read_inline); None when it isn't one piece of one text line: a character
@@ -825,6 +924,7 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
                 else:
                     found.append((a, e, atoms, why))
             plain_cell = isinstance(key, tuple) and not getattr(doc.blocks[bi], "html_cells", False)
+            placed = []                      # (start, end, key, reason) of this text's formulas
             for a, e, atoms, why in found:
                 if plain_cell and not any(st.raw[i].isalpha() for i in range(a, e)):
                     continue                 # a table's numbers (−0.5) stay as its text
@@ -833,21 +933,43 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
                     if notes is not None:
                         n = len(pages.get(page, []))
                         notes.setdefault("where", {})[(page, n)] = (bi, key, a, e)
+                        placed.append((a, e, (page, n), why))
                         if why:
                             notes.setdefault("holds", {})[(page, n)] = why
-                            at = picture_rect(pm, st, gl, a, e) if picture_reader and why in PICTURE_WHY else None
-                            if at:
-                                wanted.append({"key": (page, n), "page": at[0], "rect": at[1], "stream": st,
-                                               "start": a, "end": e, "why": why})
                     pages.setdefault(page, []).append("$" + t + "$")
+            if picture_reader and gl and notes is not None and key is None:
+                # an equation set on lines of its own inside the paragraph: read whole, as one picture
+                taken = set()
+                for at in own_lines(pm, st, gl, placed):
+                    wanted.append({"key": at["keys"][0], "group": at["keys"], "page": at["page"], "rect": at["rect"],
+                                   "stream": st, "start": at["start"], "end": at["end"], "why": "lines",
+                                   "at": (bi, key)})
+                    taken.update(at["keys"])
+                for a, e, k, why in placed:
+                    at = picture_rect(pm, st, gl, a, e) if why in PICTURE_WHY and k not in taken else None
+                    if at:
+                        wanted.append({"key": k, "page": at[0], "rect": at[1], "stream": st,
+                                       "start": a, "end": e, "why": why})
     if pm:
         pm.close()
     if wanted:
+        by_key = {it["key"]: it for it in wanted}
         for k, t in (picture_reader(wanted) or {}).items():
-            if k in notes.get("holds", {}) and t and "$" not in t:
-                pages[k[0]][k[1]] = "$" + t + "$"
-                del notes["holds"][k]
-                notes.setdefault("pictures", []).append(k)
+            it = by_key.get(k)
+            if not it or not t or "$" in t:
+                continue
+            if it.get("group"):
+                # the whole equation takes the place of the formulas it was read as in pieces
+                for other in it["group"]:
+                    pages[other[0]][other[1]] = "$\\,$"
+                    notes["holds"].pop(other, None)
+                notes["where"][k] = (*it["at"], it["start"], it["end"])
+                notes.setdefault("lines", []).append(k)
+            elif k not in notes.get("holds", {}):
+                continue
+            pages[k[0]][k[1]] = "$" + t + "$"
+            notes["holds"].pop(k, None)
+            notes.setdefault("pictures", []).append(k)
     for page, eqs in read_displays(doc, src).items():
         pages.setdefault(page, []).extend(eqs)
     return {p: " ".join(v) for p, v in pages.items()}

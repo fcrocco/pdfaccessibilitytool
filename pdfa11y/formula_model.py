@@ -275,6 +275,11 @@ def _fits(st, latex: str, mathml: str, a: int, b: int) -> bool:
     return False
 
 
+def _printed(it: dict) -> str:
+    st = it["stream"]
+    return "".join(st.raw[i] for i in range(it["start"], it["end"]) if i == it["start"] or st.tok[i] != st.tok[i - 1])
+
+
 def read_inline(src: str, items: list[dict], log: list, workdir: str | None = None) -> dict:
     """Granite's reading of formulas inside a line of text that the rules held back (math_rules.read's
     picture_reader): {key: LaTeX}, only for readings that show exactly the characters printed at that place
@@ -311,13 +316,18 @@ def read_inline(src: str, items: list[dict], log: list, workdir: str | None = No
         c = conv.get(t) or {}
         if not t or "mathml" not in c:
             continue
-        if _fits(it["stream"], t, c["mathml"], it["start"], it["end"]):
+        if it.get("group"):
+            # an equation on lines of its own: checked like a display equation (the same marks, the same number
+            # of times; the text can't say where each sits in the layout)
+            if mr.display_matches(t, c["mathml"], _printed(it)) and STRUCTURE_RE.search(c["mathml"]):
+                out[it["key"]] = t
+                continue
+        elif _fits(it["stream"], t, c["mathml"], it["start"], it["end"]):
             if STRUCTURE_RE.search(c["mathml"]):
                 out[it["key"]] = t
             continue
         shown = "".join(mr.mathml_chars(c["mathml"])[0][0])
-        printed = "".join(it["stream"].raw[it["start"]:it["end"]])
-        tries += [(k, cand) for cand in candidates(t, shown, printed)]
+        tries += [(k, cand) for cand in candidates(t, shown, _printed(it))]
     uniq = list(dict.fromkeys(c for _, c in tries))
     cconv = dict(zip(uniq, mr.convert(uniq))) if uniq else {}
     repaired = 0
@@ -326,12 +336,13 @@ def read_inline(src: str, items: list[dict], log: list, workdir: str | None = No
         c = cconv.get(cand) or {}
         if it["key"] in out or "mathml" not in c or not STRUCTURE_RE.search(c["mathml"]):
             continue
-        if _fits(it["stream"], cand, c["mathml"], it["start"], it["end"]):
+        if (mr.display_matches(cand, c["mathml"], _printed(it)) if it.get("group")
+                else _fits(it["stream"], cand, c["mathml"], it["start"], it["end"])):
             out[it["key"]] = cand
             repaired += 1
     log[-1].update(used=len(out), repaired_from_page=repaired)
     if os.environ.get("MATH_INLINE_DEBUG"):
         json.dump([{"key": it["key"], "why": it["why"], "read": t, "used": out.get(it["key"]),
-                    "printed": "".join(it["stream"].raw[it["start"]:it["end"]])}
+                    "printed": _printed(it)}
                    for it, t in zip(items, texts)], open(os.environ["MATH_INLINE_DEBUG"], "w"), ensure_ascii=False)
     return out

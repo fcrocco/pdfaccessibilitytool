@@ -409,7 +409,7 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         readings.append(("marker", "", {int(k): v for k, v in info["pages"].items()}))
     if src:
         readings += [(name, prefix, None) for name, prefix in formula_model.readers()]
-    total, by, hold, where, pictured = None, {}, {}, {}, set()
+    total, by, hold, where, pictured, own_lines = None, {}, {}, {}, set(), set()
     for n, (name, prefix, pages_md) in enumerate(readings):
         if pages_md is None:                       # read now, from the document as the readings before left it
             if name == "rules":
@@ -424,6 +424,7 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
                             return {}
                 pages_md = math_rules.read(doc, src, notes, reader)
                 pictured = {f"{prefix}{p}.{k}" for p, k in notes.get("pictures", [])}
+                own_lines = {f"{prefix}{p}.{k}" for p, k in notes.get("lines", [])}
                 hold = {f"{prefix}{p}.{k}": math_rules.HOLD_WHY[w] for (p, k), w in notes.get("holds", {}).items()}
                 where = {f"{prefix}{p}.{k}": w for (p, k), w in notes.get("where", {}).items()}
             else:
@@ -434,7 +435,8 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
                     pages_md = {}
             readings[n] = (name, prefix, pages_md)
         c = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix, more=n > 0,
-                              hold=hold if name == "rules" else None, where=where if name == "rules" else None)
+                              hold=hold if name == "rules" else None, where=where if name == "rules" else None,
+                              lines=own_lines if name == "rules" else ())
         c["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix)
         by[name] = {"inline_used": c["used"] + by.get(name, {}).get("inline_used", 0),
                     "display_used": c["display"]["used"]}

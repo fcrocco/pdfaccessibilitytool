@@ -733,7 +733,7 @@ SHARP_LIKE_RE = re.compile(r"\\#|\\natural(?![a-zA-Z])")
 
 
 def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "",
-          more: bool = False, hold: dict | None = None, where: dict | None = None) -> dict:
+          more: bool = False, hold: dict | None = None, where: dict | None = None, lines=()) -> dict:
     """Put proven formulas into the document's paragraphs, list items, and headings.
     pages_md: {page: markdown} from the program (page 0 = unknown page, matched across the whole document).
     edits: {formula id: LaTeX} typed by a reviewer (checked the same way).
@@ -746,6 +746,9 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
     characters don't show): found, so later formulas stay in step, but left as styled text.
     where: {formula id: (block index, key, start, end)} when the reading knows where each formula stands (the
     rules read it from that very place): it is checked there and nowhere else.
+    lines: ids (among those in where) of equations set on lines of their own inside a paragraph, read from their
+    picture: checked like a display equation (the same marks, the same number of times), since the text can't say
+    where each character sits in a layout of several rows.
     Sets doc.math = {id: {...}}. Returns counts for the report."""
     edits = edits or {}
     keep_text = set(keep_text or ())
@@ -857,6 +860,12 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
                 i, ta, tb = tied
                 if i not in streams:
                     streams[i] = Stream(get(slots[i]))
+                if fid in lines:
+                    st = streams[i]
+                    printed = "".join(st.raw[x] for x in range(ta, tb) if x == ta or st.tok[x] != st.tok[x - 1])
+                    cm = (conv.get(latex) or {}).get("mathml")
+                    ok = cm and 0 <= ta < tb <= len(st.chars) and display_matches(latex, cm, printed)
+                    return (i, (ta, tb, ["layout"])) if ok else None
                 for chs, poss in readings:
                     r = find(streams[i], chs, poss, ta, drawn=drawn_accents(latex), known_math=True)
                     if r and r[0] == ta and r[1] == tb:
