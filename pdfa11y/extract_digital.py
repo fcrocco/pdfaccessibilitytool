@@ -2763,7 +2763,7 @@ def _form_specs(doc, page_lines, body) -> list:
             if not shown(r):
                 continue
             tick = r.width <= 16 and r.height <= 16 or kind in ("checkbox", "radio")   # a box to tick
-            label, anchor, before = "", None, False
+            label, anchor, before, how = "", None, False, None
             if tick:
                 # named by the words just right of it (with the line above when the words wrap onto the box's
                 # row); a "Yes" or "No" box also takes the question printed before its own boxes
@@ -2799,13 +2799,46 @@ def _form_specs(doc, page_lines, body) -> list:
                     anchor = (L0, label) if L0 else None
             else:
                 label, L0 = _label_left(lines, r, body, widgets)
+                how = "left" if label else None
                 if not label and id(w) in col_labels:
                     label, L0 = col_labels[id(w)], None
+                    how = "column" if label else None
                 if not label:
                     label, L0 = _label_above(lines, r, body)
+                    how = "above" if label else None
+                    if L0 is not None and label:
+                        # a label line over several boxes ("Foreign province/state/county   Foreign postal code"):
+                        # only its words that start over this box
+                        lb = L0["bbox"]
+                        own = [wd[4] for wd in page_words if r.x0 - 3 <= wd[0] < r.x1
+                               and min(wd[3], lb[3]) - max(wd[1], lb[1]) > 0.5 * (wd[3] - wd[1])]
+                        allw = [wd for wd in page_words if lb[0] - 1 <= wd[0] and wd[2] <= lb[2] + 1
+                                and min(wd[3], lb[3]) - max(wd[1], lb[1]) > 0.5 * (wd[3] - wd[1])]
+                        # ...only when the other words start over another box on this row
+                        rowmates = [o.rect for o in widgets if o is not w
+                                    and min(o.rect.y1, r.y1) - max(o.rect.y0, r.y0) > 0.5 * r.height]
+                        others = [wd for wd in allw if not (r.x0 - 3 <= wd[0] < r.x1)]
+                        if own and others and all(any(m.x0 - 3 <= wd[0] < m.x1 for m in rowmates) for wd in others) \
+                                and " ".join(own) in label:
+                            label = " ".join(own)
                 anchor = (L0, label) if L0 else None
+            prevf = specs[-1] if specs and specs[-1]["page"] == pno + 1 else None
             if id(w) in grid:
                 label = grid[id(w)]           # a box in a grid of numbered columns: "<column>, <row>: <own words>"
+            elif not tick and how in (None, "above") and prevf is not None and prevf["kind"] == "text" \
+                    and prevf.get("source") == "printed" \
+                    and abs(prevf["rect"][1] - r.y0) < 3 and abs(prevf["rect"][3] - r.y1) < 3 \
+                    and 0 <= r.x0 - prevf["rect"][2] < 6 \
+                    and (not label or anchor is None or anchor[0]["bbox"][0] - r.x0 > 0.25 * r.width
+                         # the words above belong to the row of boxes above ("Deceased [] MM / DD / YYYY")
+                         or any(min(o.rect.y1, anchor[0]["bbox"][3]) - max(o.rect.y0, anchor[0]["bbox"][1]) > 2
+                                for o in widgets)) and not any(
+                        wd[0] >= prevf["rect"][2] - 1 and wd[2] <= r.x0 + 1 and min(wd[3], r.y1) - max(wd[1], r.y0) > 0
+                        for wd in page_words):
+                # one answer line cut into boxes side by side ("Other ____|____|____"): the next piece of the line
+                m_ = re.search(r", part (\d+)$", prevf["label"])
+                label = (prevf["label"][:m_.start()] + f", part {int(m_.group(1)) + 1}") if m_ \
+                    else prevf["label"] + ", part 2"
             elif not tick and re.fullmatch(r"\s*\d{1,2}[a-z]?\s*", label or ""):
                 label = _line_item_words(page_words, r, label.strip()) or label
             label = re.sub(r"^[\s•\u2022\uf0b7\-–]+|[\s_.:]+$", "", label)
@@ -2879,7 +2912,9 @@ def _flag_form_fields(specs):
     were found ("none"), the name is only the form program's own ("form"), a bare line number or code ("number"),
     or another box on the same page got the same name ("same"; option buttons of one group share a question, and
     "(continued)" lines are told apart). A name the reviewer gave is never flagged."""
-    seen = Counter((f["page"], f["label"]) for f in specs if f["kind"] != "radio")
+    # a tick box and a text box may share words ("[] Combat zone ____"): screen readers tell them apart by kind
+    tickish = lambda f: f["kind"] in ("checkbox", "radio")
+    seen = Counter((f["page"], f["label"], tickish(f)) for f in specs if f["kind"] != "radio")
     for f in specs:
         flag = ""
         if f["source"] == "reviewer":
@@ -2888,7 +2923,7 @@ def _flag_form_fields(specs):
             flag = f["source"]
         elif re.fullmatch(r"[\W\d_]*\d[\w]{0,2}[\W_]*|[A-Za-z]\d*", f["label"]):
             flag = "number"
-        elif f["kind"] != "radio" and seen[(f["page"], f["label"])] > 1:
+        elif f["kind"] != "radio" and seen[(f["page"], f["label"], tickish(f))] > 1:
             flag = "same"
         f["flag"] = flag
 
