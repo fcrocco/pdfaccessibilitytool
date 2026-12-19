@@ -542,6 +542,7 @@ def _place_model_pictures(keys, pages):
     clear text (a block of print, or one line of big type) is not taken as a picture."""
     found = getattr(ocr_document, "pictures", {})
     n_tables = _place_model_pictures.tables = [0]
+    _place_table.confirmed = [0]
     if not found and not getattr(ocr_document, "tables", {}):
         return 0
     halves = getattr(ocr_document, "halves", {})
@@ -660,6 +661,40 @@ def _table_title(lines, at):
     return top
 
 
+def _second_reading(crop, boxes):
+    """A doubtful table cell read a second time on its own: (kind, value, confidence). A dash is told by its
+    shape (one short flat stroke); a number is read again as one line of digits."""
+    if not boxes:
+        return None
+    pad = 4                                               # (sideways only: the rows above and below are close)
+    x0 = max(0, int(min(b["l"] for b in boxes)) - pad)
+    y0 = max(0, int(min(b["t"] for b in boxes)))
+    x1 = min(crop.width, int(max(b["r"] for b in boxes)) + pad)
+    y1 = min(crop.height, int(max(b["b"] for b in boxes)))
+    if x1 - x0 < 3 or y1 - y0 < 3:
+        return None
+    cell = ImageOps.autocontrast(crop.crop((x0, y0, x1, y1)).convert("L"))
+    ink = np.asarray(cell, dtype=np.uint8) < 128
+    ys, xs = np.nonzero(ink)
+    if len(xs) == 0:
+        return None
+    w, h = xs.max() - xs.min() + 1, ys.max() - ys.min() + 1
+    rows = ink[ys.min():ys.max() + 1].any(axis=1)
+    cols = ink[:, xs.min():xs.max() + 1].any(axis=0)
+    if w >= 6 and h <= 0.35 * w and rows.all() and cols.all():
+        return ("dash", "—", 100)                           # one unbroken flat stroke
+    if h >= 1.8 * w and h >= 0.5 * (y1 - y0) and rows.all() and cols.all():
+        return ("number", "1", 100)                         # one unbroken upright stroke: the figure one
+    big = cell.resize((cell.width * 3, cell.height * 3))
+    big = ImageOps.expand(big, border=20, fill=255)
+    d = pytesseract.image_to_data(big, config="--psm 7 --oem 1 -c tessedit_char_whitelist=0123456789",
+                                  output_type=pytesseract.Output.DICT)
+    got = [(t.strip(), float(c)) for t, c in zip(d["text"], d["conf"]) if t.strip()]
+    if len(got) != 1:
+        return None
+    return ("number", got[0][0], got[0][1])
+
+
 def _place_table(lines, tb, s, img, other=None, other_scale=1, number=1):
     """A table the layout model found on a scanned page: the table model sorts the OCR'd words inside it into
     rows and columns. The words are the OCR's own, none changed or dropped (if the model leaves one out, the
@@ -767,6 +802,7 @@ def _place_table(lines, tb, s, img, other=None, other_scale=1, number=1):
     # a number that may be misread: an unsure word, or anything but a clean number or dash in a column of numbers
     labels = [r[0] for r in rows]
     suspects = []
+    confirmed = _place_table.confirmed
     heads = {}
     for hrow in header_spans:
         for t, start, span in hrow:
@@ -785,6 +821,14 @@ def _place_table(lines, tb, s, img, other=None, other_scale=1, number=1):
             cell = next((c for c in cells if c["row"] == ri + hdr and c["col"] == col), None)
             unsure = cell is not None and any(0 <= conf_of[i] < 60 for i in cell["ids"])
             if v and (not _CLEAN_NUMBER.fullmatch(v) or unsure or (ri, col) in fixed):
+                # a second reading of the cell on its own that agrees with the value settles it
+                second = _second_reading(crop, [tokens[i]["bbox"] for i in cell["ids"]]) if cell else None
+                agrees = second is not None and _CLEAN_NUMBER.fullmatch(v) and (
+                    second[0] == "dash" and re.fullmatch(r"[—–-]+", v)
+                    or second[0] == "number" and second[1] == v and second[2] >= 80)
+                if agrees:
+                    confirmed[0] += 1
+                    continue
                 suspects.append({"row": labels[ri], "column": heads.get(col, f"column {col + 1}"), "read_as": fixed.get((ri, col), v),
                                  "changed_to": v if (ri, col) in fixed else "", "page": inside[0]["page"],
                                  "key": f"t{number}-r{ri}-c{col}", "r": ri, "c": col})
@@ -849,6 +893,10 @@ def build_document(path: str, source_name: str) -> Document:
     if ntab:
         notes.append(f"Read {ntab} scanned table(s) into rows and columns with the table model (the words are "
                      "OCR's own, none changed); numbers that may be misread are listed for checking.")
+        nconf = getattr(_place_table, "confirmed", [0])[0]
+        if nconf:
+            notes.append(f"Read {nconf} doubtful table number(s) a second time on their own; the second reading "
+                         "agreed, so they are not listed for checking.")
     if nmodel:
         notes.append(f"Kept {nmodel} picture(s) found by the layout model as images (any words OCR read inside them "
                      "were left out of the text and logged); alt text needs review.")
