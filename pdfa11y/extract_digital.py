@@ -734,6 +734,7 @@ def _render_clip(page, rect, dpi=110):
 
 
 # ------------------------------------------------------------------ main
+ARXIV_STAMP_RE = re.compile(r"arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?\s*\[[\w.\-]+\]\s*\d{1,2}\s+[A-Z][a-z]{2}\s+\d{4}$")
 STAMP_RE = re.compile(r"^\W*(?:[\d,\s]+)?downloaded\s+from\s+\S+.*\bon\b|\bby guest on\b", re.I)
 
 
@@ -809,6 +810,7 @@ def build_document(path: str, source_name: str) -> Document:
     page_frames = []
     size_chars = Counter()
     side_stamps = []
+    arxiv_stamps = []
     for pno, page in enumerate(doc):
         d = page.get_text("rawdict", sort=False)
         page_frames.append([(b["bbox"], sum(1 for l in b["lines"] if any(c["c"].strip() for s in l["spans"] for c in s["chars"])))
@@ -822,6 +824,8 @@ def build_document(path: str, source_name: str) -> Document:
                     t_side = "".join(c["c"] for s_ in l["spans"] for c in s_["chars"])
                     if STAMP_RE.search(t_side):
                         side_stamps.append((pno, t_side))
+                    elif ARXIV_STAMP_RE.match(t_side.strip()) and l["spans"]:
+                        arxiv_stamps.append((pno, re.sub(r"\s+", " ", t_side).strip(), l["spans"][0]))
                     continue
                 new_spans = []
                 for s in l["spans"]:
@@ -863,6 +867,20 @@ def build_document(path: str, source_name: str) -> Document:
     if stamps:
         page_lines = [[L for L in lines if snorm(L["text"]) not in stamps] for lines in page_lines]
     body = size_chars.most_common(1)[0][0] if size_chars else 11
+    # arXiv's identifier stamp up the left edge of the first page ("arXiv:2612.00353v1 [quant-ph] 30 Nov 2026"):
+    # part of the document as published, so it is kept, as a small line at the top of its page
+    arx_pages = Counter(t for _, t, _ in arxiv_stamps)
+    for pno, t, sp0 in arxiv_stamps:
+        if arx_pages[t] > 1 or not page_lines[pno]:
+            continue                                     # the same stamp on every page: furniture
+        top = min(L["bbox"].y0 for L in page_lines[pno])
+        x0 = min(L["bbox"].x0 for L in page_lines[pno])
+        size = round(0.8 * body, 1)
+        span = {"text": t, "size": size, "font": sp0.get("font", ""), "flags": 0, "color": sp0.get("color", 0),
+                "bbox": (x0, top - 2 - size, x0 + 0.5 * size * len(t), top - 2)}
+        span["origin"] = (x0, top - 4)
+        page_lines[pno].insert(0, {"bbox": pymupdf.Rect(span["bbox"]), "spans": [span], "text": t, "block": -1,
+                                   "seq": -1, "arxiv_stamp": True})
     VOCAB.clear()
     for lines in page_lines:
         for L in lines:
@@ -4066,7 +4084,11 @@ def _captions(blocks):
                 cap = f"{t.strip()} {blocks[j].text}"          # join as printed: no punctuation added
                 j += 1
             nxt = next((x for x in blocks[j:j + 3] if x.kind == "table"), None)
-            if nxt is not None:
+            # another "Table N" line nearer the table is its caption ("Table 3: ..." in the text, then the
+            # table's own "TABLE 3. ..."): this one stays a paragraph, and is never lost
+            if nxt is not None and not nxt.caption and not any(
+                    x.kind in ("para", "heading") and re.match(r"^table\s+\d+\b", x.text or "", re.I)
+                    for x in blocks[j:blocks.index(nxt, j)]):
                 nxt.caption = cap
                 i = j
                 continue
