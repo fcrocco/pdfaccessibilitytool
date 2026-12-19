@@ -197,6 +197,47 @@ def test_shared_label_lines_and_split_answer_lines(tmp_path):
     assert sorted(got[5:]) == [("checkbox", "Combat zone", ""), ("text", "Combat zone", "")]
 
 
+def test_numbered_option_rows_and_same_words_for_you_and_spouse(tmp_path):
+    """Tax-style lines: option boxes take their line's words ("4c, Check if (see instructions): Rollover"), a box
+    with no words of its own takes the words before it, the write-in after an option box is named for it, and two
+    "Last name" boxes say whose they are."""
+    from pdfa11y import extract_digital as ed
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 70), "Tax Return", fontsize=18)
+    p.insert_text((72, 96), "Your first name", fontsize=8)
+    p.insert_text((300, 96), "Last name", fontsize=8)
+    p.insert_text((72, 126), "If joint return, spouse's first name", fontsize=8)
+    p.insert_text((300, 126), "Last name", fontsize=8)
+    for i, y in enumerate((100, 130)):
+        for j, (x0, x1) in enumerate(((72, 290), (300, 520))):
+            _box(p, (x0, y, x1, y + 14))
+            _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, f"n{i}{j}", (x0, y, x1, y + 14))
+    for i, (num, opt) in enumerate((("4c", "Rollover"), ("5c", "Rollover"))):
+        y = 170 + 24 * i
+        p.insert_text((72, y + 8), f"{num}  Check if (see instructions) . . . . .", fontsize=9)
+        p.insert_text((252, y + 8), "1", fontsize=9)
+        p.insert_text((272, y + 8), f"{opt}   2", fontsize=9)
+        p.insert_text((332, y + 8), "QCD   3", fontsize=9)
+        for k, x in enumerate((260, 320, 372)):
+            _box(p, (x, y, x + 8, y + 8))
+            _add(p, pymupdf.PDF_WIDGET_TYPE_CHECKBOX, f"c{i}{k}", (x, y, x + 8, y + 8))
+        _box(p, (384, y - 2, 450, y + 10))
+        _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, f"w{i}", (384, y - 2, 450, y + 10))
+    p.insert_text((72, 236), "27b  Clergy filing Schedule SE (see instructions) . . . . . . . . .", fontsize=9)
+    _box(p, (380, 229, 388, 237))
+    _add(p, pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "c27b", (380, 229, 388, 237))
+    path = str(tmp_path / "tax.pdf")
+    d.save(path)
+    doc = ed.build_document(path, "tax.pdf")
+    got = {f["label"] for f in doc.form_fields}
+    assert {"Your last name", "Spouse's last name", "4c, Check if (see instructions): Rollover",
+            "5c, Check if (see instructions): Rollover", "4c, Check if (see instructions): QCD",
+            "4c, Check if (see instructions): 3", "4c, Check if (see instructions): 3, write-in",
+            "27b, Clergy filing Schedule SE (see instructions)"} <= got, got
+    assert not any(f["flag"] for f in doc.form_fields)
+
+
 def test_dynamic_xfa_form_is_recognized(tmp_path):
     """A dynamic Adobe form shows only a "Please wait" page outside Adobe's programs: the tool says so."""
     import pikepdf

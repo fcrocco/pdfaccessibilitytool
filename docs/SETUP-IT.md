@@ -249,6 +249,8 @@ Setup (models in their own Python environment, about 1.7 GB with the models):
    (`docling-project/CodeFormulaV2`, about 1.2 GB) needs `torch` and `transformers` in the same environment.
 2. In `.env` (or `run-server.sh`): `MATH_MODEL_PYTHON=<that venv>/bin/python`, `MATH_MODEL_GRANITE=<Granite's
    folder>` (a folder name ending in `-mlx` runs on mlx-vlm), and optionally `MATH_MODEL_CODEFORMULA=<its folder>`.
+   Optional: `MATH_MODEL_GRANITE2=<a second Granite's folder>` reads only the equations the first Granite's
+   reading didn't pass (same Python as Granite unless `MATH_MODEL_PYTHON_GRANITE2` is set).
 3. Tick "Read formulas as math". Without the models it still rebuilds what the page's
    letters allow, and the settings page says the models aren't set up.
 
