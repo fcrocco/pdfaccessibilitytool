@@ -1257,3 +1257,34 @@ def test_scan_cover_lines_dates_and_split_numbered_titles():
     heads = [(b.text, b.level) for b in out if b.kind == "heading"]
     assert heads == [("Space Physics", 1), ("4. QUANTUM COMPUTERS—UNIVERSAL QUANTUM SIMULATORS", 3),
                      ("5. CAN QUANTUM SYSTEMS BE SIMULATED?", 3), ("6. NEGATIVE PROBABILITIES", 3)]
+
+
+def test_two_table_n_lines_keep_both():
+    """A "Table 3: ..." line in the text above the table's own "TABLE 3. ..." caption: the nearer one is the
+    caption, the other stays a paragraph (it was lost)."""
+    from pdfa11y.extract_digital import _captions
+    from pdfa11y.model import Block
+    blocks = [Block("para", text="Table 3: experimental Hamiltonian parameters.", page=1),
+              Block("para", text="TABLE 3. Parameters employed in the cost Hamiltonian.", page=1),
+              Block("table", page=1)]
+    out = _captions(blocks)
+    assert [b.kind for b in out] == ["para", "table"]
+    assert out[0].text.startswith("Table 3:") and out[1].caption.startswith("TABLE 3.")
+
+
+def test_arxiv_side_stamp_is_kept(tmp_path):
+    """arXiv's identifier up the left edge of page 1 is part of the paper as published: kept as text."""
+    import pymupdf
+    from pdfa11y import extract_digital as ed
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "A Study of Things", fontsize=18)
+    for i in range(12):
+        p.insert_text((72, 130 + 14 * i), "Body text of the paper continues across the whole line here.", fontsize=11)
+    p.insert_text((40, 580), "arXiv:2612.00353v1  [quant-ph]  30 Nov 2026", fontsize=20, rotate=90)
+    path = str(tmp_path / "arx.pdf")
+    d.save(path)
+    doc = ed.build_document(path, "arx.pdf")
+    texts = [b.text for b in doc.blocks]
+    assert "arXiv:2612.00353v1 [quant-ph] 30 Nov 2026" in texts
+    assert next(b for b in doc.blocks if b.kind == "heading").text == "A Study of Things"
