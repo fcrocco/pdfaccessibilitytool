@@ -1,0 +1,181 @@
+"""Formulas inside a line of text, read with the page's fonts and drawn lines (pdfa11y/math_page.py, math_rules)."""
+import shutil
+
+import pytest
+
+from pdfa11y import math_reader as mr
+from pdfa11y.model import Block, Document
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node for MathJax")
+
+
+def _pdf(path):
+    """One page: an overlined z, a fraction (a + b over c), a lone n, and y with a lowered k."""
+    import pymupdf
+    pdf = pymupdf.open()
+    pg = pdf.new_page(width=400, height=300)
+
+    def put(x, y, t, font="tiro", size=11):
+        pg.insert_text((x, y), t, fontname=font, fontsize=size)
+        return x + pymupdf.get_text_length(t, fontname=font, fontsize=size)
+    x = put(40, 60, "Here the closure ")
+    x0 = x
+    x = put(x, 60, "z", "tiit")
+    pg.draw_line((x0, 51.5), (x, 51.5), width=0.4)
+    x = put(x, 60, " is taken, and the mean ")
+    x0 = x
+    x = put(x, 60, "a + b", "tiit")
+    pg.draw_line((x0, 62.5), (x, 62.5), width=0.4)
+    put(x0 + 8, 72, "c", "tiit")
+    x = put(x + 2, 60, " is large for every ")
+    x = put(x, 60, "n", "tiit")
+    put(x, 60, ".")
+    x = put(40, 100, "A second line of ordinary words follows here, with ")
+    x = put(x, 100, "y", "tiit")
+    x = put(x, 102, "k", "tiit", 7)
+    put(x, 100, " as well.")
+    pdf.save(path)
+    pdf.close()
+    return str(path)
+
+
+def _read(tmp_path, reader=None):
+    from pdfa11y import extract_digital, math_rules
+    src = _pdf(tmp_path / "a.pdf")
+    doc = extract_digital.build_document(src, "a.pdf")
+    notes = {}
+    md = math_rules.read(doc, src, notes, reader)
+    return doc, src, md, notes
+
+
+def test_every_character_gets_its_place_on_the_page(tmp_path):
+    from pdfa11y import extract_digital, math_rules
+    from pdfa11y.math_page import PageMap, math_font, ext_font
+    src = _pdf(tmp_path / "a.pdf")
+    doc = extract_digital.build_document(src, "a.pdf")
+    pm = PageMap(src)
+    b = doc.blocks[0]
+    st = mr.Stream(b.html)
+    gl = pm.glyphs(b, [st])[0]
+    assert all(g is not None for g in gl)
+    z = gl[st.raw.index("z")]
+    assert z.ch == "z" and z.page == 1 and "Italic" in z.font and 50 < z.oy < 62
+    assert len(pm.bars(1, 45, 70)) == 2 and pm.special(1) == []
+    pm.close()
+    assert math_font("ABCDEF+CMMI10") and not math_font("Times-Roman")
+    assert ext_font("CMEX10") and not ext_font("CMMI10")
+    assert math_rules.font_style(type("G", (), {"font": "MSBM10", "flags": 0, "ch": "R"})()) == "mathbb"
+
+
+def test_overline_is_read_and_half_a_fraction_is_held(tmp_path):
+    doc, src, md, notes = _read(tmp_path)
+    formulas = mr.inline_formulas(md[1])
+    assert formulas[0] == "\\overline{z}"            # the line drawn over the z
+    assert "n" in formulas and "y_{k}" in formulas
+    held = {formulas[n] for (_, n) in notes["holds"]}
+    assert held == {"a+b", "c"}                       # the two halves of the fraction: never "underlined a + b"
+    assert set(notes["holds"].values()) == {"bar"}
+    # each formula knows where it stands
+    bi, key, a, e = notes["where"][(1, 0)]
+    assert "".join(mr.Stream(doc.blocks[bi].html).raw[a:e]) == "z"
+
+
+@needs_node
+def test_held_formulas_stay_text_and_are_listed(tmp_path, monkeypatch):
+    from pdfa11y import pipeline
+    monkeypatch.setenv("MATH_RULES", "1")
+    doc, src, _, _ = _read(tmp_path)
+    counts = pipeline.place_readings(doc, {"edits": {}, "keep_text": [], "log": [], "pages": {}}, src, str(tmp_path))
+    assert counts["held"] == 2
+    placed = {f["latex"] for f in doc.math.values()}
+    assert "\\overline{z}" in placed and "a+b" not in placed
+    assert "<em>a + b</em>" in doc.blocks[0].html     # still the page's own styled text
+    held = [u for u in doc.math_unmatched if u.get("held")]
+    assert {u["orig_text"] for u in held} == {"a + b", "c"} and "line drawn" in held[0]["why"]
+
+
+def test_lone_zero_code_and_icon_marks_are_single_tokens():
+    st = mr.Stream("a\x00b \x00ICON:k1\x00 c \x00MATH:3\x00 d")
+    assert "".join(c for c in st.raw if c.isalpha()) == "abcd"
+
+
+@needs_node
+def test_a_formula_is_checked_at_its_own_place_only():
+    doc = Document("t", "en", [Block(kind="para", page=1, html="<em>x</em> and then <em>x</em> again")], "t.pdf", "born-digital")
+    st = mr.Stream(doc.blocks[0].html)
+    second = max(i for i, c in enumerate(st.raw) if c == "x")
+    c = mr.apply(doc, {1: "$x$"}, prefix="r", where={"r1.0": (0, None, second, second + 1)})
+    assert c["used"] == 1
+    assert doc.blocks[0].html.startswith("<em>x</em> and then ") and "MATH:0" in doc.blocks[0].html
+    # held: found, counted, left as text
+    doc = Document("t", "en", [Block(kind="para", page=1, html="<em>x</em> and then <em>x</em> again")], "t.pdf", "born-digital")
+    c = mr.apply(doc, {1: "$x$"}, prefix="r", where={"r1.0": (0, None, second, second + 1)}, hold={"r1.0": "why"})
+    assert c["used"] == 0 and c["held"] == 1 and doc.math_unmatched[0]["held"] and "MATH" not in doc.blocks[0].html
+
+
+@needs_node
+def test_granite_reads_a_held_formula_from_its_picture(tmp_path, monkeypatch):
+    """The model's reading of a held formula is used only when it shows the printed characters at that place and
+    says how they are set (the rules' own flat reading is what was held back)."""
+    from pdfa11y import formula_model as fm
+    src = _pdf(tmp_path / "a.pdf")
+    st = mr.Stream("Take <em>x</em><em>y</em> here")
+    item = {"key": (1, 0), "page": 1, "rect": (38, 48, 60, 76), "stream": st, "start": 4, "end": 6, "why": "bar"}
+    answers = []
+
+    def fake_model(name, items, log):
+        assert name == "granite" and len(items) == 1 and items[0]["png"].endswith(".png")
+        log.append({"program": "free model: granite", "formulas": len(items), "seconds": 0})
+        return {items[0]["id"]: answers.pop(0)}
+    monkeypatch.setattr(fm, "run_model", fake_model)
+    log = []
+    answers.append("<formula>\\frac{x}{y}.</formula>")
+    assert fm.read_inline(src, [item], log, str(tmp_path)) == {(1, 0): "\\frac{x}{y}"}
+    assert log[0]["inline"] and log[0]["used"] == 1
+    for wrong in ("\\frac{a}{b}", "xy", "\\frac{x}{y}+1", ""):
+        answers.append(wrong)
+        assert fm.read_inline(src, [item], log, str(tmp_path)) == {}
+    answers.append("\\frac{x}{v}")                 # one letter misread: repaired from what the page prints
+    assert fm.read_inline(src, [item], log, str(tmp_path)) == {(1, 0): "\\frac{x}{y}"}
+    assert log[-1]["repaired_from_page"] == 1
+
+
+def test_held_formulas_on_one_line_go_to_the_picture_reader(tmp_path, monkeypatch):
+    from pdfa11y import extract_digital, math_rules
+    src = _pdf(tmp_path / "a.pdf")
+    doc = extract_digital.build_document(src, "a.pdf")
+    real = math_rules.structure
+
+    def structure(pm, st, gl, a, b, bold_names=False):
+        return (None, "stacked") if "".join(st.raw[a:b]) == "yk" else real(pm, st, gl, a, b, bold_names)
+    monkeypatch.setattr(math_rules, "structure", structure)
+    asked = []
+
+    def reader(items):
+        asked.extend(items)
+        return {items[0]["key"]: "\\frac{y}{k}"}
+    notes = {}
+    md = math_rules.read(doc, src, notes, reader)
+    # the two halves of the fraction are no picture of a whole formula; y with its k is
+    assert len(asked) == 1 and asked[0]["why"] == "stacked" and asked[0]["page"] == 1
+    x0, y0, x1, y1 = asked[0]["rect"]
+    assert 0 < x1 - x0 < 20 and 85 < y0 < y1 < 110
+    assert "\\frac{y}{k}" in mr.inline_formulas(md[1])
+    assert notes["pictures"] == [asked[0]["key"]] and asked[0]["key"] not in notes["holds"]
+    # without a reader they are simply held
+    notes = {}
+    math_rules.read(doc, src, notes)
+    assert "stacked" in notes["holds"].values() and "pictures" not in notes
+
+
+def test_inline_pictures_switch(monkeypatch):
+    from pdfa11y import formula_model as fm
+    monkeypatch.setenv("MATH_READER", "free")
+    monkeypatch.setenv("MATH_MODEL_GRANITE", "/x/granite")
+    monkeypatch.delenv("MATH_INLINE_MODEL", raising=False)
+    assert fm.inline_on()
+    monkeypatch.setenv("MATH_INLINE_MODEL", "0")
+    assert not fm.inline_on()
+    monkeypatch.setenv("MATH_INLINE_MODEL", "1")
+    monkeypatch.delenv("MATH_MODEL_GRANITE")
+    assert not fm.inline_on()

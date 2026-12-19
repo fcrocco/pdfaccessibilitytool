@@ -52,7 +52,7 @@
     {% if math and (math.used or math.kept_as_text) %}
     <li>
       <a href="/jobs/{{ job.id }}/formulas">Check formulas</a>
-      <span class="step-state">{% if math_pending %}Your formula choices aren't in the document yet: open Check formulas and choose Rebuild the Document{% else %}Optional: {{ math.used }} formula{{ '' if math.used == 1 else 's' }} read as math, {{ math.not_matched + math.not_converted + (math.kept_as_text or 0) }} left as styled text{% endif %}</span>
+      <span class="step-state">{% if math_pending %}Your formula choices aren't in the document yet: open Check formulas and choose Rebuild the Document{% else %}Optional: {{ math.used }} formula{{ '' if math.used == 1 else 's' }} read as math, {{ math.not_matched + math.not_converted + (math.kept_as_text or 0) + (math.held or 0) }} left as styled text{% endif %}</span>
     </li>
     {% endif %}
     <li class="{{ 'done' if status.content_ok and status.axe_ok else 'todo' }}">

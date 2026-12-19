@@ -52,7 +52,7 @@
 <p>This document has no formulas read as math.{% if math.error %} Math reading didn't finish: {{ math.error }}{% endif %}</p>
 {% else %}
 {% if notice %}<p class="panel" role="status">{{ notice }}</p>{% endif %}
-<p class="summary-line">{{ math.counts.used }} formula{{ '' if math.counts.used == 1 else 's' }} read as math; {{ math.counts.not_matched + math.counts.not_converted + (math.counts.kept_as_text or 0) }} left as styled text.</p>
+<p class="summary-line">{{ math.counts.used }} formula{{ '' if math.counts.used == 1 else 's' }} read as math; {{ math.counts.not_matched + math.counts.not_converted + (math.counts.kept_as_text or 0) + (math.counts.held or 0) }} left as styled text.</p>
 <p>Checking is optional. Every formula was compared with the page, character by character, and is used only when its characters are exactly the ones printed. The formulas that didn't match are listed first: readers get them as printed, and if you know LaTeX you can correct one with <strong>Edit</strong>. Next come the formulas with things that can't be compared that way. For each of those, choose <strong>Approve</strong> or <strong>Leave as Text</strong>. Leaving one as text gives readers the printed characters, just as before.</p>
 
 <form method="post" action="/jobs/{{ job.id }}/formulas" novalidate>
@@ -61,7 +61,7 @@
   {{ rebuild_panel() }}
   {% if start == 0 and unmatched %}
   <h2>Left as Styled Text ({{ unmatched | length }})</h2>
-  <p>Readers get these as printed. Most didn't match the printed characters, often because the model misread an accent or a letter style.</p>
+  <p>Readers get these as printed. Most didn't match the printed characters, often because the model misread an accent or a letter style. Others have a root, a fraction, or stacked parts that couldn't be read for certain, so they were left exactly as printed.</p>
   {% for u in unmatched %}
   {% set i = 'u' ~ loop.index0 %}
   <fieldset class="review-item formula-item" id="row-{{ i }}">
