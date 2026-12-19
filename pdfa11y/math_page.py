@@ -19,6 +19,7 @@ except ImportError:                                   # pragma: no cover
     from difflib import SequenceMatcher
 
 from .math_reader import Stream, fold
+from .symbols import fix_text
 
 
 @dataclass
@@ -66,6 +67,9 @@ EXT_FONT_RE = re.compile(r"CMEX|LMMathExtension|lmex|txex|pxex|ntxex|MTEX|MT2EX|
                          r"MathematicalPi-?(?:Five|Six)|Mathematica[1-7]", re.I)
 
 
+WIDE_ACCENTS = "ˆ˜"
+
+
 def ext_font(name: str) -> bool:
     return bool(EXT_FONT_RE.search(name or ""))
 
@@ -75,11 +79,22 @@ def page_glyphs(page, number: int) -> list[Glyph]:
     for b in page.get_text("rawdict", flags=0)["blocks"]:
         for line in b.get("lines", []):
             for sp in line["spans"]:
-                for c in sp["chars"]:
-                    if not c["c"].strip():
+                skip = False              # TeX's \mapsto is two pieces: a short bar, then the arrow
+                for k, c in enumerate(sp["chars"]):
+                    if skip:
+                        skip = False
+                        continue
+                    ch = c["c"]
+                    if not ch.strip():
                         continue
                     x0, y0, x1, y1 = c["bbox"]
-                    out.append(Glyph(number, x0, y0, x1, y1, c["origin"][1], sp["size"], sp["font"], sp["flags"], c["c"]))
+                    nxt = sp["chars"][k + 1] if k + 1 < len(sp["chars"]) else None
+                    if "CMSY" in sp["font"] and nxt and nxt["c"] == "\u2192" and \
+                            (ch == "7" or (ch == "\ufffd" and x1 - x0 < 0.5)):
+                        ch, skip, x1 = "\u21a6", True, nxt["bbox"][2]
+                    else:
+                        ch = fix_text(sp["font"], ch) or ch
+                    out.append(Glyph(number, x0, y0, x1, y1, c["origin"][1], sp["size"], sp["font"], sp["flags"], ch))
     return out
 
 
@@ -200,6 +215,14 @@ class PageMap:
         for k, g in got.items():
             si, i = owner[k]
             res[si][i] = g
+            # a wide hat or tilde of an extension font, which the page stores under no character of its own: it is
+            # the accent the text has there when it sits over the next character alone
+            raw = streams[si].raw[i]
+            if raw in WIDE_ACCENTS and ext_font(g.font) and g.ch != raw:
+                base = got.get(k + 1)
+                if base is not None and base.page == g.page and base.x0 - 1 <= (g.x0 + g.x1) / 2 <= base.x1 + 1 \
+                        and g.x1 - g.x0 <= 1.25 * (base.x1 - base.x0) + 1 and abs(g.oy - base.oy) <= base.size:
+                    g.ch = raw
         return res
 
     def _by_place(self, seq_a, got: dict) -> None:
@@ -220,7 +243,8 @@ class PageMap:
                 size = max(p.size, q.size)
                 if abs(p.oy - q.oy) <= 0.6 * size and q.x0 >= p.x1 - 0.5 and q.x0 - p.x1 <= (e - k) * 1.5 * size + size:
                     pool = [g for g in self.page(p.page) if id(g) not in used and not g.ch.isspace()
-                            and p.x1 - 0.5 <= (g.x0 + g.x1) / 2 <= q.x0 + 0.5 and abs(g.oy - p.oy) <= 0.8 * size]
+                            and p.x1 - 0.5 <= (g.x0 + g.x1) / 2 <= q.x0 + 0.5
+                            and abs(g.oy - p.oy) <= (3 if ext_font(g.font) else 0.8) * size]   # a big sign hangs low
                     if len(pool) == e - k:
                         for j, g in enumerate(sorted(pool, key=lambda g: g.x0)):
                             got[k + j] = g

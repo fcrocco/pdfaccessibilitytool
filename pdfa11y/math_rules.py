@@ -373,8 +373,9 @@ def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False
     idx = list(chars)
     main = max(gl[i].size for i in idx)
     mine = {id(gl[i]) for i in idx}
-    if any(ext_font(gl[i].font) and st.raw[i].isalnum() for i in idx):
-        return None, "ext"
+    if any(ext_font(gl[i].font) and (gl[i].ch != st.raw[i] if st.raw[i] in ACCENT_CMD else st.raw[i].isalnum())
+           for i in idx):
+        return None, "ext"                       # a stray letter, or a wide accent over more than one character
     why = drawn_parts(pm, [gl[i] for i in idx], [st.raw[i] for i in idx])
     if why == "stacked":
         return None, why
@@ -576,7 +577,8 @@ def _display_html(page, rect) -> str | None:
     become <sup> or <sub>. None when it isn't one line (stacked or split equations go to a model)."""
     import pymupdf
     R = pymupdf.Rect(rect)
-    chars = []
+    from .symbols import fix_text
+    chars, wide = [], []
     for b in page.get_text("rawdict", clip=R)["blocks"]:
         for L in b.get("lines", []):
             for sp in L["spans"]:
@@ -584,7 +586,21 @@ def _display_html(page, rect) -> str | None:
                     cb = pymupdf.Rect(c["bbox"])
                     mid = ((cb.x0 + cb.x1) / 2, (cb.y0 + cb.y1) / 2)
                     if c["c"].strip() and R.contains(pymupdf.Point(*mid)):
-                        chars.append((cb.x0, cb.x1, c["origin"][1], sp["size"], c["c"], bool(sp["flags"] & 2)))
+                        ch = fix_text(sp["font"], c["c"]) or c["c"]     # an old math font's slot letters
+                        if "CMSY" in sp["font"] and ch == "\u2192" and chars and chars[-1][4] == "7" \
+                                and abs(chars[-1][1] - cb.x0) < 1:
+                            x0 = chars.pop()[0]                        # TeX's \mapsto: a short bar, then the arrow
+                            chars.append((x0, cb.x1, c["origin"][1], sp["size"], "\u21a6", False))
+                            continue
+                        if ext_font(sp["font"]):
+                            if ch not in "ˆ˜":
+                                return None               # a big sign or bracket: its layout is left to a model
+                            wide.append((cb.x0, cb.x1))
+                        chars.append((cb.x0, cb.x1, c["origin"][1], sp["size"], ch, bool(sp["flags"] & 2)))
+    for x0, x1 in wide:                                   # a wide hat or tilde over more than one character
+        under = [c for c in chars if c[4] not in ACCENT_CMD and x0 - 0.5 <= (c[0] + c[1]) / 2 <= x1 + 0.5]
+        if len(under) != 1:
+            return None
     if not chars or any(unicodedata.category(c[4][:1] or " ") in ("Cc", "Cf") for c in chars):
         return None                       # pieces drawn with control codes (tall brackets): left to a model
     sizes = {}

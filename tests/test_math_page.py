@@ -179,3 +179,15 @@ def test_inline_pictures_switch(monkeypatch):
     monkeypatch.setenv("MATH_INLINE_MODEL", "1")
     monkeypatch.delenv("MATH_MODEL_GRANITE")
     assert not fm.inline_on()
+
+
+def test_old_math_font_slot_letters_become_their_signs():
+    from pdfa11y.symbols import fix_text
+    # Computer Modern's extension font with no character table: P is a sum sign, Z an integral, e a wide tilde
+    assert fix_text("ABCDEF+CMEX10", "P") == "∑" and fix_text("CMEX7", "Z") == "∫"
+    assert fix_text("CMEX10", "e") == "˜" and fix_text("CMEX10", "b") == "ˆ" and fix_text("CMEX10", "\x00") == "("
+    # ordinary punctuation is left alone (a copy of the font with a character table gives a real one), and so
+    # are real signs
+    assert fix_text("CMEX10", "(") == "(" and fix_text("CMEX10", "∑") == "∑"
+    # TeX's mapsto is a short bar (stored as 7) and an arrow; other fonts are untouched
+    assert fix_text("CMSY10", "x 7→ y") == "x ↦ y" and fix_text("Times-Roman", "7→ P") == "7→ P"
