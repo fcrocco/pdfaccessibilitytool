@@ -436,12 +436,12 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         # misses are listed (a person's own "leave as text" choices are always kept)
         last = readings[-1][1]
         # the free models read only display equations: inline misses are the last reading before them
-        last_inline = next((r[1] for r in reversed(readings) if r[1] not in ("g", "c")), last)
+        last_inline = next((r[1] for r in reversed(readings) if r[1] not in formula_model.PREFIXES), last)
         keep = [u for u in doc.math_unmatched if u.get("kept")
                 or _reading_of(u["id"]) == (last if u.get("display") else last_inline)]
         total["not_matched"] = sum(1 for u in keep if not u.get("kept") and not u.get("display"))
         total["display"]["not_matched"] = sum(1 for u in keep if not u.get("kept") and u.get("display")
-                                             and str(u["id"]).lstrip("argc").startswith("d"))
+                                             and str(u["id"]).lstrip("ar" + "".join(formula_model.PREFIXES)).startswith("d"))
         doc.math_unmatched = keep
     total["by_reading"] = by
     total["style_fixed"] = math_reader.fix_styles(doc)
@@ -449,8 +449,9 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
 
 
 def _reading_of(fid) -> str:
+    from .formula_model import PREFIXES
     f = str(fid)
-    return f[0] if f[:1] in ("a", "r", "g", "c") else ""
+    return f[0] if f[:1] and f[:1] in ("a", "r") + PREFIXES else ""
 
 
 def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict | None:
@@ -623,6 +624,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                                "counts": math_info.get("counts"), "error": math_info.get("error")}
         if math_info.get("models"):
             names = {"free model: granite": "IBM Granite-Docling-258M (Apache 2.0)",
+                     "free model: granite2": "IBM Granite-Docling-258M, second copy for its misses (Apache 2.0)",
                      "free model: codeformula": "IBM CodeFormulaV2 (CDLA-Permissive 2.0)"}
             log["math_reading"]["free_models"] = {
                 "what": "Free models that read the pictures of display equations as LaTeX, on this server",

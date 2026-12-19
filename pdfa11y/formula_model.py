@@ -17,6 +17,10 @@ Settings (environment):
                              default: the tool's own. MATH_MODEL_PYTHON_GRANITE / _CODEFORMULA set one per model
                              (on the owner's Mac Granite runs on mlx-vlm, CodeFormula on the tool's torch)
   MATH_MODEL_GRANITE         Granite's folder (an "...-mlx" folder runs on mlx-vlm)
+  MATH_MODEL_GRANITE2        a second Granite (optional), run only on what the first one's reading didn't pass:
+                             a copy trained on more data reads whole multi-line equations more often but makes
+                             other slips, and the page check keeps whichever reading shows the printed marks.
+                             Runs in MATH_MODEL_PYTHON_GRANITE2, else Granite's own Python.
   MATH_MODEL_CODEFORMULA     CodeFormula's folder (optional: without it there is no second reader)
   MATH_MODEL_DPI             picture resolution for the model (default 200)
 """
@@ -30,7 +34,9 @@ import tempfile
 import time
 from collections import Counter
 
-READERS = (("granite", "g", "MATH_MODEL_GRANITE"), ("codeformula", "c", "MATH_MODEL_CODEFORMULA"))
+READERS = (("granite", "g", "MATH_MODEL_GRANITE"), ("granite2", "h", "MATH_MODEL_GRANITE2"),
+           ("codeformula", "c", "MATH_MODEL_CODEFORMULA"))
+PREFIXES = tuple(prefix for _, prefix, _ in READERS)
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "read_formulas.py")
 
 
@@ -77,8 +83,9 @@ def run_model(name: str, items: list[dict], log: list) -> dict:
     """LaTeX for each picture from one model, in its own Python (tools/read_formulas.py)."""
     env_name = dict((n, e) for n, _, e in READERS)[name]
     python = (os.environ.get(f"MATH_MODEL_PYTHON_{name.upper()}", "").strip()
+              or (name == "granite2" and os.environ.get("MATH_MODEL_PYTHON_GRANITE", "").strip())
               or os.environ.get("MATH_MODEL_PYTHON", "").strip() or sys.executable)
-    cmd = [python, SCRIPT, "--model", name,
+    cmd = [python, SCRIPT, "--model", "granite" if name == "granite2" else name,
            "--path", os.environ[env_name].strip()]
     t0 = time.time()
     # the tool limits OCR to one thread (OMP_THREAD_LIMIT=1); the model needs all of them
@@ -204,6 +211,8 @@ def clean(txt: str) -> str:
     t = re.sub(r"</?(formula|code|loc_\d+)[^>]*>", " ", txt or "")
     t = re.sub(r"^\s*(?:\d+>\s*)+", "", t).replace("<end_of_utterance>", " ")
     t = re.sub(r"\s+", " ", t).strip()
+    # a style written twice ("\text{\mathrm{Tr}}", "\text{\text{peri}}"): the inner one is what is printed
+    t = re.sub(r"\\text\s*\{\s*(\\(?:text|mathrm|operatorname|textrm|mathit)\s*\{[^{}]*\})\s*\}", r"\1", t)
     # rows and alignment marks with no environment around them (the model sometimes leaves it out)
     if re.search(r"(?<!\\)&|\\\\", t) and not re.search(r"\\begin\{", t):
         t = "\\begin{aligned} " + t + " \\end{aligned}"
