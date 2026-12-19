@@ -641,6 +641,41 @@ def test_free_reader_rules_then_models_on_whats_left(tmp_path, monkeypatch):
                                           "IBM CodeFormulaV2 (CDLA-Permissive 2.0)"]
 
 
+# a first Granite that can't read equation (2) at all, and a second copy that can
+FAKE_TWO_GRANITES = """import json, sys
+path = sys.argv[sys.argv.index("--path") + 1]
+who = "second" if "second" in path else "first"
+items = json.load(sys.stdin)
+answers = {"first": {"1.2": "q \\\\, \\\\, q"}, "second": {"1.2": "m=\\\\frac{a}{b}"}}
+open(sys.argv[0] + "." + who, "w").write(json.dumps([it["id"] for it in items]))
+json.dump({"latex": {it["id"]: answers[who].get(it["id"], "") for it in items}, "seconds": 0}, sys.stdout)
+"""
+
+
+@needs_node
+def test_second_granite_reads_only_what_the_first_missed(tmp_path, monkeypatch):
+    from pdfa11y import pipeline
+    prog = tmp_path / "model_python"
+    prog.write_text(f"#!{sys.executable}\n" + FAKE_TWO_GRANITES)
+    prog.chmod(0o755)
+    for k, v in {"MATH_READER": "free", "MATH_RULES": "1", "MATH_MODEL_PYTHON_GRANITE": str(prog),
+                 "MATH_MODEL_GRANITE": "first-mlx", "MATH_MODEL_GRANITE2": "second-mlx",
+                 "MATH_CACHE_DIR": str(tmp_path / "cache")}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("MATH_MODEL_CODEFORMULA", raising=False)
+    pdf = make_equations_pdf(str(tmp_path / "lines.pdf"))
+    r = pipeline.remediate(pdf, str(tmp_path / "out"), name="n", ai=False)
+    c = r["math"]["counts"]
+    assert c["display"]["used"] == 2 and c["by_reading"]["granite"]["display_used"] == 0
+    assert c["by_reading"]["granite2"]["display_used"] == 1
+    assert r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
+    got = {f["id"]: f["latex"] for f in json.load(open(tmp_path / "out" / "n_math.json"))["formulas"]}
+    assert got["hd1.2"] == "m=\\frac{a}{b}"
+    # the second copy runs in Granite's own Python and gets only the first one's miss
+    assert json.loads(open(str(prog) + ".first").read()) == ["1.2"]
+    assert json.loads(open(str(prog) + ".second").read()) == ["1.2"]
+
+
 @needs_node
 def test_rules_names_and_one_step_repairs():
     from pdfa11y import formula_model as fm
