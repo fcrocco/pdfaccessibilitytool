@@ -1096,6 +1096,8 @@ def build_document(path: str, source_name: str) -> Document:
             parts += _split_side_by_side(col_lines, hrules, Wp)
         for col_lines in parts:
             for r, rows, hspans in _aligned_tables(col_lines, body, hrules):
+                if page_specs and _leader_lines(rows):
+                    continue                             # a form's numbered lines with dot leaders (a tax form): text
                 table_rects.append(r)
                 cell_rects.append(r)
                 items.append(Item("table", r, pno, {"rows": rows, "hspans": hspans}))
@@ -3426,6 +3428,16 @@ def _drop_toc_leaders(blocks):
         else:
             out.append(b)
     return out
+
+
+def _leader_lines(rows) -> bool:
+    """Rows that are a form's numbered lines run out to their amounts with dot leaders ("21  Add lines 19 and
+    20 . . . . . ."), set in columns only by the leaders: text, not a table. Half or more of the rows have a cell
+    holding nothing but leader dots."""
+    rows = [r for r in rows if any((c or "").strip() for c in r)]
+    dots = sum(1 for r in rows if any(re.fullmatch(r"(?:\s*[.\u2026])+\s*", re.sub("<[^>]+>", "", c or ""))
+                                      for c in r))
+    return len(rows) >= 2 and dots >= 0.5 * len(rows)
 
 
 def _ruled_tables(ppage, boxes=False):
