@@ -474,3 +474,26 @@ def test_check_form_boxes_page(app_env):
     fp = client.get(f"/jobs/{job_id}/fields").text
     assert "Names to Check" not in fp and "Named by You" in fp
     assert "Comments" in client.get(f"/jobs/{job_id}/changes").text
+
+
+def test_dynamic_xfa_form_warning(app_env):
+    import pikepdf
+    import pymupdf
+    client, webapp, pdfdir = app_env
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "Please wait...", fontsize=14)
+    p.insert_text((72, 120), "If this message is not eventually replaced by the proper contents of the document,", fontsize=10)
+    plain = str(pdfdir / "plainwait.pdf")
+    d.save(plain)
+    path = str(pdfdir / "dynamic form.pdf")
+    with pikepdf.open(plain) as pdf:
+        pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array(), XFA=pdf.make_stream(b"<xdp/>"))
+        pdf.Root.NeedsRendering = True
+        pdf.save(path)
+    r = upload(client, path)
+    job_id = r.headers["location"].split("/jobs/")[1].split("?")[0]
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    assert "dynamic form made in Adobe LiveCycle" in client.get(f"/jobs/{job_id}").text
+    assert "dynamic Adobe form" in client.get(f"/jobs/{job_id}/report").text

@@ -165,3 +165,24 @@ def test_doubtful_boxes_are_flagged_and_reviewer_names_win(tmp_path):
         ed.FIELD_LABELS = {}
     assert {f["label"]: (f["source"], f["flag"]) for f in doc.form_fields} == \
         {"Name": ("printed", ""), "Comments": ("reviewer", "")}
+
+
+def test_dynamic_xfa_form_is_recognized(tmp_path):
+    """A dynamic Adobe form shows only a "Please wait" page outside Adobe's programs: the tool says so."""
+    import pikepdf
+    from pdfa11y.pipeline import form_fields
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "Please wait...", fontsize=14)
+    p.insert_text((72, 120), "If this message is not eventually replaced by the proper contents of the document,", fontsize=10)
+    p.insert_text((72, 134), "your PDF viewer may not be able to display this type of document.", fontsize=10)
+    plain = str(tmp_path / "plain.pdf")
+    d.save(plain)
+    path = str(tmp_path / "dynamic.pdf")
+    with pikepdf.open(plain) as pdf:
+        xfa = pdf.make_stream(b"<xdp:xdp xmlns:xdp='http://ns.adobe.com/xdp/'></xdp:xdp>")
+        pdf.Root.AcroForm = pikepdf.Dictionary(Fields=pikepdf.Array(), XFA=xfa)
+        pdf.Root.NeedsRendering = True
+        pdf.save(path)
+    assert form_fields(path)["xfa"] == "dynamic"
+    assert form_fields(plain)["xfa"] is None
