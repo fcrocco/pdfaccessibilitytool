@@ -1246,6 +1246,7 @@ def build_document(path: str, source_name: str) -> Document:
                 blocks[-1].eq_size = it.data.get("size")
                 blocks[-1].preview_png = it.data.get("preview")
                 blocks[-1].eq_rect = it.data.get("rect")      # where it is printed (formula_model crops it)
+                blocks[-1].eq_num_rect = it.data.get("num_rect")  # its number, blanked out of the crop
                 prev_line = None
                 continue
             if it.kind == "figure":
@@ -3768,7 +3769,7 @@ def _one_column_bands(lines, nums, body):
     return bands
 
 
-def equation_image(page, rect) -> bytes:
+def equation_image(page, rect, blank=()) -> bytes:
     """The printed equation, cut from the page. EQUATION_IMAGES:
     "vector" (default): an SVG copy of the page's own drawing, for the PDF: sharp at any zoom (the web page
     shows the light picture, an SVG data address being several times larger than the picture);
@@ -3783,8 +3784,10 @@ def equation_image(page, rect) -> bytes:
             box = rect * page.derotation_matrix & p.mediabox
             # keep only what is drawn inside the equation's box: everything around it is removed, then cropped
             R = p.mediabox
+            # (and the equation number, when a longer line of the equation runs past where it starts)
+            inside = [pymupdf.Rect(b) * page.derotation_matrix & box for b in blank]
             for r in (pymupdf.Rect(R.x0, R.y0, R.x1, box.y0), pymupdf.Rect(R.x0, box.y1, R.x1, R.y1),
-                      pymupdf.Rect(R.x0, box.y0, box.x0, box.y1), pymupdf.Rect(box.x1, box.y0, R.x1, box.y1)):
+                      pymupdf.Rect(R.x0, box.y0, box.x0, box.y1), pymupdf.Rect(box.x1, box.y0, R.x1, box.y1), *inside):
                 if not r.is_empty:
                     p.add_redact_annot(r)
             p.apply_redactions(images=2, graphics=2, text=0)
@@ -3799,12 +3802,22 @@ def equation_image(page, rect) -> bytes:
             pass
         mode = "light"
     if mode == "sharp":
-        return page.get_pixmap(clip=rect, dpi=220, alpha=False).tobytes("png")
-    return _light_png(page, rect)
+        return _blanked(page.get_pixmap(clip=rect, dpi=220, alpha=False), rect, blank, 220).tobytes("png")
+    return _light_png(page, rect, blank)
 
 
-def _light_png(page, rect) -> bytes:
-    pm = page.get_pixmap(clip=rect, dpi=150, alpha=False)
+def _blanked(pm, rect, blank, dpi):
+    """White over the parts of a page picture that are not the equation (its number)."""
+    z = pymupdf.Matrix(dpi / 72, dpi / 72)
+    for b in blank:
+        r = pymupdf.Rect(b) & rect
+        if not r.is_empty:
+            pm.set_rect((r * z).irect & pm.irect, (255, 255, 255))   # (the picture keeps page coordinates)
+    return pm
+
+
+def _light_png(page, rect, blank=()) -> bytes:
+    pm = _blanked(page.get_pixmap(clip=rect, dpi=150, alpha=False), pymupdf.Rect(rect), blank, 150)
     from PIL import Image
     import io
     im = Image.frombytes("RGB", (pm.width, pm.height), pm.samples)
@@ -3817,11 +3830,11 @@ def _light_png(page, rect) -> bytes:
     return bio.getvalue()
 
 
-def _preview(page, rect, img: bytes):
+def _preview(page, rect, img: bytes, blank=()):
     """A picture for the review screen and the optional AI draft, which can't take SVG."""
     if not img.lstrip().startswith(b"<"):
         return None
-    return _light_png(page, rect)
+    return _light_png(page, rect, blank)
 
 
 # operator names printed upright inside formulas: not words of a sentence
@@ -3868,6 +3881,51 @@ def _drop_prose_clusters(band, N, body):
     return keep
 
 
+def _edge_lines(band, N, lines, taken, body):
+    """Lines the band's box cuts through or just misses: the row above in an aligned block whose foot already
+    sits inside the box, a sum's upper limit or a big brace a few points outside. Such a line joins the band
+    when it is short math, not prose, and no other equation has it."""
+    ids = {id(L) for L in band} | {id(N)}
+    for _ in range(2):
+        rect = pymupdf.Rect(N["bbox"])
+        for L in band:
+            rect |= L["bbox"]
+        near = pymupdf.Rect(rect.x0 - 5, rect.y0 - 5, rect.x1 + 5, rect.y1 + 5)
+        added = False
+        for L in lines:
+            b = L["bbox"]
+            if id(L) in ids or id(L) in taken or EQNO.fullmatch(_clean(L["text"])) or PROSE_RUN.search(_clean(L["text"])):
+                continue
+            if b.x1 < rect.x0 - 5 or b.x0 > rect.x1 + 5:
+                continue
+            if re.search(r"[A-Za-z]{2,}", MATH_WORDS.sub(" ", L["text"])):
+                continue                                           # words: a sentence's line, not the formula's
+            cut = min(b.y1, rect.y1) - max(b.y0, rect.y0)          # how much of the line the box already holds
+            row_above = 2 <= cut < b.height - 0.5 and b.y0 < rect.y0 and b.x1 <= rect.x1 + 3
+            small = b.width < 3 * body and b.height < 3 * body
+            limit_above = small and rect.y0 - 5 <= b.y1 <= rect.y0 + 1 and b.x0 >= rect.x0 - 2 and b.x1 <= rect.x1 + 2
+            brace_left = small and rect.x0 - 5 <= b.x1 <= rect.x0 + 1 and cut >= 0.5 * b.height
+            # a piece hanging off a sentence's line (the subscript of "Ω₀" in the lead-in) belongs to the sentence
+            in_sentence = any(M is not L and id(M) not in ids and re.search(r"[A-Za-z]{2,}", MATH_WORDS.sub(" ", M["text"]))
+                              and min(b.y1, M["bbox"].y1) - max(b.y0, M["bbox"].y0) > 0
+                              and M["bbox"].x0 - 10 < b.x1 and b.x0 < M["bbox"].x1 + 10 for M in lines)
+            if (row_above or limit_above or brace_left) and not in_sentence:
+                band.append(L); ids.add(id(L)); added = True
+        if not added:
+            break
+    return band
+
+
+def _body_rect(band, N):
+    """The equation's box, without its number: lines on other rows may run past where the number starts
+    (the number itself is blanked out of the picture)."""
+    rect = pymupdf.Rect(N["bbox"])
+    for L in band:
+        rect |= L["bbox"]
+    right = max([L["bbox"].x1 for L in band if L is not N] + [N["bbox"].x0 - 6]) + 2
+    return pymupdf.Rect(rect.x0 - 2, rect.y0 - 2, max(N["bbox"].x0 - 4, right), rect.y1 + 2)
+
+
 def _find_equations(page, lines, body):
     """Numbered display equations: a "(n)" line at a column's right edge plus the indented/math lines
     around it. Returns (items, consumed line ids)."""
@@ -3902,18 +3960,21 @@ def _find_equations(page, lines, body):
             band = _drop_prose_clusters(band, N, body)
             if not band:
                 continue
+            others = {id(L) for M in nums if M is not N for L in (bands.get(id(M)) or [])} | used
+            band = _edge_lines(band, N, lines, others, body)
             rect = pymupdf.Rect(N["bbox"])
             for L in band:
                 rect |= L["bbox"]
+            body_rect = _body_rect(band, N)
             band = band + [N]
-            body_rect = pymupdf.Rect(rect.x0 - 2, rect.y0 - 2, N["bbox"].x0 - 4, rect.y1 + 2)
             if body_rect.width < 10 or body_rect.height < 5:
                 continue
-            png = equation_image(page, body_rect)
+            png = equation_image(page, body_rect, blank=[N["bbox"]])
             lin = _stream_text(band, N)
             items.append(Item("equation", rect, 0, {"png": png, "num": _clean(N["text"]).strip("()"), "text": lin,
                                                     "size": (body_rect.width, body_rect.height), "rect": tuple(body_rect),
-                                                "preview": _preview(page, body_rect, png)}))
+                                                    "num_rect": tuple(N["bbox"]),
+                                                "preview": _preview(page, body_rect, png, [N["bbox"]])}))
             used |= {id(L) for L in band}
             continue
         right_col = (N["bbox"].x0 + N["bbox"].x1) / 2 > W / 2
@@ -3961,19 +4022,21 @@ def _find_equations(page, lines, body):
         band = _drop_prose_clusters(band, N, body)
         if not band:
             continue
+        band = _edge_lines(band, N, col_lines, used, body)
         rect = pymupdf.Rect(N["bbox"])
         for L in band:
             rect |= L["bbox"]
+        body_rect = _body_rect(band, N)
         band.append(N)
-        body_rect = pymupdf.Rect(rect.x0 - 2, rect.y0 - 2, N["bbox"].x0 - 4, rect.y1 + 2)
         if body_rect.width < 10 or body_rect.height < 5:
             continue
-        png = equation_image(page, body_rect)
+        png = equation_image(page, body_rect, blank=[N["bbox"]])
         lin = _stream_text(band, N)
         num = _clean(N["text"]).strip("()")
         items.append(Item("equation", rect, 0, {"png": png, "num": num, "text": lin,
                                                 "size": (body_rect.width, body_rect.height), "rect": tuple(body_rect),
-                                                "preview": _preview(page, body_rect, png)}))
+                                                "num_rect": tuple(N["bbox"]),
+                                                "preview": _preview(page, body_rect, png, [N["bbox"]])}))
         used |= {id(L) for L in band}
     return items, used, extra
 

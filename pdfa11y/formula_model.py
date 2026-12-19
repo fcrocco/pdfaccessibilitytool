@@ -63,7 +63,12 @@ def crops(src: str, blocks: list, folder: str) -> list[dict]:
             r = pymupdf.Rect(b.eq_rect)
             r = pymupdf.Rect(r.x0 - 1, r.y0 - 1, r.x1, r.y1) & pdf[b.page - 1].rect
             fn = os.path.join(folder, f"eq{k}.png")
-            pdf[b.page - 1].get_pixmap(clip=r, dpi=dpi, alpha=False).save(fn)
+            pm = pdf[b.page - 1].get_pixmap(clip=r, dpi=dpi, alpha=False)
+            nr = getattr(b, "eq_num_rect", None)              # the number, when a line runs past it
+            if nr and pymupdf.Rect(nr).intersects(r):
+                z = pymupdf.Matrix(dpi / 72, dpi / 72)       # (the picture keeps page coordinates)
+                pm.set_rect((pymupdf.Rect(nr) * z).irect & pm.irect, (255, 255, 255))
+            pm.save(fn)
             out.append({"id": f"{b.page}.{b.caption}", "png": fn})
     return out
 
