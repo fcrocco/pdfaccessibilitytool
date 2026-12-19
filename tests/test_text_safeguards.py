@@ -986,7 +986,7 @@ def test_fillable_form_fields_are_counted(tmp_path):
     p.add_widget(w)
     path = str(tmp_path / "form.pdf")
     d.save(path)
-    assert form_fields(path) == {"count": 1, "kinds": {"text": 1}}
+    assert form_fields(path) == {"count": 1, "kinds": {"text": 1}, "xfa": None}
     assert form_fields(str(tmp_path / "missing.pdf"))["count"] == 0
 
 
