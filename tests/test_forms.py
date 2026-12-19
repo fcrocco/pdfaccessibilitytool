@@ -167,6 +167,36 @@ def test_doubtful_boxes_are_flagged_and_reviewer_names_win(tmp_path):
         {"Name": ("printed", ""), "Comments": ("reviewer", "")}
 
 
+def test_shared_label_lines_and_split_answer_lines(tmp_path):
+    """A label line over two boxes gives each box only its own words; an answer line cut into boxes side by side
+    is numbered in parts; a tick box and a write-in box that share words are not flagged as the same name."""
+    from pdfa11y import extract_digital as ed
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "Mailing Address", fontsize=18)
+    p.insert_text((72, 128), "Foreign province/state/county", fontsize=9)
+    p.insert_text((330, 128), "Foreign postal code", fontsize=9)
+    for i, rect in enumerate(((72, 132, 320, 148), (330, 132, 540, 148))):
+        _box(p, rect)
+        _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, f"addr{i}", rect)
+    p.insert_text((72, 188), "Other", fontsize=9)
+    for i, x in enumerate((72, 228, 384)):
+        _box(p, (x, 192, x + 156, 208))
+        _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, f"other{i}", (x, 192, x + 156, 208))
+    _box(p, (72, 240, 82, 250))
+    _add(p, pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "cz", (72, 240, 82, 250))
+    p.insert_text((88, 249), "Combat zone", fontsize=9)
+    _box(p, (150, 238, 300, 252))
+    _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, "czt", (150, 238, 300, 252))
+    path = str(tmp_path / "split.pdf")
+    d.save(path)
+    doc = ed.build_document(path, "split.pdf")
+    got = [(f["kind"], f["label"], f["flag"]) for f in doc.form_fields]
+    assert got[:5] == [("text", "Foreign province/state/county", ""), ("text", "Foreign postal code", ""),
+                       ("text", "Other", ""), ("text", "Other, part 2", ""), ("text", "Other, part 3", "")]
+    assert sorted(got[5:]) == [("checkbox", "Combat zone", ""), ("text", "Combat zone", "")]
+
+
 def test_dynamic_xfa_form_is_recognized(tmp_path):
     """A dynamic Adobe form shows only a "Please wait" page outside Adobe's programs: the tool says so."""
     import pikepdf
