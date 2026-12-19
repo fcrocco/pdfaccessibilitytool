@@ -366,7 +366,9 @@ def ocr_document(path: str, workers: int = 4):
             g = refine_gutter(img, g)
         halves = [img] if g is None else [img.crop((0, 0, g, img.height)), img.crop((g, 0, img.width, img.height))]
         regions = layout_model.find_regions(img) if layout_model.available() else None
-        top = _top_band(img, g, regions or ()) if col is not None else 0
+        # (only with the layout model: without it, a chart or photo set across the top of the page looks the
+        # same as a title band, and reading it whole garbles the text around it)
+        top = _top_band(img, g, regions) if col is not None and regions is not None else 0
         if top:
             # an article's first page: title, author, and abstract set across the whole page above the two
             # columns. That band is read as one piece (split at the gutter its lines would be cut in half), and
