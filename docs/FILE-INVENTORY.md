@@ -2,11 +2,11 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 18, 2026. The tool's code is at commit 9a61902 (PR 121).
+**Last updated:** December 19, 2026. The tool's code is at commit 9b7a0af (PR 126).
 
 ## Summary
 
-- **Total the tool needs to run: about 23 GB.**
+- **Total the tool needs to run: about 23.6 GB.**
   - The tool's folder (about 7.6 GB on disk, including an optional 1.1 GB test folder the tool doesn't need), including the math reader and its models (2.6 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
   - Shared software: Homebrew and its packages (2.0 GB), Google Chrome (1.5 GB), Tailscale (77 MB), and the Noto fonts (147 MB).
@@ -15,6 +15,10 @@
 
 ## Changes Log
 
+- **2026-12-19:**
+  - Code updates through PR 126 (main 9b7a0af). No packages added.
+  - Trained the Apple-chip Granite on equations from openly licensed arXiv papers (owner's choice) and switched the formula reader to it: `math-reader/free-reader/granite-v4-fused-mlx` (611 MB) is now in use; `granite-docling-258M-mlx` stays beside it as the rollback copy. `run-server.sh` points at the new model; backup `data/run-server.sh.bak-pre-trained-granite`.
+  - Added a test folder, `math-reader/free-reader-training` (511 MB, kept out of git): training data, scripts, earlier trained add-ons, and test runs. The tool doesn't use it.
 - **2026-12-18:**
   - Code updates through PR 121 (main 9a61902), including the settings page (PR 120), older sample gaps (PR 116), and the leftovers fix (PR 121). No files were added, moved, or removed.
   - Switched the formula reading to the free reader (PR 118, owner's choice): moved the Apple-chip Granite model and its Python setup out of the test folder into `math-reader/free-reader` (1.6 GB: `venv` 1.0 GB with mlx-vlm 0.8.5, `granite-docling-258M-mlx` 616 MB). `run-server.sh` points at them. Marker is unticked but kept, in case it's ticked again. The test folder is now 1.1 GB. Added backups `data/run-server.sh.bak-pre-free-reader` and `data/math_settings.json.bak-pre-free-reader`.
@@ -60,7 +64,8 @@
 | math-reader/models/surya-ocr-2.5 | 1.3 GB | The formula reading model | Needed only if Marker is ticked again (unticked since December 18) |
 | math-reader/models/indra-ocr-v1.2.0 | 109 MB | Marker's page layout and text reader | Needed only if Marker is ticked again (unticked since December 18) |
 | math-reader/models/fonts | 14 MB | The font the math reader uses | Needed only if Marker is ticked again (unticked since December 18) |
-| math-reader/free-reader | 1.6 GB | The free formula reader: `venv` (1.0 GB, mlx-vlm 0.8.5 on Homebrew Python 3.12) and `granite-docling-258M-mlx` (616 MB, IBM, Apache 2.0) | Required for the free formula reader (the current math setting) |
+| math-reader/free-reader | 2.2 GB | The free formula reader: `venv` (1.0 GB, mlx-vlm 0.8.5 on Homebrew Python 3.12), `granite-v4-fused-mlx` (611 MB, Granite-Docling-258M trained on arXiv equations; in use), and `granite-docling-258M-mlx` (616 MB, IBM, Apache 2.0; rollback copy) | Required for the free formula reader (the current math setting); the rollback copy is Optional |
+| math-reader/free-reader-training | 511 MB | Granite training test: data, scripts, earlier add-ons, test runs; the tool doesn't use it | Optional (test only, safe to delete) |
 | math-reader/free-models-test | 1.1 GB | The regular Granite-Docling-258M and CodeFormulaV2 downloads, kept from the tests; the tool doesn't use them | Optional (test only, safe to delete) |
 | run-server.sh | 1 KB | The start-up script. It holds all the tool's settings: sign-in on, math reader and model locations, offline mode for the math reader, and keep-awake | Required |
 | mac | 1.7 MB | Source and build of the "PDF Accessibility" app icon and launcher | Required to rebuild the launcher |
@@ -84,7 +89,7 @@ The files that are kept only on this Mac (not in the code repository) are listed
 | data/alt_cache | none yet | Saved AI alt-text drafts by PDF, so the same PDF uploaded again doesn't ask the AI again. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
 | data/jobs.sqlite3.bak-pre-pr11, .bak-pre-signin, and .bak-pre-rename | 104 KB | Safety copies of the database from before past updates | Optional (safe to delete) |
 | data/ai_settings.json.bak-pre-26b | 4 KB | Safety copy of the AI settings from before the switch to gemma4:26b | Optional (safe to delete) |
-| data/run-server.sh.bak-pre-signin, .bak-pre-math, .bak-pre-move, .bak-pre-models, .bak-pre-parallel16, and .bak-pre-free-reader, plus data/math_settings.json.bak-pre-free-reader | 28 KB | Safety copies from before past changes. The newest are the .bak-pre-free-reader pair (December 18): copy them back and restart to return to Marker | Optional (safe to delete) |
+| data/run-server.sh.bak-pre-signin, .bak-pre-math, .bak-pre-move, .bak-pre-models, .bak-pre-parallel16, and .bak-pre-free-reader, .bak-pre-trained-granite, plus data/math_settings.json.bak-pre-free-reader | 32 KB | Safety copies from before past changes. The newest are the .bak-pre-free-reader pair (December 18): copy them back and restart to return to Marker | Optional (safe to delete) |
 
 ## Needed Outside the Tool's Folder
 
