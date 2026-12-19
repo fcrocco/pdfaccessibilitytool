@@ -102,6 +102,13 @@ def review_changes(before: dict, after: dict) -> list:
     ca, cb = set(before.get("math_checked") or []), set(after.get("math_checked") or [])
     for fid in sorted(ca ^ cb):
         out.append(f"Formula {fid}: approved" if fid in cb else f"Formula {fid}: approval withdrawn")
+    la, lb = before.get("field_labels") or {}, after.get("field_labels") or {}
+    for k in sorted(set(la) | set(lb)):
+        if la.get(k) != lb.get(k):
+            out.append(f"Form box {k}: named “{lb[k]}”" if k in lb else f"Form box {k}: back to the tool's name")
+    fa_, fb_ = set(before.get("fields_checked") or []), set(after.get("fields_checked") or [])
+    for k in sorted(fa_ ^ fb_):
+        out.append(f"Form box {k}: name approved" if k in fb_ else f"Form box {k}: approval withdrawn")
     if bool(before.get("ocr_reviewed")) != bool(after.get("ocr_reviewed")):
         out.append("Scanned text marked as proofread" if after.get("ocr_reviewed") else "Proofreading mark withdrawn")
     return out
@@ -172,6 +179,8 @@ def inputs_hash(review: dict) -> str:
         content["math_edits"] = dict(sorted(review["math_edits"].items()))
     if review.get("math_keep_text"):
         content["math_keep_text"] = sorted(review["math_keep_text"])
+    if review.get("field_labels"):
+        content["field_labels"] = dict(sorted(review["field_labels"].items()))
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
@@ -197,6 +206,9 @@ def write_sidecars(job_id, review: dict, rdir: str):
     if review.get("table_fixes"):
         # numbers in scanned tables, checked against the page one cell at a time
         fixes["__table_cells__"] = dict(review["table_fixes"])
+    if review.get("field_labels"):
+        # names the reviewer gave a form's fill-in boxes (Check Form Boxes)
+        fixes["__field_labels__"] = dict(review["field_labels"])
     fixes_path = None
     if fixes:
         fixes_path = os.path.join(rdir, "fixes.json")
@@ -258,10 +270,22 @@ def review_status(job, result, review) -> dict:
     pdf_ok = not ps.get("empty_tags") and not ps.get("heading_order_problems") and not [j for j in ps.get("reading_order_jumps") or [] if not j.get("in_table")] \
         and not ps.get("mcid_order_pages") and not ps.get("nested_link_pages")
     axe_ok = axe_ok and pdf_ok
-    return {"pdf_ok": pdf_ok, "alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
+    fields_left = len(fields_pending(result, review))
+    return {"pdf_ok": pdf_ok, "fields_pending": fields_left, "alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
             "scanned": scanned, "ocr_pending": ocr_pending, "content_ok": content_ok, "axe_ok": axe_ok,
             "content_pending": content_pending, "diffs_confirmed": diffs_confirmed, "allowed_ok": allowed_ok,
-            "complete": not pending and not missing and not ocr_pending and not content_pending}
+            "review_done": not pending and not missing and not ocr_pending and not content_pending,
+            "complete": not pending and not missing and not ocr_pending and not content_pending and not fields_left}
+
+
+def fields_pending(result, review) -> list:
+    """A fillable form's boxes whose spoken name is doubtful (no printed words found, only the form program's own
+    name, a bare line number, or the same name as another box) and that the reviewer hasn't named or approved yet.
+    These must be settled before the files are final; other boxes are optional to look at."""
+    named = review.get("field_labels") or {}
+    checked = set(review.get("fields_checked") or [])
+    boxes = ((result or {}).get("form_fields") or {}).get("boxes") or []
+    return [b for b in boxes if b.get("flag") and b["key"] not in checked and not (named.get(b["key"]) or "").strip()]
 
 
 def outputs(job) -> dict:

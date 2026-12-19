@@ -417,3 +417,60 @@ def test_free_formula_reader_switch(app_env, monkeypatch):
     assert "using arXiv and the free reader" in page and "aren't set up" in page
     monkeypatch.setenv("MATH_MODEL_GRANITE", "/models/granite-docling-258M-mlx")
     assert "aren't set up" not in client.get("/settings").text
+
+
+def test_check_form_boxes_page(app_env):
+    """A form with a box the tool can't name: the files stay drafts until it is named; the name reaches both files."""
+    import pymupdf
+    import pikepdf
+    client, webapp, pdfdir = app_env
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "Sign-Up Sheet", fontsize=18)
+    p.insert_text((72, 132), "Name:", fontsize=11)
+    for i, y in enumerate((120, 300)):
+        p.draw_rect(pymupdf.Rect(150, y, 450, y + 16), width=0.6)
+        w = pymupdf.Widget()
+        w.field_type, w.field_name, w.rect = pymupdf.PDF_WIDGET_TYPE_TEXT, f"Text{i + 1}", pymupdf.Rect(150, y, 450, y + 16)
+        p.add_widget(w)
+    path = str(pdfdir / "signup.pdf")
+    d.save(path)
+    r = upload(client, path)
+    job_id = r.headers["location"].split("/jobs/")[1].split("?")[0]
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    job = webapp.db.get(job_id)
+    assert job["status"] == "review", job["error"]
+    jp = client.get(f"/jobs/{job_id}").text
+    assert "Check form boxes" in jp and "1 box name to check" in jp
+    assert "1 form box name still to check" in client.get(f"/jobs/{job_id}/download").text
+    rep = client.get(f"/jobs/{job_id}/report").text
+    assert "Fill-in boxes have spoken names" in rep and "Passed: 2 of 2" in rep and "1 name to check" in rep
+    assert "Tab order through the fill-in boxes" in rep and "Yes, on every page" in rep
+
+    fp = client.get(f"/jobs/{job_id}/fields").text
+    assert "Names to Check (1 of 1 left)" in fp and "No printed words were found" in fp
+    rows = dict(re.findall(r'name="key_(\d+)" value="([^"]+)"', fp))
+    doubtful = next(j for j, k in rows.items() if f'name="ok_{j}"' in fp)
+    other = next(j for j in rows if j != doubtful)
+    img = client.get(f"/jobs/{job_id}/field-image/{rows[doubtful]}.png")
+    assert img.status_code == 200 and img.headers["content-type"] == "image/png"
+    assert client.get(f"/jobs/{job_id}/field-image/nope.png").status_code == 404
+
+    tok = csrf(client)
+    r = client.post(f"/jobs/{job_id}/fields", follow_redirects=False,
+                    data={"csrf": tok, "count": "2", f"key_{doubtful}": rows[doubtful], f"name_{doubtful}": "Comments",
+                          f"key_{other}": rows[other], f"name_{other}": "Name"})
+    assert r.status_code == 303 and "rebuilding" in r.headers["location"]
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    job = webapp.db.get(job_id)
+    assert job["status"] == "ready", job["error"]
+    out = webapp.jobs.outputs(job)
+    assert 'aria-label="Comments"' in open(out["html"]).read()
+    with pikepdf.open(out["pdf"]) as pdf:
+        names = sorted(str(a.get("/TU")) for a in pdf.pages[0].Annots if a.get("/Subtype") == "/Widget")
+    assert names == ["Comments", "Name"]
+    fp = client.get(f"/jobs/{job_id}/fields").text
+    assert "Names to Check" not in fp and "Named by You" in fp
+    assert "Comments" in client.get(f"/jobs/{job_id}/changes").text

@@ -254,3 +254,6 @@ ul.file-cards > li > a { font-size:1.2rem; }
 .formula-edit[open] summary { margin-bottom:.4rem; }
 .formula-edit button { display:block; margin-top:.5rem; }
 .formula-note { font-weight:600; }
+
+/* Check Form Boxes: the printed form around one box */
+.field-picture { display: block; max-width: 100%; height: auto; border: 1px solid #767676; margin: .25rem 0 .75rem; background: #fff; }

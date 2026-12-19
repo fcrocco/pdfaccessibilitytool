@@ -527,6 +527,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     math_started = start_math_reading(src, outdir, math_json, scanned)
 
     fixes = json.load(open(fixes_json)) if fixes_json else {}
+    # names the reviewer gave a form's fill-in boxes (Check Form Boxes page), by box
+    field_labels = fixes.pop("__field_labels__", {}) if isinstance(fixes, dict) else {}
     if scanned:
         from . import extract_scan
         # reviewer said "keep as OCR read" for these: no automatic look-alike correction
@@ -536,6 +538,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     else:
         from . import extract_digital
         extract_digital.ICON_STORE.clear()
+        extract_digital.FIELD_LABELS = dict(field_labels) if isinstance(field_labels, dict) else {}
         doc = extract_digital.build_document(src, os.path.basename(src))
         icons = dict(extract_digital.ICON_STORE)
     lap("read the original")
@@ -670,7 +673,9 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "name": name, "source": os.path.basename(src), "title": doc.title, "kind": doc.source_kind,
         "before": before, "after_pdf": after, "axe": axe, "pdf_structure": struct, "fidelity": fid,
         "ocr_before": before["info"].get("word_validity"), "ocr_after": ocr_after,
-        "form_fields": dict(form_fields(src), kept=len(getattr(doc, "form_fields", None) or [])),
+        "form_fields": dict(form_fields(src), kept=len(getattr(doc, "form_fields", None) or []),
+                            boxes=[{k: f.get(k) for k in ("key", "idx", "page", "kind", "label", "source", "flag", "rect")}
+                                   for f in getattr(doc, "form_fields", None) or []]),
         "language": {"main": doc.lang, "parts": getattr(doc, "lang_parts", {}) or {}},
         "table_suspects": [dict(sp, table=_table_name(b))
                            for b in doc.blocks for sp in (getattr(b, "scan_suspects", None) or [])],

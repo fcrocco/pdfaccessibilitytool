@@ -90,7 +90,24 @@ def pdf_structure_check(pdf_path: str) -> dict:
         rec(pdf.Root.StructTreeRoot.K)
     skips = sum(1 for a, b in zip(headings, headings[1:]) if b > a + 1) + (1 if headings and headings[0] != 1 else 0)
     meta = pdf.open_metadata()
+    # fill-in boxes of a fillable form, read from the built PDF: each one needs a spoken name (TU), its own Form
+    # tag (StructParent), and pages with boxes need tab order by structure (/Tabs /S)
+    fields, unnamed, untagged, tab_pages = 0, 0, 0, []
+    for i, p in enumerate(pdf.pages):
+        widgets = [a for a in p.obj.get("/Annots", []) if str(a.get("/Subtype", "")) == "/Widget"]
+        if not widgets:
+            continue
+        if str(p.obj.get("/Tabs", "")) != "/S":
+            tab_pages.append(i + 1)
+        for a in widgets:
+            fields += 1
+            par = a.get("/Parent", a)
+            if not str(a.get("/TU", "") or par.get("/TU", "")).strip():
+                unnamed += 1
+            if "/StructParent" not in a:
+                untagged += 1
     return {"tags": dict(counts.most_common(14)), "figures": fig_total, "figures_with_alt": fig_alt,
+            "form_fields": {"count": fields, "unnamed": unnamed, "untagged": untagged, "tab_order_pages": tab_pages},
             "empty_tags": empty, "heading_order_problems": skips,
             "reading_order_jumps": reading_order_jumps(pdf_path),
             "mcid_order_pages": mcid_order_pages(pdf),

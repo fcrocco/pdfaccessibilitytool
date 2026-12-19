@@ -121,3 +121,47 @@ def test_simple_form_boxes_keep_their_names(tmp_path, make):
                 if a.get("/Subtype") == "/Widget":
                     tus.append(str(a.get("/TU") or a.get("/Parent", {}).get("/TU")))
         assert sorted(tus) == sorted(want)
+
+
+def test_line_item_amount_boxes_take_their_line_words(tmp_path):
+    """An amount box named only by its printed line number ("1a") takes the words of that line."""
+    from pdfa11y import extract_digital as ed
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "Income Worksheet", fontsize=18)
+    for i, (num, words) in enumerate((("1a", "Wages from all jobs"), ("1b", "Tips not reported"))):
+        y = 130 + 24 * i
+        p.insert_text((72, y + 10), f"{num[0]} {num[1]} {words} . . . . . . . .", fontsize=10)
+        p.insert_text((400, y + 10), num, fontsize=10)
+        _box(p, (430, y, 540, y + 14))
+        _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, f"f1_{i}", (430, y, 540, y + 14))
+    path = str(tmp_path / "lines.pdf")
+    d.save(path)
+    doc = ed.build_document(path, "lines.pdf")
+    assert [f["label"] for f in doc.form_fields] == ["1a, Wages from all jobs", "1b, Tips not reported"]
+    assert not any(f["flag"] for f in doc.form_fields)
+
+
+def test_doubtful_boxes_are_flagged_and_reviewer_names_win(tmp_path):
+    from pdfa11y import extract_digital as ed
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "Sign-Up Sheet", fontsize=18)
+    p.insert_text((72, 132), "Name:", fontsize=11)
+    _box(p, (150, 120, 450, 136))
+    _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, "Text1", (150, 120, 450, 136))
+    _box(p, (150, 300, 450, 316))                      # a box with no printed words near it
+    _add(p, pymupdf.PDF_WIDGET_TYPE_TEXT, "Text2", (150, 300, 450, 316))
+    path = str(tmp_path / "signup.pdf")
+    d.save(path)
+    doc = ed.build_document(path, "signup.pdf")
+    got = {f["label"]: (f["source"], f["flag"]) for f in doc.form_fields}
+    assert got == {"Name": ("printed", ""), "Answer box": ("none", "none")}
+    key = next(f["key"] for f in doc.form_fields if f["flag"])
+    ed.FIELD_LABELS = {key: "Comments"}
+    try:
+        doc = ed.build_document(path, "signup.pdf")
+    finally:
+        ed.FIELD_LABELS = {}
+    assert {f["label"]: (f["source"], f["flag"]) for f in doc.form_fields} == \
+        {"Name": ("printed", ""), "Comments": ("reviewer", "")}
