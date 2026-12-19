@@ -97,6 +97,16 @@ def build(results, out_path):
                        f"and the PDF.</p>" + ("<ul>" + "".join(
                            f"<li>Page {m['page']}: an image of {html.escape(m['size'])} is missing or changed in "
                            f"{html.escape(m['where'])}.</li>" for m in ic["missing"]) + "</ul>" if ic["missing"] else ""))
+        boxes = (r.get("form_fields") or {}).get("boxes") or []
+        if boxes:
+            why = {"none": "no printed words were found next to it", "form": "named only by the form program",
+                   "number": "named only by a number or code", "same": "another box on the page has the same name"}
+            doubt = [b for b in boxes if b.get("flag")]
+            sec.append(f"<h3>Form Fill-In Boxes</h3><p>{len(boxes)} box{'' if len(boxes) == 1 else 'es'} kept "
+                       f"fillable, each named for screen readers by the words printed beside or above it."
+                       + (f" {len(doubt)} name{'' if len(doubt) == 1 else 's'} to check:</p><ul>" + "".join(
+                           f"<li>Page {b['page']}: “{html.escape(b['label'])}” ({why.get(b['flag'], '')})</li>"
+                           for b in doubt) + "</ul>" if doubt else "</p>"))
         if cc["unexplained"]:
             sec.append("<h3>Unexplained Differences</h3><ul>" + "".join(
                 f"<li>{html.escape(u['type'])}: “{html.escape(u['token'])}” — {html.escape(u['context'])}</li>" for u in cc["unexplained"]) + "</ul>")

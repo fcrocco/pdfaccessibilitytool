@@ -687,6 +687,107 @@ async def formulas_save(request: Request, job_id: str):
     return RedirectResponse(f"{back}&done={action if changed else 'same'}{anchor}", status_code=303)
 
 
+FIELD_KINDS = {"text": "Text box", "checkbox": "Tick box", "radio": "Option button", "select": "Drop-down list"}
+FIELD_WHY = {"none": "No printed words were found next to this box.",
+             "form": "No printed words were found next to this box, so the name comes from the form program.",
+             "number": "The name is only a number or a code.",
+             "same": "Another box on this page has the same name, so a student can't tell them apart."}
+
+
+def _field_rows(result, review):
+    """The Check Form Boxes rows: doubtful boxes first, then the rest, with the reviewer's names and approvals."""
+    named = review.get("field_labels") or {}
+    checked = set(review.get("fields_checked") or [])
+    rows = []
+    for b in ((result or {}).get("form_fields") or {}).get("boxes") or []:
+        r = dict(b, kind_words=FIELD_KINDS.get(b["kind"], "Box"), why=FIELD_WHY.get(b.get("flag") or "", ""))
+        r["name"] = named.get(b["key"]) or b["label"]
+        r["renamed"] = bool(named.get(b["key"]))
+        r["approved"] = b["key"] in checked
+        r["settled"] = not b.get("flag") or r["approved"] or r["renamed"]
+        rows.append(r)
+    doubtful = [r for r in rows if r.get("flag")]
+    return doubtful, [r for r in rows if not r.get("flag")]
+
+
+@app.get("/jobs/{job_id}/fields", response_class=HTMLResponse)
+def fields_page(request: Request, job_id: str, done: str = ""):
+    job = get_job(request, job_id)
+    result = jobs.load_result(job)
+    if not result:
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    review = jobs.load_review(job_id)
+    doubtful, others = _field_rows(result, review)
+    return page(request, "fields.html", title=f"Check Form Boxes: {job['original_name']}", job=job,
+                doubtful=doubtful, others=others, left=sum(1 for r in doubtful if not r["settled"]),
+                notice={"saved": "Saved.", "rebuilding": "Saved. The document is being rebuilt with the new names.",
+                        "same": "Nothing changed."}.get(done),
+                busy=job["status"] in ("queued", "running"))
+
+
+@app.get("/jobs/{job_id}/field-image/{key}.png")
+def field_image(request: Request, job_id: str, key: str):
+    """The printed form around one fill-in box, with the box outlined, so the reviewer sees what it answers."""
+    import pymupdf
+    job = get_job(request, job_id)
+    box = next((b for b in ((jobs.load_result(job) or {}).get("form_fields") or {}).get("boxes") or []
+                if b["key"] == key), None)
+    if box is None:
+        raise HTTPException(404)
+    with pymupdf.open(jobs.source_path(job["id"])) as d:
+        pg = d[box["page"] - 1]
+        r = pymupdf.Rect(box["rect"])
+        clip = pymupdf.Rect(r.x0 - 260, r.y0 - 30, r.x1 + 60, r.y1 + 16) & pg.rect
+        pg.draw_rect(r + (-2, -2, 2, 2), color=(0.8, 0, 0), width=2)
+        png = pg.get_pixmap(dpi=110, clip=clip, annots=False).tobytes("png")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=600"})
+
+
+@app.post("/jobs/{job_id}/fields")
+async def fields_save(request: Request, job_id: str):
+    """Saves every box's name and approval at once; a changed name rebuilds the document."""
+    form = await request.form()
+    check_csrf(request, form.get("csrf", ""))
+    job = get_job(request, job_id)
+    if job["status"] in ("queued", "running"):
+        raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then check the boxes again.")
+    result = jobs.load_result(job)
+    review = jobs.load_review(job_id)
+    before = json.loads(json.dumps(review))
+    boxes = {b["key"]: b for b in ((result or {}).get("form_fields") or {}).get("boxes") or []}
+    named = dict(review.get("field_labels") or {})
+    checked = set(review.get("fields_checked") or [])
+    for j in range(int(form.get("count", 0) or 0)):
+        key = str(form.get(f"key_{j}", ""))
+        if key not in boxes:
+            continue
+        name = " ".join(str(form.get(f"name_{j}", "")).split())[:120]
+        built = boxes[key]["label"]
+        if not name or name == built:
+            # empty or unchanged: the box keeps the name it has in the built files (a reviewer's earlier name
+            # stays, since the built name already is that name)
+            if not name:
+                named.pop(key, None)
+        else:
+            named[key] = name
+        if form.get(f"ok_{j}"):
+            checked.add(key)
+        else:
+            checked.discard(key)
+    review["field_labels"] = named
+    review["fields_checked"] = sorted(checked)
+    jobs.save_review(job_id, review)
+    changed = jobs.review_changes(before, review)
+    if changed:
+        jobs.log_change(job_id, "review", by=who(request), changes=changed)
+    if jobs.inputs_hash(review) != job["inputs_hash"]:
+        db.update(job_id, status="queued")
+        return RedirectResponse(f"/jobs/{job_id}/fields?done=rebuilding", status_code=303)
+    st = jobs.review_status(job, result, review)
+    db.update(job_id, status="ready" if st["complete"] else "review")
+    return RedirectResponse(f"/jobs/{job_id}/fields?done={'saved' if changed else 'same'}", status_code=303)
+
+
 @app.get("/jobs/{job_id}/review/approve-all", response_class=HTMLResponse)
 def approve_all_confirm(request: Request, job_id: str):
     job = get_job(request, job_id)

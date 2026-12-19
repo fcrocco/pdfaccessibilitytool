@@ -2806,11 +2806,15 @@ def _form_specs(doc, page_lines, body) -> list:
                 anchor = (L0, label) if L0 else None
             if id(w) in grid:
                 label = grid[id(w)]           # a box in a grid of numbered columns: "<column>, <row>: <own words>"
+            elif not tick and re.fullmatch(r"\s*\d{1,2}[a-z]?\s*", label or ""):
+                label = _line_item_words(page_words, r, label.strip()) or label
             label = re.sub(r"^[\s•\u2022\uf0b7\-–]+|[\s_.:]+$", "", label)
             name = (w.field_label or w.field_name or "").strip()
             printed = bool(label)
+            source = "printed" if printed else "none"
             if not label and name and not _JUNK_FIELD_NAME.fullmatch(name) and not re.search(r"[\[\]]", name):
                 label = re.sub(r"_\d+$", "", name)
+                source = "form"                           # the form program's own name, not printed words
             if margin and not printed:
                 continue                                  # a box in the margin with no printed words of its own
             if not label:
@@ -2820,7 +2824,11 @@ def _form_specs(doc, page_lines, body) -> list:
                     and 0 <= r.y0 - last_label[2] < 3 * body and abs(r.x0 - last_label[3]) < 2 * body:
                 label = label + " (continued)"                  # a second answer line under the same question
             last_label = (label.removesuffix(" (continued)"), pno, r.y1, r.x0) if printed and not tick else None
-            f = {"idx": len(specs), "kind": kind, "label": label, "name": w.field_name or f"field-{pno}-{len(specs)}",
+            key = f"p{pno + 1}-{round(r.x0)}-{round(r.y0)}"        # the same box in every run of this PDF
+            if FIELD_LABELS.get(key, "").strip():
+                label, source = " ".join(FIELD_LABELS[key].split())[:120], "reviewer"
+            f = {"idx": len(specs), "key": key, "source": source,
+                 "kind": kind, "label": label, "name": w.field_name or f"field-{pno}-{len(specs)}",
                  "value": w.field_value if isinstance(w.field_value, str) else "",
                  "width": r.width, "lines": max(1, round(r.height / (1.6 * body))) if w.field_flags & 4096 else 1,
                  "maxlen": w.text_maxlen or 0, "page": pno + 1, "y": r.y0}
@@ -2832,7 +2840,57 @@ def _form_specs(doc, page_lines, body) -> list:
             if anchor:
                 f["anchor"] = (tuple(anchor[0]["bbox"]), anchor[1], before)
             specs.append(f)
+    _flag_form_fields(specs)
     return specs
+
+
+def _line_item_words(page_words, r, num):
+    """An amount box named only by its line number ("1a"): the words of that numbered line, read along the box's
+    row ("1 a Total amount from Form(s) W-2, box 1 (see instructions) . . . 1a"), up to the dot leaders:
+    "1a, Total amount from Form(s) W-2, box 1 (see instructions)". Empty when the row has no such line."""
+    row = sorted((wd for wd in page_words if wd[2] <= r.x0 + 1
+                  and min(wd[3], r.y1) - max(wd[1], r.y0) > 0.5 * (wd[3] - wd[1])), key=lambda wd: wd[0])
+    toks = [wd[4] for wd in row]
+    n, letter = re.fullmatch(r"(\d{1,2})([a-z]?)", num).groups()
+    for i, t in enumerate(toks):
+        if t == num:
+            start = i + 1
+        elif t == n and letter and i + 1 < len(toks) and toks[i + 1] == letter:
+            start = i + 2
+        else:
+            continue
+        words = []
+        for t2 in toks[start:]:
+            if re.fullmatch(r"[.\u2026]+", t2) or t2 == num:
+                break
+            words.append(t2)
+        if len(words) >= 2:
+            return f"{num}, " + " ".join(words)
+        break
+    return ""
+
+
+# names a reviewer gave form boxes on the Check Form Boxes page: {box key: name} (pipeline sets it for a rebuild)
+FIELD_LABELS: dict = {}
+
+
+def _flag_form_fields(specs):
+    """Boxes whose spoken name is doubtful, for the review page and the check report ("flag"): no printed words
+    were found ("none"), the name is only the form program's own ("form"), a bare line number or code ("number"),
+    or another box on the same page got the same name ("same"; option buttons of one group share a question, and
+    "(continued)" lines are told apart). A name the reviewer gave is never flagged."""
+    seen = Counter((f["page"], f["label"]) for f in specs if f["kind"] != "radio")
+    for f in specs:
+        flag = ""
+        if f["source"] == "reviewer":
+            pass
+        elif f["source"] in ("none", "form"):
+            flag = f["source"]
+        elif re.fullmatch(r"[\W\d_]*\d[\w]{0,2}[\W_]*|[A-Za-z]\d*", f["label"]):
+            flag = "number"
+        elif f["kind"] != "radio" and seen[(f["page"], f["label"])] > 1:
+            flag = "same"
+        f["flag"] = flag
 
 
 FIELD_TOKEN = re.compile("\ue000(\\d+)\ue001")
