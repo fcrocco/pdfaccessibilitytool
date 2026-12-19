@@ -1236,3 +1236,24 @@ def test_scan_not_headings_unit_legend():
               Block("heading", text="WAVELENGTH", page=2),
               Block("para", text="1 The Earth's magnetopause turns back most radiation", page=2)]
     assert _not_headings(blocks)[2].kind == "para"
+
+
+def test_scan_cover_lines_dates_and_split_numbered_titles():
+    from pdfa11y.extract_scan import _join_split_caps_titles, _not_headings, _numbered_peers
+    from pdfa11y.model import Block
+    blocks = [Block("heading", text="Space Physics", page=1, level=1),
+              Block("para", text="National Aeronautics and Space Administration", page=1),
+              Block("heading", text="America", page=2, level=2),
+              Block("para", text="In", page=2), Block("para", text="Space The", page=2), Block("para", text="First", page=2),
+              Block("heading", text="Received May 7, 1981", page=4, level=3),
+              Block("heading", text="4. QUANTUM COMPUTERS—UNIVERSAL QUANTUM", page=5, level=2),
+              Block("para", text="SIMULATORS", page=5),
+              Block("para", text="5. CAN QUANTUM SYSTEMS BE", page=6),
+              Block("heading", text="SIMULATED?", page=6, level=3),
+              Block("heading", text="6. NEGATIVE PROBABILITIES", page=7, level=3),
+              Block("heading", text="National Aeronautics and Space Administration", page=9, level=3)]
+    out = _not_headings(_join_split_caps_titles(blocks))
+    _numbered_peers(out)
+    heads = [(b.text, b.level) for b in out if b.kind == "heading"]
+    assert heads == [("Space Physics", 1), ("4. QUANTUM COMPUTERS—UNIVERSAL QUANTUM SIMULATORS", 3),
+                     ("5. CAN QUANTUM SYSTEMS BE SIMULATED?", 3), ("6. NEGATIVE PROBABILITIES", 3)]

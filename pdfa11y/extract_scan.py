@@ -1105,10 +1105,12 @@ def build_document(path: str, source_name: str) -> Document:
     if fixes:
         notes.append(f"Auto-corrected {len(fixes)} OCR misreadings using look-alike character rules "
                      f"(e.g., {', '.join(sorted(set(fixes))[:6])}).")
+    blocks = _join_split_caps_titles(blocks)
     blocks = _not_headings(blocks)
     blocks = _sentence_heads(blocks)
     blocks = _relevel(blocks)
     blocks = _normalize_heading_levels(blocks)
+    _numbered_peers(blocks)
     blocks = _references_and_punct(blocks)
     blocks = _merge_chapter_label(blocks)
 
@@ -1739,6 +1741,38 @@ def _join_title_lines(blocks):
 _CAPTION_NO = re.compile(r"^\s*\d{1,3}\s+[A-Z]")
 
 
+def _join_split_caps_titles(blocks):
+    """A numbered section title in capitals set over two lines, of which only one was read as a heading
+    ("4. QUANTUM COMPUTERS—UNIVERSAL QUANTUM" over "SIMULATORS"; "5. CAN QUANTUM SYSTEMS BE PROBABILISTICALLY" over
+    "SIMULATED BY A CLASSICAL COMPUTER?"): the two lines are one heading."""
+    def caps(t):
+        a = [c for c in t or "" if c.isalpha()]
+        return len(a) >= 3 and sum(c.isupper() for c in a) > 0.9 * len(a)
+    out = []
+    for b in blocks:
+        prev = out[-1] if out else None
+        if prev is not None and prev.page == b.page and {prev.kind, b.kind} == {"heading", "para"} \
+                and caps(prev.text) and caps(b.text) and re.match(r"^\s*\d{1,2}\.\s+[A-Z]", prev.text or "") \
+                and not re.search(r"[.:;!?]$", prev.text.strip()) and len((prev.text + " " + b.text).split()) <= 14:
+            head = prev if prev.kind == "heading" else b
+            prev.kind, prev.level = "heading", head.level
+            prev.text = prev.text.rstrip() + " " + b.text.strip()
+            continue
+        out.append(b)
+    return out
+
+
+def _numbered_peers(blocks):
+    """Numbered section titles in capitals ("1. INTRODUCTION" ... "9. DISCUSSION") are peers: one that the page
+    image made look larger ("4. QUANTUM COMPUTERS...") takes the level most of them have."""
+    num = [b for b in blocks if b.kind == "heading" and re.match(r"^\s*\d{1,2}\.\s+[^a-z]+$", b.text or "")]
+    if len(num) >= 3:
+        from collections import Counter
+        lvl = Counter(b.level for b in num).most_common(1)[0][0]
+        for b in num:
+            b.level = lvl
+
+
 def _not_headings(blocks):
     """Headings that are not: the document's title printed again (on the title page, over the first chapter),
     and a chart's labels read beside the picture ("WAVELENGTH", "Satellite"): a short heading next to a short
@@ -1753,10 +1787,24 @@ def _not_headings(blocks):
     scale = lambda o: o is not None and o.kind == "para" and len((o.text or "").split()) <= 4 and (
         len(re.findall(r"\d", o.text or "")) >= len(re.findall(r"[A-Za-z]", o.text or ""))
         or re.search(r"\([A-Za-z]{1,8}\)\s*$", o.text or ""))
+    # the back cover repeats the front cover's lines ("National Aeronautics and Space Administration", the
+    # series title): on the last page, a heading made only of words printed on the first pages is not a heading
+    last = max((o.page for o in blocks), default=0)
+    cover = "".join(key(o.text) for o in blocks if o.page <= 3 and o.kind in ("para", "heading"))
     out = []
     for i, b in enumerate(blocks):
         if b.kind == "heading" and b is not first:
+            stacked = [o for o in blocks[i + 1:i + 4] if o.page == b.page and o.kind == "para"
+                       and len((o.text or "").split()) <= 2 and not re.search(r"[.!?]$", (o.text or "").strip())]
             if first is not None and key(b.text) == key(first.text):
+                b = Block("para", text=b.text, page=b.page)
+            elif re.match(r"^\s*(Received|Accepted|Revised|Published)\b.*\d{4}\.?\s*$", b.text or ""):
+                b = Block("para", text=b.text, page=b.page)      # an article's dates ("Received May 7, 1981")
+            elif last > 3 and b.page == last and len(key(b.text)) >= 6 and key(b.text) in cover:
+                b = Block("para", text=b.text, page=b.page)
+            elif len((b.text or "").split()) <= 2 and len(stacked) == 3:
+                # the first word of a title set one or two words to a line ("America" / "In" / "Space The" /
+                # "First" / "Decade"): the words under it are text, so it is too
                 b = Block("para", text=b.text, page=b.page)
             elif len((b.text or "").split()) <= 3:
                 prev = blocks[i - 1] if i else None
