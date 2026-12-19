@@ -2860,6 +2860,19 @@ def _form_specs(doc, page_lines, body) -> list:
                     else prevf["label"] + ", part 2"
             elif not tick and re.fullmatch(r"\s*\d{1,2}[a-z]?\s*", label or ""):
                 label = _line_item_words(page_words, r, label.strip()) or label
+            elif tick:
+                label = _row_tick_label(page_words, r, label, widgets, lines, body) or label
+            elif not label:
+                # "3 [] ____": the line to write the other choice on, right after its option box
+                opt = next((o.rect for o in widgets if o.rect.width <= 16 and o.rect.height <= 16
+                            and min(o.rect.y1, r.y1) - max(o.rect.y0, r.y0) > 0.3 * o.rect.height
+                            and 0 <= r.x0 - o.rect.x1 < 12), None)
+                ol = _row_tick_label(page_words, opt, "", widgets, lines, body) if opt is not None else ""
+                row = [wd for wd in _row_words(page_words, r) if wd[2] <= r.x0 + 1]
+                if re.search(r": \d$", ol) and not any(wd[0] >= opt.x1 - 1 for wd in row):
+                    label = ol + ", write-in"
+                elif row and re.fullmatch(r"\d{1,2}[a-z]?", row[-1][4]) and r.x0 - row[-1][2] < 20:
+                    label = _line_item_words(page_words, r, row[-1][4])     # an amount box beside its line number
             label = re.sub(r"^[\s•\u2022\uf0b7\-–]+|[\s_.:]+$", "", label)
             name = (w.field_label or w.field_name or "").strip()
             printed = bool(label)
@@ -2892,6 +2905,20 @@ def _form_specs(doc, page_lines, body) -> list:
             if anchor:
                 f["anchor"] = (tuple(anchor[0]["bbox"]), anchor[1], before)
             specs.append(f)
+    # boxes printed with the same words on one page ("Last name" for you and for your spouse): the row's
+    # earlier box says whose ("Your first name ...", "If joint return, spouse's first name ...")
+    dup = Counter((f["page"], f["label"]) for f in specs if f["source"] == "printed" and f["kind"] == "text")
+    for f in specs:
+        if f["source"] != "printed" or f["kind"] != "text" or dup[(f["page"], f["label"])] < 2:
+            continue
+        mates = sorted((g for g in specs if g is not f and g["page"] == f["page"]
+                        and abs(g["rect"][1] - f["rect"][1]) < 3 and g["rect"][2] <= f["rect"][0] + 1),
+                       key=lambda g: -g["rect"][0])
+        for g in mates:
+            m = re.search(r"\b(your|[A-Za-z]+[’']s)\b", g["label"], re.I)
+            if m and m.group(1).lower() not in f["label"].lower():
+                f["label"] = m.group(1)[0].upper() + m.group(1)[1:] + " " + f["label"][:1].lower() + f["label"][1:]
+                break
     _flag_form_fields(specs)
     return specs
 
@@ -2920,6 +2947,82 @@ def _line_item_words(page_words, r, num):
             return f"{num}, " + " ".join(words)
         break
     return ""
+
+
+def _row_words(page_words, r):
+    """The words printed on the box's row, left to right."""
+    return sorted((wd for wd in page_words if min(wd[3], r.y1) - max(wd[1], r.y0) > 0.5 * (wd[3] - wd[1])),
+                  key=lambda wd: wd[0])
+
+
+def _numbered_line_head(row, ticks):
+    """The numbered line a box sits on ("4c Check if (see instructions) . . . 1 [] Rollover"): its number and
+    words, up to the dot leaders or the first numbered option ("4c, Check if (see instructions)"). Empty when the
+    row starts no numbered line."""
+    for k, wd in enumerate(row):
+        t = wd[4]
+        if re.fullmatch(r"\d{1,2}", t) and k + 1 < len(row) and re.fullmatch(r"[a-z]", row[k + 1][4]):
+            num, i = t + row[k + 1][4], k + 2
+        elif re.fullmatch(r"\d{1,2}[a-z]?", t):
+            num, i = t, k + 1
+        else:
+            continue
+        words = []
+        for wd2 in row[i:]:
+            t2 = wd2[4]
+            if re.fullmatch(r"[.\u2026]+", t2) or t2 == num or any(
+                    re.fullmatch(r"\d", t2) and 0 <= tr.x0 - wd2[2] < 12 for tr in ticks):
+                break
+            words.append(t2)
+        return f"{num}, " + re.sub(r"[\s:]+$", "", " ".join(words)) if words else ""
+    return ""
+
+
+def _row_tick_label(page_words, r, label, widgets, lines, body):
+    """A better name for a tick box on a numbered line of a tax-style form. An option box ("1 [] Rollover",
+    "3 [] ____") takes its line's words and its own: "4c, Check if (see instructions): Rollover" (two lines may
+    offer the same options). A box named by nothing, or only by the next line's number ("35a"), takes the words
+    printed before it on its row ("27b, Clergy filing Schedule SE (see instructions)"), with the line above when
+    those words start mid-sentence. Empty when the row gives nothing better."""
+    row = _row_words(page_words, r)
+    ticks = [o.rect for o in widgets if o.rect.width <= 16 and o.rect.height <= 16
+             and min(o.rect.y1, r.y1) - max(o.rect.y0, r.y0) > 0.5 * r.height]
+    left = [wd for wd in row if wd[2] <= r.x0 + 1]
+    head = _numbered_line_head(left, ticks)
+    opt = left[-1][4] if left and re.fullmatch(r"\d", left[-1][4]) and r.x0 - left[-1][2] < 12 else ""
+    if opt and head:
+        own = []
+        for wd in row:
+            if wd[0] < r.x1 - 1:
+                continue
+            if re.fullmatch(r"\d", wd[4]) or any(o.rect.x0 >= r.x1 and o.rect.x0 <= wd[0]
+                                                  and min(o.rect.y1, r.y1) - max(o.rect.y0, r.y0) > 0.3 * r.height
+                                                  for o in widgets) \
+                    or re.fullmatch(r"[.\u2026_]+", wd[4]):
+                break
+            own.append(wd[4])
+        return f"{head}: {' '.join(own) or opt}"
+    if label and not re.fullmatch(r"\s*\d{1,2}[a-z]?\s*", label):
+        return ""
+    if head:
+        return head
+    # no line number: the text line just before the box on its row, with the line above when it starts
+    # mid-sentence ("If treating a nonresident alien ... for the / entire tax year, check the box")
+    cand = [L for L in lines if _row(L, r) and L["bbox"].x0 < r.x0 - 2 * body]
+    cand = [(L, [wd for wd in left if wd[0] >= L["bbox"].x0 - 1 and wd[2] <= L["bbox"].x1 + 1]) for L in cand]
+    cand = [(L, ws) for L, ws in cand if ws and r.x0 - ws[-1][2] < 6 * body]
+    if not cand:
+        return ""
+    L, ws = max(cand, key=lambda c: c[1][-1][2])
+    text = re.sub(r"(?:\s*[.\u2026]){2,}\s*$", "", " ".join(wd[4] for wd in ws)).strip()
+    if len(text.split()) < 2:
+        return ""
+    if text[:1].islower():
+        up = [L2 for L2 in lines if -2 <= L["bbox"].y0 - L2["bbox"].y1 < 0.8 * body and L2["bbox"].y0 < L["bbox"].y0 - 3
+              and abs(L2["bbox"].x0 - L["bbox"].x0) < 3]
+        if up:
+            text = up[0]["text"].strip() + " " + text
+    return re.sub(r"[\s:]+$", "", text)
 
 
 # names a reviewer gave form boxes on the Check Form Boxes page: {box key: name} (pipeline sets it for a rebuild)
