@@ -288,16 +288,29 @@ def form_fields(src) -> dict:
     the boxes that are printed on the page (extract_digital._place_form_fields); the report says how many, so the
     person checks their names."""
     import pymupdf
-    kinds = {}
+    kinds, xfa = {}, None
     try:
         with pymupdf.open(src) as d:
             for pg in d:
                 for w in pg.widgets() or []:
                     k = (w.field_type_string or "Other").lower()
                     kinds[k] = kinds.get(k, 0) + 1
+            # an XFA form (made in Adobe LiveCycle or Designer): "static" ones also carry ordinary fields and
+            # pages, which the copies keep; "dynamic" ones draw their pages only in Adobe Acrobat or Reader, and
+            # every other program shows a "Please wait..." page instead, so there is nothing to make accessible
+            cat = d.pdf_catalog()
+            af = d.xref_get_key(cat, "AcroForm")
+            has_xfa = af[0] != "null" and "/XFA" in (d.xref_object(int(af[1].split()[0])) if af[0] == "xref"
+                                                     else af[1])
+            if has_xfa:
+                first = d[0].get_text() if len(d) else ""
+                dynamic = d.xref_get_key(cat, "NeedsRendering")[1] == "true" or (
+                    not kinds and re.search(r"Please wait|not eventually replaced|PDF viewer may not be able",
+                                            first, re.I) is not None)
+                xfa = "dynamic" if dynamic else "static"
     except Exception:                                 # noqa: BLE001 - a damaged form just isn't counted
         pass
-    return {"count": sum(kinds.values()), "kinds": kinds}
+    return {"count": sum(kinds.values()), "kinds": kinds, "xfa": xfa}
 
 
 def start_math_reading(src, outdir, math_json, scanned):
