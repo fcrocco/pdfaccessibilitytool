@@ -668,6 +668,7 @@ def test_second_granite_reads_only_what_the_first_missed(tmp_path, monkeypatch):
     c = r["math"]["counts"]
     assert c["display"]["used"] == 2 and c["by_reading"]["granite"]["display_used"] == 0
     assert c["by_reading"]["granite2"]["display_used"] == 1
+    assert c["display"]["not_matched"] == 0
     assert r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
     got = {f["id"]: f["latex"] for f in json.load(open(tmp_path / "out" / "n_math.json"))["formulas"]}
     assert got["hd1.2"] == "m=\\frac{a}{b}"

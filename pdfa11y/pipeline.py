@@ -441,7 +441,7 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
                 or _reading_of(u["id"]) == (last if u.get("display") else last_inline)]
         total["not_matched"] = sum(1 for u in keep if not u.get("kept") and not u.get("display"))
         total["display"]["not_matched"] = sum(1 for u in keep if not u.get("kept") and u.get("display")
-                                             and str(u["id"]).lstrip("argc").startswith("d"))
+                                             and str(u["id"]).lstrip("ar" + "".join(formula_model.PREFIXES)).startswith("d"))
         doc.math_unmatched = keep
     total["by_reading"] = by
     total["style_fixed"] = math_reader.fix_styles(doc)
@@ -449,8 +449,9 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
 
 
 def _reading_of(fid) -> str:
+    from .formula_model import PREFIXES
     f = str(fid)
-    return f[0] if f[:1] in ("a", "r", "g", "h", "c") else ""
+    return f[0] if f[:1] and f[:1] in ("a", "r") + PREFIXES else ""
 
 
 def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict | None:
