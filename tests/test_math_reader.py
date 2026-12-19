@@ -687,6 +687,9 @@ def test_rules_names_and_one_step_repairs():
     assert "\\hat{x}+y" in fm.candidates("\\bar{x}+y", "x‾+y", "x^+y")
     assert "a+\\beta " in fm.candidates("a+b", "a+b", "a+β")
     assert fm.candidates("a+b", "a+b", "a+b") == []
+    # a style written twice by the model: the inner one is kept
+    assert fm.clean("\\text{\\mathrm{Tr}} A") == "\\mathrm{Tr} A"
+    assert fm.clean("\\text { \\text{peri} }") == "\\text{peri}"
 
 
 def test_control_codes_from_drawn_pieces_never_break_the_reading():

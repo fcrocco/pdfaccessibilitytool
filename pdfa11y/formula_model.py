@@ -211,6 +211,8 @@ def clean(txt: str) -> str:
     t = re.sub(r"</?(formula|code|loc_\d+)[^>]*>", " ", txt or "")
     t = re.sub(r"^\s*(?:\d+>\s*)+", "", t).replace("<end_of_utterance>", " ")
     t = re.sub(r"\s+", " ", t).strip()
+    # a style written twice ("\text{\mathrm{Tr}}", "\text{\text{peri}}"): the inner one is what is printed
+    t = re.sub(r"\\text\s*\{\s*(\\(?:text|mathrm|operatorname|textrm|mathit)\s*\{[^{}]*\})\s*\}", r"\1", t)
     # rows and alignment marks with no environment around them (the model sometimes leaves it out)
     if re.search(r"(?<!\\)&|\\\\", t) and not re.search(r"\\begin\{", t):
         t = "\\begin{aligned} " + t + " \\end{aligned}"
