@@ -25,16 +25,61 @@ FONT_MAPS = {
 # control code (P for a sum sign, e for a wide tilde). Those can't be real text in this font, so they are safe to
 # repair. A slot that reads as ordinary punctuation is left alone: a copy of the font that does carry a
 # character table gives a real "(" or "[" there.
+OMX_ALL = {k: v for k, v in FONT_MAPS["CMEX"].items() if k != " "}     # (a space may be a real space between pieces)
 FONT_MAPS["CMEX"] = {k: v for k, v in FONT_MAPS["CMEX"].items() if k.isalnum() or ord(k) < 32 or ord(k) == 127}
+
+# The same slots under other names: a lower-case "cmex10", Latin Modern's extension font (most of today's TeX
+# papers), and the TX/PX extension fonts (Times- and Palatino-style papers). Each was checked by drawing the
+# glyphs. The TX fonts' "...exa" companion has other slots and is left alone.
+OMX_FONT = re.compile(r"cmex|LMMathExtension|lmex|(?:n?tx|px)ex(?!a)", re.I)
+# only in the TX/PX extension fonts: the small sum sign
+# Extension fonts of the document being read that were seen storing a piece under a letter, digit, or control
+# code: proof that this copy has no character table, so its punctuation slots are pieces too ("!" is a tall
+# closing parenthesis, "(" a tall opening brace). Set by learn() each time a document is opened.
+RAW_OMX: set = set()
+
+
+def learn(pdf) -> None:
+    """Note which extension fonts of this document (an open pymupdf document) carry no character table."""
+    RAW_OMX.clear()
+    try:
+        for page in pdf:
+            if not any(OMX_FONT.search(f[3] or "") for f in page.get_fonts()):
+                continue
+            for b in page.get_text("dict")["blocks"]:
+                for l in b.get("lines", []):
+                    for sp in l["spans"]:
+                        base = sp["font"].split("+")[-1]
+                        if OMX_FONT.search(base) and base not in RAW_OMX and \
+                                any(c.isalnum() or ord(c) < 32 for c in sp["text"]):
+                            RAW_OMX.add(base)
+    except Exception:                                   # noqa: BLE001  without it the careful repair still runs
+        pass
+
+
+TXEX_MAP = dict(FONT_MAPS["CMEX"], **{"\u00cd": "\u2211"})
+TXEX_ALL = dict(OMX_ALL, **{"\u00cd": "\u2211"})
+# TX/PX symbol fonts set an arrow, a dot, or two dots over the next letter with these slots (\vec, \dot, \ddot);
+# as combining marks they join that letter (extract_digital._accents_onto_letters)
+TXSY_FONT = re.compile(r"(?:n?tx|px)sy", re.I)
+TXSY_MAP = {"\u00ae": "\u20d7", "\u00a4": "\u0307", "\u00a5": "\u0308"}
+# the esint package's integral sign
+FONT_MAPS["esint"] = {"\u02c6": "\u222b"}
 
 SUSPECT_FONT = re.compile(r"AdvP4C4E|AdvPS(?:Sym|MP|SPS)|MathematicalPi|MTSY|MTEX|CMSY|CMEX|MSAM|MSBM|Symbol(?!MT)|Wingding", re.I)
 
 
 def font_map(font: str):
     base = font.split("+")[-1]
+    if base in RAW_OMX:
+        return TXEX_ALL if re.search(r"(?:tx|px)ex", base, re.I) else OMX_ALL
     for k, m in FONT_MAPS.items():
         if k in base:
             return m
+    if OMX_FONT.search(base):
+        return TXEX_MAP if re.search(r"(?:tx|px)ex", base, re.I) else FONT_MAPS["CMEX"]
+    if TXSY_FONT.search(base):
+        return TXSY_MAP
     return None
 
 

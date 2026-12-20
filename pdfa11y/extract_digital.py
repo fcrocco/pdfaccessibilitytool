@@ -18,6 +18,7 @@ import pdfplumber
 import pymupdf
 
 from .model import Block, Document
+from . import symbols
 from .symbols import PUA_BULLETS, fix_text, span_text_with_spaces
 
 BULLETS = "•▪●◦–‣⁃■o-"
@@ -795,6 +796,7 @@ def build_document(path: str, source_name: str) -> Document:
     orig_path = path
     path, turned = _upright_copy(path)
     doc = pymupdf.open(path)
+    symbols.learn(doc)
     plum = pdfplumber.open(path)
     notes = []
     if turned:
