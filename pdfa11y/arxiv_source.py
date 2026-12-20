@@ -376,8 +376,8 @@ def build(tex: str) -> list[tuple]:
     body = body.split(r"\end{document}")[0]
     by_section = bool(re.search(r"\\numberwithin\s*\{equation\}\s*\{section\}", tex)) or \
         bool(re.search(r"\\renewcommand\s*\{?\\theequation\}?\s*\{\s*\\thesection", tex))
-    # a line break (\\\\) right before $ or [ is not an escaped dollar or the start of a display formula
-    body = re.sub(r"(?<!\\)((?:\\\\)+)(?=[$\[(])", r"\1 ", body)
+    # a row break (\\\\) right before $ is not an escaped dollar
+    body = re.sub(r"(?<!\\)((?:\\\\)+)(?=\$)", r"\1 ", body)
     body = re.sub(r"\\begin\{(" + SKIP_ENVS + r")(\*?)\}.*?\\end\{\1\2\}", " ", body, flags=re.S)
     tok = re.compile(r"\\(sub)*section\*?\s*(?:\[[^\]]*\])?\s*\{|\\appendix\b|\\begin\{(" + DISPLAY_ENVS +
                      r")(\*?)\}|\$\$|\\\[|\\\(|(?<!\\)\$")
@@ -397,6 +397,9 @@ def build(tex: str) -> list[tuple]:
         m = tok.search(body, pos)
         if not m:
             break
+        if m.group(0) in (r"\[", r"\(") and m.start() and body[m.start() - 1] == "\\":
+            pos = m.end()                    # a row break with its spacing (\\\\[2pt]) starts no formula
+            continue
         prose = body[last:m.start()]
         t = m.group(0)
         if "section" in t and t.startswith("\\") and not t.startswith(r"\begin"):
