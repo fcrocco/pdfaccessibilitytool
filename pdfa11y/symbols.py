@@ -299,9 +299,9 @@ def named_sign(font: str, ch: str):
     return (NAMED.get(font.split("+")[-1][:24]) or {}).get(ch)
 
 
-def wide_named(font: str) -> bool:
-    """Whether this font has a wide hat or tilde that only its glyph's name tells."""
-    return any(v in "\u02c6\u02dc" for v in (NAMED.get(font.split("+")[-1][:24]) or {}).values())
+def font_named(font: str) -> bool:
+    """Whether some characters of this font are known only by their glyphs' names."""
+    return font.split("+")[-1][:24] in NAMED
 
 
 def font_map(font: str):

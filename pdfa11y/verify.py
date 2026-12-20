@@ -561,7 +561,8 @@ def _space_lost(a, b):
     """True when the copy fused two real words ("Corresponding authors" -> "Correspondingauthors") or split one."""
     if "-" in a or "-" in b:
         return False                                # a hyphenated form, not a lost space
-    wordy = lambda w: w.isalpha() and len(w) >= 3
+    # (a hat or tilde set before a math letter, "ˆ𝑋𝑡", is no part of a word)
+    wordy = lambda w: w.strip("\u02c6\u02dc").isalpha() and len(w.strip("\u02c6\u02dc")) >= 3
     return sum(map(wordy, a)) != sum(map(wordy, b)) and (sum(map(wordy, a)) >= 2 or sum(map(wordy, b)) >= 2)
 
 
@@ -686,7 +687,8 @@ def _char_reconcile(a, b, hy=False):
         for x in range(blk.size):
             pairs.setdefault(("b", ob[blk.b + x]), set()).add(oa[blk.a + x])
             pairs.setdefault(("a", oa[blk.a + x]), set()).add(ob[blk.b + x])
-    wordy = lambda w: w.isalpha() and len(w) >= 3
+    # (a hat or tilde set before a math letter, "ˆ𝑋𝑡", is no part of a word)
+    wordy = lambda w: w.strip("\u02c6\u02dc").isalpha() and len(w.strip("\u02c6\u02dc")) >= 3
     bad_a, bad_b = set(), set()
     for (side, k), others in pairs.items():
         src, dst = (b, a) if side == "b" else (a, b)

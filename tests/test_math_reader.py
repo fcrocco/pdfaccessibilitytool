@@ -716,6 +716,9 @@ def test_rules_names_and_one_step_repairs():
     flat = lambda *a: [c for g in fm.candidates(*a) for c in g]
     assert "\\hat{x}+y" in flat("\\bar{x}+y", "x‾+y", "x^+y")
     assert "a+\\beta " in flat("a+b", "a+b", "a+β")
+    # an accent becomes a bar only where the page prints a bar (a bar passes the check with no mark at all)
+    assert "\\bar{x}+y" in flat("\\hat{x}+y", "x^+y", "x‾+y")
+    assert "\\bar{x}+y" not in flat("\\hat{x}+y", "x^+y", "x+y")
     assert fm.candidates("a+b", "a+b", "a+b") == []
     # the same letter misread every time it occurs; a sign read as its look-alike
     assert "f_{Z}(Z)" in flat("f_{z}(z)", "fz(z)", "fZ(Z)")

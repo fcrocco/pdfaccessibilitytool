@@ -149,3 +149,32 @@ def test_by_content_needs_one_candidate_and_enough_characters():
              "$$x = 1 \\tag{14}$$"}
     c = mr.apply_display(doc, md, prefix="a", by_content=True)
     assert c["used"] == 0                                                 # two candidates; and one too short
+
+
+def test_a_lone_big_sign_counts_with_the_row_it_hangs_in():
+    """A ∑ or tall bracket of an extension font hangs below its baseline; the PDF's box for it sits above."""
+    import pymupdf
+    from pdfa11y.extract_digital import _ink
+    piece = {"text": "∑", "bbox": pymupdf.Rect(267, 204, 280, 214),
+             "spans": [{"text": "∑", "font": "txexs", "origin": (267, 212)}]}
+    assert _ink(piece).y0 == 211 and _ink(piece).y1 == 221
+    letter = {"text": "x", "bbox": pymupdf.Rect(267, 204, 280, 214),
+              "spans": [{"text": "x", "font": "NewTXMI", "origin": (267, 212)}]}
+    assert _ink(letter) == letter["bbox"]
+    hat = dict(piece, text="ˆ", spans=[{"text": "ˆ", "font": "txexs", "origin": (267, 212)}])
+    assert _ink(hat) == hat["bbox"]
+
+
+def test_allowed_changes_take_an_arrow_built_from_pieces_as_the_one_sign():
+    from bs4 import BeautifulSoup
+    from pdfa11y.allowed_changes import _math_shows_printed
+    m = lambda t: BeautifulSoup(f"<math><mi>a</mi><mo>{t}</mo><mi>b</mi></math>", "lxml").find("math")
+    assert _math_shows_printed(m("⟺"), "a ⇐⇒ b")
+    assert not _math_shows_printed(m("⟺"), "a ⇐ b")
+    assert not _math_shows_printed(m("="), "a ⇐⇒ b")
+
+
+def test_a_hat_before_a_math_letter_is_no_lost_space():
+    from pdfa11y.verify import _space_lost
+    assert not _space_lost(["ˆ𝑋𝑡and"], ["ˆ𝑋𝑡", "and"])
+    assert _space_lost(["Correspondingauthors"], ["Corresponding", "authors"])

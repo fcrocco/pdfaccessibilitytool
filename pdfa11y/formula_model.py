@@ -198,9 +198,12 @@ def candidates(latex: str, shown: str, printed: str) -> list[list[str]]:
     from .math_reader import fold
     groups: list[list[str]] = []
     used = [a for a in ACCENTS if re.search(r"\\" + a + r"(?![a-zA-Z])", latex)]
+    # a bar passes the page check without a printed mark (it may be a drawn line), so any accent the page lacks
+    # could be "repaired" to a bar: only where the page prints a bar is it one
+    barred = any(f in "\u203e\u02c9\u0305\u00af\u0304" for c in printed for f in fold(c))
     for a in used:
         for b in ACCENTS:
-            if b != a:
+            if b != a and (barred or b not in ("bar", "overline")):
                 groups.append([re.sub(r"\\" + a + r"(?![a-zA-Z])", lambda m: "\\" + b, latex, count=1)])
                 groups.append([re.sub(r"\\" + a + r"(?![a-zA-Z])", lambda m: "\\" + b, latex)])
     s = Counter(f for c in shown if not c.isspace() for f in fold(c))

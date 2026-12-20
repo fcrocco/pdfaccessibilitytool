@@ -152,7 +152,15 @@ def _math_shows_printed(math_el, original: str) -> bool:
     def marks(t):
         f = "".join(c for ch in t for c in fold(ch) if c not in BARS and not c.isspace())
         return Counter(f.replace("⋅⋅⋅", "…").replace("...", "…"))
-    shown, printed = marks(math_el.get_text("")), marks(original)
+    shown_text = math_el.get_text("")
+    # an arrow or sign the page builds from pieces (⇐⇒ for ⟺, a tilde over = for ≅): the pieces count as the
+    # one sign, only as often as the math has it (the same allowance as the page check, math_reader.ARROW_RUNS)
+    from .math_reader import ARROW_RUNS
+    pieces = "".join(c for ch in original for c in fold(ch) if not c.isspace())
+    for _, run, arrow in ARROW_RUNS:
+        if arrow in shown_text:
+            pieces = run.sub(arrow, pieces, count=shown_text.count(arrow))
+    shown, printed = marks(shown_text), marks(pieces)
     if shown == printed:
         return True
     for ch in DRAWN_PIECES | QED:
