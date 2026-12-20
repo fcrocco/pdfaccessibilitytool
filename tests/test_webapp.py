@@ -398,6 +398,39 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     m2 = webapp.jobs.load_math(webapp.db.get(again))
     assert not m2.get("error") and m2["counts"]["read"] == m["counts"]["read"]
     assert "reused that saved reading" in client.get(f"/jobs/{again}/ai-log").text
+    # a formula the layout check holds (its characters match, its parts sit elsewhere): listed first with its
+    # reading, and a person can choose Use as Math; the choice reaches the next build
+    import json as _j
+    job = webapp.db.get(again)
+    mpath = next(Path(webapp.jobs.run_dir(job["id"], job["run_no"])).glob("*_math.json"))
+    held = {"id": "r1.7", "page": 1, "latex": "x_{t0}", "read_latex": "x_{t0}", "held": True, "layout": True,
+            "why": "where its parts sit differs from the page: a raised or lowered part is printed somewhere else",
+            "orig_text": "xt0", "speech": "x sub t 0",
+            "mathml": '<math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>x</mi><mrow><mi>t</mi><mn>0</mn></mrow></msub></math>'}
+    mfile = _j.load(open(mpath))
+    mfile["unmatched"] = (mfile.get("unmatched") or []) + [held]
+    _j.dump(mfile, open(mpath, "w"))
+    fp = client.get(f"/jobs/{again}/formulas").text
+    first = fp.split('<fieldset class="review-item formula-item"')[1]
+    assert "where its parts sit differs from the page" in first and "How it was read" in first and "Use as Math<" in first
+    row = next(k for k, v in re.findall(r'name="fid_(\w+)" value="([^"]+)"', fp) if v == "r1.7")
+    post = lambda action: client.post(f"/jobs/{again}/formulas", follow_redirects=False, data={
+        "csrf": tok, "do": f"{action}:{row}", **{f"fid_{k}": v for k, v in re.findall(r'name="fid_(\w+)" value="([^"]+)"', fp)}})
+    r = post("use")
+    assert "done=use" in r.headers["location"] and webapp.jobs.load_review(again)["math_layout_ok"] == ["r1.7"]
+    fp2 = client.get(r.headers["location"]).text
+    assert "will be read as math" in fp2 and "Leave as Printed" in fp2 and "You have 1 change" in fp2
+    assert webapp.jobs.inputs_hash(webapp.jobs.load_review(again)) != job["inputs_hash"]
+    side = webapp.jobs.write_math_sidecar(again, job, webapp.jobs.load_review(again), str(tmp_path))
+    assert _j.load(open(side))["layout_ok"] == ["r1.7"]
+    # the tool's own readers keep no pages: the reviewer's choices still reach a rebuild
+    mfile["pages"] = {}
+    _j.dump(mfile, open(mpath, "w"))
+    assert webapp.jobs.write_math_sidecar(again, job, webapp.jobs.load_review(again), str(tmp_path))
+    assert post("text").status_code == 303 and webapp.jobs.load_review(again)["math_layout_ok"] == []
+    assert "r1.7" not in (webapp.jobs.load_review(again).get("math_keep_text") or [])
+    changes = [c for e in webapp.jobs.read_changes(again) for c in e.get("changes") or []]
+    assert "Formula r1.7: used as math as it was read" in changes and "Formula r1.7: back to as printed" in changes
     for jid in (job_id, again):
         assert client.post(f"/jobs/{jid}/delete", data={"csrf": tok, "confirm": "1"}).status_code == 200
         assert cache[0].exists() == (jid == job_id)          # kept while the other copy still uses it

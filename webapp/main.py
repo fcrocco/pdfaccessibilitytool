@@ -583,6 +583,7 @@ def _formula_groups(formulas, suggestion=None):
 
 
 FORMULA_NOTICES = {"right": "Approved.", "text": "Saved: this formula will stay as styled text.",
+                   "use": "Saved: this formula will be read as math.",
                    "math": "Saved: this formula will be read as math again.", "edit": "Your LaTeX was saved.",
                    "same": "Nothing changed."}
 
@@ -601,13 +602,17 @@ def _formula_rows(math, review):
         g["pending_edit"] = any(edits.get(i, g.get("read_latex", g["latex"])) != g["latex"] for i in ids)
         g["pending"] = g["state"] == "text" or g["pending_edit"]
         _suggest(g, g["state"] == "" and not g["pending_edit"] and not g.get("edited"))
+    layout_ok = set(review.get("math_layout_ok") or [])
     unmatched = [dict(u) for u in math.get("unmatched") or []]
     for u in unmatched:
         u["edit_latex"] = edits.get(u["id"], u["latex"])
         u["pending_edit"] = not u.get("kept") and edits.get(u["id"], u.get("read_latex", u["latex"])) != u["latex"]
         u["back_to_math"] = bool(u.get("kept")) and u["id"] not in keep
-        u["pending"] = u["pending_edit"] or u["back_to_math"]
-        _suggest(u, not u.get("kept") and not u["pending_edit"] and not u.get("edited"))
+        u["use_math"] = bool(u.get("layout")) and u["id"] in layout_ok
+        u["pending"] = u["pending_edit"] or u["back_to_math"] or u["use_math"]
+        _suggest(u, not u.get("kept") and not u["pending_edit"] and not u.get("edited") and not u["use_math"])
+    # the formulas whose layout differs from the page come first: each has a reading a person can judge
+    unmatched.sort(key=lambda u: not u.get("layout"))
     return groups, unmatched
 
 
@@ -675,15 +680,22 @@ async def formulas_save(request: Request, job_id: str):
             return RedirectResponse(f"/jobs/{job_id}?msg=rebuilding", status_code=303)
         return RedirectResponse(f"/jobs/{job_id}?msg=saved", status_code=303)
     ids = [i for i in str(form.get(f"fid_{row}", "")).split(",") if i in read]   # one row can be a repeated formula
-    if action not in ("right", "text", "math", "edit") or not ids:
+    if action not in ("right", "text", "math", "edit", "use") or not ids:
         raise HTTPException(400, "Unknown choice. Go back to Check Formulas and try again.")
     edits = dict(review.get("math_edits") or {})
     keep = set(review.get("math_keep_text") or [])
     checked = set(review.get("math_checked") or [])
+    layout_ok = set(review.get("math_layout_ok") or [])
+    off_place = {u["id"] for u in math.get("unmatched") or [] if u.get("layout")}
     for fid in ids:
         if action == "right":
             checked.add(fid)
             keep.discard(fid)
+        elif action == "use":
+            if fid in off_place:                     # only a formula the layout check holds can be let through
+                layout_ok.add(fid)
+        elif action == "text" and fid in off_place:
+            layout_ok.discard(fid)                   # it is as printed already: only the choice is taken back
         elif action == "text":
             keep.add(fid)
             checked.discard(fid)
@@ -701,6 +713,8 @@ async def formulas_save(request: Request, job_id: str):
     review["math_edits"] = edits
     review["math_keep_text"] = sorted(keep)
     review["math_checked"] = sorted(checked)
+    if layout_ok or review.get("math_layout_ok"):
+        review["math_layout_ok"] = sorted(layout_ok)
     jobs.save_review(job_id, review)
     changed = jobs.review_changes(before, review)
     if changed:

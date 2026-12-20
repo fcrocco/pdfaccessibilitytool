@@ -60,7 +60,8 @@ def readers() -> list[tuple[str, str]]:
 def _pending(doc) -> list:
     """Numbered display equations still pictures: not placed by an earlier reading, not kept as a picture."""
     return [b for b in doc.blocks if b.kind == "equation" and b.caption and getattr(b, "eq_rect", None)
-            and not getattr(b, "math", None) and not getattr(b, "math_kept", False)]
+            and not getattr(b, "math", None) and not getattr(b, "math_kept", False)
+            and not getattr(b, "math_off_place", False)]
 
 
 def crops(src: str, blocks: list, folder: str) -> list[dict]:
