@@ -43,6 +43,23 @@ RAW_OMX: set = set()
 
 def learn(pdf) -> None:
     """Note which extension fonts of this document (an open pymupdf document) keep TeX's slots."""
+    try:
+        key = (pdf.name, len(pdf), pdf.xref_length())
+    except Exception:                                   # noqa: BLE001  not a file on disk: nothing to remember
+        key = ("",)
+    if key[0] and _LEARNT.get("key") == key:            # the same document again (several steps each open it):
+        RAW_OMX.clear(); RAW_OMX.update(_LEARNT["omx"])  # what was learnt holds, no second pass over its pages
+        NAMED.clear(); NAMED.update(_LEARNT["named"])
+        return
+    _LEARNT.clear()
+    _learn(pdf)
+    _LEARNT.update(key=key, omx=set(RAW_OMX), named=dict(NAMED))
+
+
+_LEARNT: dict = {}
+
+
+def _learn(pdf) -> None:
     RAW_OMX.clear()
     try:
         _learn_names(pdf)
@@ -275,6 +292,16 @@ TXSY_MAP = {"\u00ae": "\u20d7", "\u00a4": "\u0307", "\u00a5": "\u0308"}
 FONT_MAPS["esint"] = {"\u02c6": "\u222b"}
 
 SUSPECT_FONT = re.compile(r"AdvP4C4E|AdvPS(?:Sym|MP|SPS)|MathematicalPi|MTSY|MTEX|CMSY|CMEX|MSAM|MSBM|Symbol(?!MT)|Wingding", re.I)
+
+
+def named_sign(font: str, ch: str):
+    """The sign a character of this font stands for by its glyph's name in the font, or None."""
+    return (NAMED.get(font.split("+")[-1][:24]) or {}).get(ch)
+
+
+def wide_named(font: str) -> bool:
+    """Whether this font has a wide hat or tilde that only its glyph's name tells."""
+    return any(v in "\u02c6\u02dc" for v in (NAMED.get(font.split("+")[-1][:24]) or {}).values())
 
 
 def font_map(font: str):

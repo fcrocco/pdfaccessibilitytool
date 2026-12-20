@@ -684,7 +684,7 @@ def _display_html(page, rect) -> str | None:
     become <sup> or <sub>. None when it isn't one line (stacked or split equations go to a model)."""
     import pymupdf
     R = pymupdf.Rect(rect)
-    from .symbols import fix_text
+    from .symbols import fix_text, named_sign
     chars, wide = [], []
     for b in page.get_text("rawdict", clip=R)["blocks"]:
         for L in b.get("lines", []):
@@ -699,7 +699,7 @@ def _display_html(page, rect) -> str | None:
                             x0 = chars.pop()[0]                        # TeX's \mapsto: a short bar, then the arrow
                             chars.append((x0, cb.x1, c["origin"][1], sp["size"], "\u21a6", False))
                             continue
-                        if ext_font(sp["font"]):
+                        if ext_font(sp["font"]) or (ch in "ˆ˜" and named_sign(sp["font"], c["c"])):
                             if ch not in "ˆ˜":
                                 return None               # a big sign or bracket: its layout is left to a model
                             wide.append((cb.x0, cb.x1))

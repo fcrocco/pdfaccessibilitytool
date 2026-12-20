@@ -8,9 +8,9 @@ from pdfa11y.model import Block, Document
 
 @pytest.fixture(autouse=True)
 def _no_document():
-    symbols.RAW_OMX.clear()
+    symbols.RAW_OMX.clear(); symbols.NAMED.clear(); symbols._LEARNT.clear()
     yield
-    symbols.RAW_OMX.clear()
+    symbols.RAW_OMX.clear(); symbols.NAMED.clear(); symbols._LEARNT.clear()
 
 
 class _Page:
@@ -65,6 +65,63 @@ def test_signs_built_from_pieces():
     assert _matches(r"\sum_k a_k", "∑\ufe01 k ak")                         # a variation selector is not a mark
     assert not _matches(r"a = b", "a\u0338 = b")
     assert not _matches(r"|x| = 1", "x| = 1")
+
+
+def test_more_signs_built_from_pieces():
+    assert _matches(r"a \iff b", "a ⇐⇒ b")                                # a long double arrow in two pieces
+    assert _matches(r"a \cong b", "a ∼= b")
+    assert _matches(r"\left\| x \right\| = 1", "‖‖ x ‖‖ = 1")              # a tall double bar in pieces
+    assert _matches(r"\underbrace{a + b}_{n} = c", "a + b ⏟⏟ n = c")       # the tips of a brace are not content
+    assert not _matches(r"a + b = c", "a + b ⏟ = c")
+    assert not _matches(r"a \cong b", "a = b")
+
+
+def test_a_glyph_name_says_which_sign_it_is():
+    assert symbols.glyph_char("summationdisplay") == "∑"
+    assert symbols.glyph_char("parenleftBigg") == "("
+    assert symbols.glyph_char("integraldisplaydouble") == "∬"
+    assert symbols.glyph_char("uni2211") == "∑"
+    assert symbols.glyph_char("a11") is None and symbols.glyph_char("g37") is None   # a name that says nothing
+    assert symbols.glyph_char("mapsto") is None                           # drawn from two pieces: left alone
+
+
+class _NamedPdf:
+    """Fonts with glyph names and no characters given for them: (font name, {slot: glyph name})."""
+    def __init__(self, fonts):
+        self.fonts = fonts
+
+    def __iter__(self):
+        return iter([self])
+
+    def get_fonts(self, full=False):
+        return [(i + 1, "", "Type1", "ABCDEF+" + name) for i, (name, _) in enumerate(self.fonts)]
+
+    def xref_object(self, xref, compressed=True):
+        return str(xref)
+
+
+def _named(monkeypatch, fonts, given=None):
+    pdf = _NamedPdf(fonts)
+    monkeypatch.setattr(symbols, "_glyph_names", lambda pdf, xref, obj, kind: (pdf.fonts[xref - 1][1], True))
+    monkeypatch.setattr(symbols, "_to_unicode", lambda pdf, obj: (given or {}).get(int(obj), {}))
+    symbols._learn_names(pdf)
+
+
+def test_signs_are_repaired_from_the_names_in_the_font(monkeypatch):
+    _named(monkeypatch, [("fourier-mex", {88: "summationdisplay", 90: "integraldisplay", 32: "parenleftbig"})])
+    assert symbols.fix_text("ABCDEF+fourier-mex", "XZ") == "∑∫"
+    assert symbols.fix_text("fourier-mex", " ") == " "                     # a space may be a real space
+
+
+def test_no_repair_where_the_pdf_already_gives_the_character(monkeypatch):
+    _named(monkeypatch, [("mathfont", {88: "summationdisplay"})], given={1: {88: "∑"}})
+    assert symbols.fix_text("mathfont", "X") == "X"
+
+
+def test_no_repair_where_two_glyphs_give_the_same_character(monkeypatch):
+    # a text font and its math companion under one name: "(" from the text font must stay "("
+    _named(monkeypatch, [("Iwona", {40: "braceleftbig"}), ("Iwona", {40: "parenleft"})])
+    assert symbols.fix_text("Iwona", "(") == "("
 
 
 def _doc(*eqs):

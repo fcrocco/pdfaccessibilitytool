@@ -19,7 +19,7 @@ except ImportError:                                   # pragma: no cover
     from difflib import SequenceMatcher
 
 from .math_reader import Stream, fold
-from .symbols import fix_text
+from .symbols import fix_text, named_sign, wide_named
 
 
 @dataclass
@@ -64,7 +64,9 @@ def math_font(name: str) -> bool:
 # a math extension font draws pieces, not letters: big signs (∑, ∫), tall brackets, root signs, wide hats and
 # tildes. A PDF without a full character table stores them as stray letters (P for ∑, e for a wide tilde).
 EXT_FONT_RE = re.compile(r"CMEX|LMMathExtension|lmex|txex|pxex|ntxex|MTEX|MT2EX|EUEX|esint|zptmcm7v|zplmr7v|rtxmx|"
-                         r"MathematicalPi-?(?:Five|Six)|Mathematica[1-7]", re.I)
+                         r"MathematicalPi-?(?:Five|Six)|Mathematica[1-7]|#ext$", re.I)
+# a glyph of another font that its name in the font shows to be such a piece (symbols.NAMED) is marked with this
+EXT_MARK = "#ext"
 
 
 WIDE_ACCENTS = "ˆ˜"
@@ -84,7 +86,7 @@ def page_glyphs(page, number: int) -> list[Glyph]:
                     if skip:
                         skip = False
                         continue
-                    ch = c["c"]
+                    ch, font = c["c"], sp["font"]
                     if not ch.strip():
                         continue
                     x0, y0, x1, y1 = c["bbox"]
@@ -93,8 +95,17 @@ def page_glyphs(page, number: int) -> list[Glyph]:
                             (ch == "7" or (ch == "\ufffd" and x1 - x0 < 0.5)):
                         ch, skip, x1 = "\u21a6", True, nxt["bbox"][2]
                     else:
-                        ch = fix_text(sp["font"], ch) or ch
-                    out.append(Glyph(number, x0, y0, x1, y1, c["origin"][1], sp["size"], sp["font"], sp["flags"], ch))
+                        fixed = fix_text(sp["font"], ch) or ch
+                        if fixed != ch and fixed in WIDE_ACCENTS and (ext_font(font) or named_sign(font, ch)):
+                            # a wide hat or tilde can span several characters: it stays the stray character until
+                            # its place shows it sits over one character alone (PageMap.glyphs)
+                            if not ext_font(font):
+                                font += EXT_MARK
+                        elif ch == "\ufffd" and not ext_font(font) and wide_named(font):
+                            font += EXT_MARK      # (no character at all is given for it here)
+                        else:
+                            ch = fixed
+                    out.append(Glyph(number, x0, y0, x1, y1, c["origin"][1], sp["size"], font, sp["flags"], ch))
     return out
 
 
