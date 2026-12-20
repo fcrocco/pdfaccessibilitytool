@@ -218,7 +218,8 @@ The article's own LaTeX from arXiv: when an article is also posted on arXiv, the
 authors' LaTeX first and uses Marker (when ticked) only for what that doesn't cover. With Marker unticked, articles
 not on arXiv get no math reading. This needs outbound HTTPS to `arxiv.org` and
 `export.arxiv.org` (for the title search). Only the article's title or its printed arXiv number is sent, never
-the document. Like Marker, it runs only for documents whose AI switch is on, and each lookup is
+the document. The authors' own shorthand commands are expanded first (`\newcommand`, `\providecommand`,
+`\def` with arguments, `\let`, `\DeclareMathOperator`, `\DeclarePairedDelimiter`). Like Marker, it runs only for documents whose AI switch is on, and each lookup is
 listed in the document's AI use log. For the engine run from the command line, `MATH_READER=marker` runs Marker
 (plus arXiv unless `MATH_ARXIV=0`) and `MATH_READER=arxiv` uses arXiv alone.
 
@@ -242,8 +243,15 @@ part. Pieces of something larger (half a fraction, a column of a matrix) are not
 per document; `MATH_RULES_FONTS=0` reads from the text alone, as before). The numbered equations still shown as pictures (fractions,
 roots, stacked layouts) are then read by two free IBM models (`pdfa11y/formula_model.py`): Granite-Docling-258M
 (Apache 2.0) first, then CodeFormulaV2 (CDLA-Permissive 2.0) for the ones Granite misread. A reading that is one
-mark off (a hat read as a bar, one letter misread) is repaired from the page's own characters, then every reading
-goes through the same page check as Marker's.
+mark off (a hat read as a bar, one letter or sign misread, the same letter misread each time it occurs, one bracket
+too many) is repaired from the page's own characters, then every reading goes through the same page check as
+Marker's. Where such a repair could be made in more than one place, the order of the characters on the page must
+single one out; otherwise the reading is left as it failed.
+
+Signs from math fonts: where a PDF gives no character for a glyph of an embedded Type 1 math font (big sum and
+integral signs, tall brackets, wide hats in Fourier, Kp, MathDesign, Euler, AMS, and other fonts), the tool reads
+the glyph's name from the font itself (`pdfa11y/symbols.py`) so the page check sees the real sign. Fonts stored
+as renumbered TrueType subsets (Cambria Math from Word) or as bitmaps carry no names and are left as they are.
 
 Setup (models in their own Python environment, about 1.7 GB with the models):
 
