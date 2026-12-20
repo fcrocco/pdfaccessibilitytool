@@ -57,7 +57,8 @@ FOLD = {"ϵ": "ε", "ϕ": "φ", "ϑ": "θ", "ϱ": "ρ", "ϖ": "π", "ς": "σ", 
         "˜": "~", "̃": "~", "ˆ": "^", "̂": "^", "¯": "‾", "̄": "‾", "‾": "‾", "˙": "˙", "̇": "˙", "⟨": "〈", "⟩": "〉",
         "∖": "\\", "◦": "∘", "√": "", "ı": "i", "ȷ": "j", "ℏ": "ħ", "∼": "~", "‐": "-", "＝": "=",
         # the increment sign many fonts print for a capital delta; accents stored as combining marks
-        "∆": "Δ", "\u0308": "¨", "\u20d7": "→"}
+        "∆": "Δ", "\u0308": "¨", "\u20d7": "→", "\u030c": "ˇ", "\u0306": "˘", "\u030a": "˚", "\u0301": "´",
+        "\u0300": "`"}
 # marks MathML writes that the page doesn't print as a character
 SILENT = set("⁡⁢⁣⁤​  \t\n")
 
@@ -996,6 +997,9 @@ ARROW_RUNS = ((r"\\(?:xrightarrow|longrightarrow)", re.compile(r"-+→"), "→")
               (r"\\(?:xleftarrow|longleftarrow)", re.compile(r"←-+"), "←"),
               (r"\\(?:implies|Longrightarrow)", re.compile(r"=+⇒"), "⟹"),
               (r"\\(?:impliedby|Longleftarrow)", re.compile(r"⇐=+"), "⟸"),
+              (r"\\(?:iff|Longleftrightarrow)", re.compile(r"⇐=*⇒"), "⟺"),
+              (r"\\longleftrightarrow", re.compile(r"←-*→"), "⟷"),
+              (r"\\cong", re.compile(r"~="), "≅"),          # (set as a tilde over an equals sign)
               (r"\\hookrightarrow", re.compile(r"↩→"), "↪"),
               (r"\\hookleftarrow", re.compile(r"←↪"), "↩"))
 # a big-delimiter font whose glyphs come out as plain ASCII: tall [ ] as " #, a big ∏ as !
@@ -1023,6 +1027,7 @@ def _whole_signs(printed: str) -> str:
     """Signs a page builds from pieces, as the one sign they print: a tall bar set as three or more short bars
     in a row, and a struck-through sign set as a slash and then the sign (TeX's \\not: ≠ as "̸" and "=")."""
     printed = re.sub(r"\|{3,}", "|", printed)
+    printed = re.sub("[\u2016\u2225]{2,}", "\u2016", printed)      # (a tall double bar, in pieces too)
     if "\u0338" in printed:
         printed = re.sub("(\\S)\u0338", _struck, printed)
         printed = re.sub("\u0338\\s*(\\S)", _struck, printed)
@@ -1038,7 +1043,10 @@ def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
         shown_t = _dots(_whole_signs("".join(mathml_chars(mathml)[0][0]))).replace("◻", "□")
     except Exception:                                  # noqa: BLE001  MathML the parser refuses never matches
         return False
-    printed_t = _dots("".join(fold(ch) for ch in _whole_signs(printed_text))).replace("◻", "□")
+    whole = _whole_signs(printed_text)
+    # a bar one size up is set as two short bars in a row: such a pair may be one bar
+    pairs2 = len(re.findall(r"(?<!\|)\|\|(?!\|)", whole)) if re.search(r"\\left|\\right|\\middle|\\[bB]igg?", latex) else 0
+    printed_t = _dots("".join(fold(ch) for ch in whole)).replace("◻", "□")
     printed_t = _drawn_arrows(latex, printed_t)
     if not re.search(r"\\(square|Box)(?![a-zA-Z])", latex):
         printed_t = "".join(ch for ch in printed_t if ch not in QED)    # an end-of-proof box, not the formula's
@@ -1049,8 +1057,12 @@ def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
         for ch in DRAWN_PIECES:
             printed.pop(ch, None)
     for _ in range(_count(r"\\mapsto", latex)):          # ↦ printed as a bar and an arrow
-        if printed["→"]:
+        if printed["→"] > shown["→"]:
             printed["→"] -= 1
+    if re.search(r"\\(?:under|over)brace(?![a-zA-Z])", latex):
+        for ch in "⏞⏟⎴⎵":                             # a horizontal brace: drawn, or stored as its tips
+            printed.pop(ch, None)
+            shown.pop(ch, None)
     printed = +printed
     extra = shown - printed
     if "‾" in extra and re.search(r"\\(underline|overline|bar|widehat|widetilde|hat)(?![a-zA-Z])", latex):
@@ -1068,7 +1080,10 @@ def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
     pairs = extra["("] == extra[")"] and extra["("] <= 2 and brackets == 2 * extra["("]   # plain ( ) drawn tall
     if brackets and (brackets <= stretch or pairs):
         extra = Counter({ch: n for ch, n in extra.items() if ch not in "()[]{}|"})
-    return not extra and not (printed - shown)
+    left = printed - shown
+    if left and set(left) == {"|"} and left["|"] <= pairs2:
+        left = Counter()
+    return not extra and not left
 
 
 def _letters(text: str) -> str:

@@ -44,6 +44,10 @@ RAW_OMX: set = set()
 def learn(pdf) -> None:
     """Note which extension fonts of this document (an open pymupdf document) keep TeX's slots."""
     RAW_OMX.clear()
+    try:
+        _learn_names(pdf)
+    except Exception:                                   # noqa: BLE001  without it the tables below still work
+        NAMED.clear()
     slots: dict = {}
     try:
         for page in pdf:
@@ -67,6 +71,201 @@ def learn(pdf) -> None:
             RAW_OMX.add(base)
 
 
+# ---------------------------------------------------------------- signs by their names in the font itself
+# A Type 1 font inside a PDF names each of its glyphs ("summationdisplay", "parenleftBig", "integraldisplaydouble").
+# Where the PDF gives no character for a glyph, its text is the glyph's slot (X for a big sum sign), whatever the
+# font is called: Fourier, Kp, MathDesign, MathTime, Euler. The name says what it is. NAMED holds, for the document
+# being read, {font: {the character the PDF gives: the sign the glyph's name says}}; set by learn().
+NAMED: dict = {}
+
+GLYPH_STEMS = {
+    "parenleft": "(", "parenright": ")", "bracketleft": "[", "bracketright": "]", "braceleft": "{",
+    "braceright": "}", "angbracketleft": "\u27e8", "angbracketright": "\u27e9", "angleleft": "\u27e8",
+    "angleright": "\u27e9", "floorleft": "\u230a", "floorright": "\u230b", "ceilingleft": "\u2308",
+    "ceilingright": "\u2309", "slash": "/", "backslash": "\\", "vextendsingle": "|", "vextenddouble": "\u2016",
+    "barex": "|", "bardblex": "\u2016",
+    "parenlefttp": "\u239b", "parenleftbt": "\u239d", "parenleftex": "\u239c", "parenrighttp": "\u239e",
+    "parenrightbt": "\u23a0", "parenrightex": "\u239f", "bracketlefttp": "\u23a1", "bracketleftbt": "\u23a3",
+    "bracketleftex": "\u23a2", "bracketrighttp": "\u23a4", "bracketrightbt": "\u23a6", "bracketrightex": "\u23a5",
+    "bracelefttp": "\u23a7", "braceleftbt": "\u23a9", "braceleftmid": "\u23a8", "bracerighttp": "\u23ab",
+    "bracerightbt": "\u23ad", "bracerightmid": "\u23ac", "braceex": "\u23aa",
+    "summation": "\u2211", "product": "\u220f", "coproduct": "\u2210", "integral": "\u222b",
+    "contintegral": "\u222e", "union": "\u22c3", "intersection": "\u22c2", "unionmulti": "\u2a04",
+    "logicaland": "\u22c0", "logicalor": "\u22c1", "circledot": "\u2a00", "circleplus": "\u2a01",
+    "circlemultiply": "\u2a02", "unionsq": "\u2a06",
+    "integraldisplaydouble": "\u222c", "integraltextdouble": "\u222c", "iinteg": "\u222c",
+    "integraldisplaytriple": "\u222d", "integraltexttriple": "\u222d", "iiinteg": "\u222d",
+    "hatwide": "\u02c6", "hatwider": "\u02c6", "hatwidest": "\u02c6", "hatmorewidest": "\u02c6",
+    "tildewide": "\u02dc", "tildewider": "\u02dc", "tildewidest": "\u02dc", "tildemorewidest": "\u02dc",
+    "radical": "\u221a", "radicalbt": "\u221a", "radicalvertex": "\u221a", "radicaltp": "\u221a",
+    "radicallow": "\u221a",
+    "arrowvertex": "\u23d0", "arrowtp": "\u2191", "arrowbt": "\u2193", "arrowdblvertex": "\u2016",
+    "arrowvertexdbl": "\u2016", "arrowdbltp": "\u21d1", "arrowdblbt": "\u21d3",
+    # the four tips of a horizontal brace (over- and underbraces are built from them)
+    "bracehtipdownleft": "\u23de", "bracehtipdownright": "\u23de", "bracehtipupleft": "\u23de",
+    "bracehtipupright": "\u23de",
+    "greatermuch": "\u226b", "lessmuch": "\u226a", "similarequal": "\u2243", "simequal": "\u2243",
+    "nequal": "\u2260", "nabla": "\u2207", "vector": "\u20d7", "vec": "\u20d7",
+    "dotacc": "\u0307", "ddotacc": "\u0308", "negationslash": "\u0338", "latticetop": "\u22a4",
+    "epsilon1": "\u03b5", "prime": "\u2032",
+}
+_GLYPH_SUFFIX = re.compile(r"(?:[.]?(?:bigg|Bigg|big|Big|BBig|bbig)x?\d?|display|text|[.]disp|[.]dsp|[.]alt|[.]var"
+                           r"|[.]s\d|[.]size\d|[.]sup|[.]tex|[.]x|[.]\d|\d)+$")
+_UNI_NAME = re.compile(r"(?:uni([0-9A-F]{4})|u([0-9A-F]{4,6}))(?:[.].*)?$")
+
+
+def glyph_char(name: str):
+    """The sign a glyph name of a math font stands for, or None when the name doesn't say (then nothing is
+    repaired). Sizes of one sign share its name's stem: parenleftbig, parenleftBigg."""
+    if name in GLYPH_STEMS:
+        return GLYPH_STEMS[name]
+    m = _UNI_NAME.match(name)
+    if m:
+        cp = int(m.group(1) or m.group(2), 16)
+        return chr(cp) if 0x20 <= cp < 0x110000 and not 0xD800 <= cp <= 0xDFFF else None
+    stem = _GLYPH_SUFFIX.sub("", name)
+    if stem != name and stem in GLYPH_STEMS:
+        return GLYPH_STEMS[stem]
+    return None
+
+
+def _agl(name: str):
+    """What a PDF reader itself makes of a glyph name it knows (the standard list), or None."""
+    try:
+        from fontTools import agl
+    except Exception:                                   # noqa: BLE001
+        return None
+    u = agl.AGL2UV.get(name)
+    if u is not None:
+        return chr(u)
+    m = re.fullmatch(r"uni([0-9A-F]{4})|u([0-9A-F]{4,6})", name)
+    return chr(int(m.group(1) or m.group(2), 16)) if m else None
+
+
+_HEX = re.compile(rb"<([0-9A-Fa-f]+)>")
+
+
+def _to_unicode(pdf, obj: str) -> dict:
+    """{code: text} from a font's character table (its ToUnicode stream), for one-byte codes."""
+    m = re.search(r"/ToUnicode\s+(\d+)\s+0\s+R", obj)
+    if not m:
+        return {}
+    try:
+        data = pdf.xref_stream(int(m.group(1))) or b""
+    except Exception:                                   # noqa: BLE001
+        return {}
+    out: dict = {}
+
+    def text(h):
+        try:
+            return bytes.fromhex(h.decode()).decode("utf-16-be", "replace")
+        except Exception:                               # noqa: BLE001
+            return ""
+    for block in re.findall(rb"beginbfchar(.*?)endbfchar", data, re.S):
+        hx = _HEX.findall(block)
+        for a, b in zip(hx[::2], hx[1::2]):
+            out[int(a, 16)] = text(b)
+    for block in re.findall(rb"beginbfrange(.*?)endbfrange", data, re.S):
+        for a, b, rest in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(\[[^\]]*\]|<[0-9A-Fa-f]+>)", block):
+            lo, hi = int(a, 16), int(b, 16)
+            if hi - lo > 255:
+                continue
+            if rest.startswith(b"["):
+                for k, h in enumerate(_HEX.findall(rest)):
+                    out[lo + k] = text(h)
+            else:
+                t = text(rest[1:-1])
+                for k in range(hi - lo + 1):
+                    out[lo + k] = t[:-1] + chr(ord(t[-1]) + k) if t else ""
+    return out
+
+
+def _glyph_names(pdf, xref: int, obj: str, kind: str) -> tuple[dict, bool]:
+    """({code: glyph name}, the PDF sets the font's encoding itself) for a simple font."""
+    names: dict = {}
+    own = False
+    enc = re.search(r"/Encoding\s*(/\w+|<<.*?>>|(\d+)\s+0\s+R)", obj, re.S)
+    if kind == "Type1":
+        try:
+            buf = pdf.extract_font(xref)[3] or b""
+        except Exception:                               # noqa: BLE001
+            buf = b""
+        for code, n in re.findall(rb"dup\s+(\d+)\s*/([A-Za-z0-9_.]+)\s+put", buf[:200000]):
+            names[int(code)] = n.decode("latin-1")
+    if enc:
+        e = enc.group(1)
+        if enc.group(2):
+            try:
+                e = pdf.xref_object(int(enc.group(2)), compressed=True)
+            except Exception:                           # noqa: BLE001
+                e = ""
+        if e.startswith("/") or "/BaseEncoding" in e:
+            own = True                                  # a standard encoding names the ordinary slots itself
+            names = {c: n for c, n in names.items() if c < 32}
+        d = re.search(r"/Differences\s*\[(.*?)\]", e, re.S)
+        if d:
+            code = None
+            for tok in re.findall(r"\d+|/[^\s/\[\]]+", d.group(1)):
+                if tok[0] == "/":
+                    if code is not None:
+                        names[code] = tok[1:]
+                        code += 1
+                else:
+                    code = int(tok)
+    return names, own
+
+
+def _learn_names(pdf) -> None:
+    """Fill NAMED for this document: see above. A character is repaired only when the PDF gives none for that
+    glyph (so its text is the bare slot), the glyph's name says what it is, and no other glyph of the font
+    gives that same character."""
+    NAMED.clear()
+    seen: set = set()
+    fixes: dict = {}                 # font name -> [{code: sign}] for each font of that name
+    given: dict = {}                 # font name -> every character its fonts give for a glyph that isn't repaired
+    unknown: set = set()             # font names with a font whose characters can't be listed
+    for page in pdf:
+        for f in page.get_fonts(full=True):
+            # (a page's text names a font by at most its first 24 characters)
+            xref, kind, base = f[0], f[2], (f[3] or "").split("+")[-1][:24]
+            if xref in seen or not xref:
+                continue
+            seen.add(xref)
+            names, table = {}, {}
+            if kind in ("Type1", "Type1C", "MMType1", "Type3"):
+                obj = pdf.xref_object(xref, compressed=True)
+                names, _ = _glyph_names(pdf, xref, obj, kind)
+                table = _to_unicode(pdf, obj)
+            if not names:
+                unknown.add(base)
+                continue
+            fix = {}
+            for code, n in names.items():
+                reader = table.get(code) or _agl(n)
+                want = glyph_char(n)
+                if want and not reader and want != chr(code) and code != 32:    # (a space may be a real space)
+                    fix[code] = want
+                else:
+                    given.setdefault(base, set()).update(reader or chr(code))
+            given.setdefault(base, set()).update(t for c, t in table.items() if c not in fix for t in t)
+            if fix:
+                fixes.setdefault(base, []).append(fix)
+    for base, maps in fixes.items():
+        m: dict = {}
+        for fix in maps:
+            for code, want in fix.items():
+                key = chr(code)
+                # the same character from another glyph, of this font or of another font of the same name (a
+                # text font and its math companion can share one): it can't be told apart, so it is left alone
+                if key in given.get(base, ()) or (base in unknown and code >= 32) or m.get(key, want) != want:
+                    m[key] = None
+                else:
+                    m[key] = want
+        m = {k: v for k, v in m.items() if v is not None}
+        if m:
+            NAMED[base] = m
+
+
 TXEX_ALL = dict(OMX_ALL, **{"\u00cd": "\u2211"})
 # TX/PX symbol fonts set an arrow, a dot, or two dots over the next letter with these slots (\vec, \dot, \ddot);
 # as combining marks they join that letter (extract_digital._accents_onto_letters)
@@ -80,6 +279,14 @@ SUSPECT_FONT = re.compile(r"AdvP4C4E|AdvPS(?:Sym|MP|SPS)|MathematicalPi|MTSY|MTE
 
 def font_map(font: str):
     base = font.split("+")[-1]
+    m = _table_map(base)
+    named = NAMED.get(base[:24])
+    if named:
+        return dict(m, **named) if m else named
+    return m
+
+
+def _table_map(base: str):
     if base in RAW_OMX:
         return TXEX_ALL if re.search(r"(?:tx|px)ex", base, re.I) else OMX_ALL
     for k, m in FONT_MAPS.items():
