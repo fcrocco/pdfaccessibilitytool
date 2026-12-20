@@ -226,7 +226,20 @@ listed in the document's AI use log. For the engine run from the command line, `
 
 Formulas are first rebuilt from the letters the PDF already holds (`pdfa11y/math_rules.py`, no model, a few
 seconds for a long article): x<sub>1</sub> becomes `x_{1}`, `log` stays one word, one-line numbered equations are
-read too. This runs whenever any math reading is on. The numbered equations still shown as pictures (fractions,
+read too. This runs whenever any math reading is on. For formulas inside a line of text it also looks at the page
+itself (`pdfa11y/math_page.py`): each character's font tells math letters from ordinary words (so a formula comes
+out whole, and double-struck, script, and bold letters are named), and the thin lines drawn at a formula give its
+root, overline, underline, or fraction. A formula with a drawn or stacked part the rules can't place for certain
+(a root sign with no bar found, a fraction the text stores out of order or with a lost index, limits whose sum
+sign the text left out, signs from an extension font) is held
+back: it stays the page's own styled text, never a formula that leaves the root or the bar out, and is listed on
+the Check Formulas page with the reason. When Granite is set up, the held formulas that stand whole on one text
+line are read from their pictures too, and used only when the reading shows exactly the printed characters and
+says how they are set. An equation set on lines of its own inside a paragraph is sent whole, as one picture, and
+checked like a display equation (the same marks, the same number of times). A picture reading must also agree
+with the lines drawn in the picture: as many fractions, roots, overlines, and underlines as lines, and no empty
+part. Pieces of something larger (half a fraction, a column of a matrix) are not sent (`MATH_INLINE_MODEL=0` turns this off; `MATH_INLINE_MAX`, default 400, limits the pictures
+per document; `MATH_RULES_FONTS=0` reads from the text alone, as before). The numbered equations still shown as pictures (fractions,
 roots, stacked layouts) are then read by two free IBM models (`pdfa11y/formula_model.py`): Granite-Docling-258M
 (Apache 2.0) first, then CodeFormulaV2 (CDLA-Permissive 2.0) for the ones Granite misread. A reading that is one
 mark off (a hat read as a bar, one letter misread) is repaired from the page's own characters, then every reading

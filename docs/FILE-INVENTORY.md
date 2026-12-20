@@ -15,6 +15,8 @@
 
 ## Changes Log
 
+- **2026-12-19 (evening):**
+  - `math-reader/free-reader-training` is now 3.3 GB after a second training trial: a trial model (611 MB), its add-on (93 MB), and scoring files (277 MB), all test only. The tool doesn't use them.
 - **2026-12-19 (afternoon):**
   - Code updates through PR 133 (main 314b275). No packages added.
   - Switched the formula reader to a Granite retrained on multi-line equations (owner's choice): `math-reader/free-reader/granite-ml-fused-mlx` (611 MB) is now in use. `granite-v4-fused-mlx` stays beside it as the rollback, and `granite-docling-258M-mlx` as the second rollback. Backup `data/run-server.sh.bak-pre-ml-granite`: copy it back over `run-server.sh` and restart to return to v4.
@@ -69,7 +71,7 @@
 | math-reader/models/indra-ocr-v1.2.0 | 109 MB | Marker's page layout and text reader | Needed only if Marker is ticked again (unticked since December 18) |
 | math-reader/models/fonts | 14 MB | The font the math reader uses | Needed only if Marker is ticked again (unticked since December 18) |
 | math-reader/free-reader | 2.8 GB | The free formula reader: `venv` (1.0 GB, mlx-vlm 0.8.5 on Homebrew Python 3.12), `granite-ml-fused-mlx` (611 MB, Granite-Docling-258M trained on arXiv equations and then on multi-line equations; in use), `granite-v4-fused-mlx` (611 MB, rollback), and `granite-docling-258M-mlx` (616 MB, IBM, Apache 2.0; second rollback) | Required for the free formula reader (the current math setting); the rollback copies are Optional |
-| math-reader/free-reader-training | 2.4 GB | Granite training test: training data, scripts, add-ons, the unused v5 model, test runs; the tool doesn't use it | Optional (test only, safe to delete) |
+| math-reader/free-reader-training | 3.3 GB | Granite training test: training data, scripts, add-ons, the unused v5 model, a second trial model, test runs and scoring files; the tool doesn't use it | Optional (test only, safe to delete) |
 | math-reader/free-models-test | 1.1 GB | The regular Granite-Docling-258M and CodeFormulaV2 downloads, kept from the tests; the tool doesn't use them | Optional (test only, safe to delete) |
 | run-server.sh | 1 KB | The start-up script. It holds all the tool's settings: sign-in on, math reader and model locations, offline mode for the math reader, and keep-awake | Required |
 | mac | 1.7 MB | Source and build of the "PDF Accessibility" app icon and launcher | Required to rebuild the launcher |

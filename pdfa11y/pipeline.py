@@ -409,11 +409,24 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         readings.append(("marker", "", {int(k): v for k, v in info["pages"].items()}))
     if src:
         readings += [(name, prefix, None) for name, prefix in formula_model.readers()]
-    total, by = None, {}
+    total, by, hold, where, pictured, own_lines = None, {}, {}, {}, set(), set()
     for n, (name, prefix, pages_md) in enumerate(readings):
         if pages_md is None:                       # read now, from the document as the readings before left it
             if name == "rules":
-                pages_md = math_rules.read(doc, src)
+                notes = {}
+                reader = None
+                if src and formula_model.inline_on():
+                    def reader(items):
+                        try:
+                            return formula_model.read_inline(src, items, info.setdefault("log", []), workdir)
+                        except Exception as e:     # noqa: BLE001  a model failure leaves them as styled text
+                            info.setdefault("model_errors", []).append(str(e)[:300])
+                            return {}
+                pages_md = math_rules.read(doc, src, notes, reader)
+                pictured = {f"{prefix}{p}.{k}" for p, k in notes.get("pictures", [])}
+                own_lines = {f"{prefix}{p}.{k}" for p, k in notes.get("lines", [])}
+                hold = {f"{prefix}{p}.{k}": math_rules.HOLD_WHY[w] for (p, k), w in notes.get("holds", {}).items()}
+                where = {f"{prefix}{p}.{k}": w for (p, k), w in notes.get("where", {}).items()}
             else:
                 try:
                     pages_md = formula_model.read(doc, src, name, info.setdefault("log", []), workdir)
@@ -421,13 +434,21 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
                     info.setdefault("model_errors", []).append(str(e)[:300])
                     pages_md = {}
             readings[n] = (name, prefix, pages_md)
-        c = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix, more=n > 0)
+        c = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix, more=n > 0,
+                              hold=hold if name == "rules" else None, where=where if name == "rules" else None,
+                              lines=own_lines if name == "rules" else ())
         c["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix)
-        by[name] = {"inline_used": c["used"], "display_used": c["display"]["used"]}
+        by[name] = {"inline_used": c["used"] + by.get(name, {}).get("inline_used", 0),
+                    "display_used": c["display"]["used"]}
+        if name == "rules" and pictured:
+            # the held formulas Granite read from their pictures count as Granite's
+            n_pic = sum(1 for f in doc.math.values() if f.get("id") in pictured)
+            by[name]["inline_used"] -= n_pic
+            by["granite"] = {"inline_used": n_pic, "display_used": 0}
         if total is None:
             total = c
         else:
-            for k in ("used", "kept_as_text"):
+            for k in ("used", "kept_as_text", "held"):
                 total[k] = total.get(k, 0) + c.get(k, 0)
             for k in ("used", "kept_as_text", "unnumbered"):
                 total["display"][k] = total["display"].get(k, 0) + c["display"].get(k, 0)
@@ -439,7 +460,8 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         last_inline = next((r[1] for r in reversed(readings) if r[1] not in formula_model.PREFIXES), last)
         keep = [u for u in doc.math_unmatched if u.get("kept")
                 or _reading_of(u["id"]) == (last if u.get("display") else last_inline)]
-        total["not_matched"] = sum(1 for u in keep if not u.get("kept") and not u.get("display"))
+        total["not_matched"] = sum(1 for u in keep if not u.get("kept") and not u.get("display")
+                                   and not u.get("held"))
         total["display"]["not_matched"] = sum(1 for u in keep if not u.get("kept") and u.get("display")
                                              and str(u["id"]).lstrip("ar" + "".join(formula_model.PREFIXES)).startswith("d"))
         doc.math_unmatched = keep
@@ -627,8 +649,11 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                      "free model: granite2": "IBM Granite-Docling-258M, second copy for its misses (Apache 2.0)",
                      "free model: codeformula": "IBM CodeFormulaV2 (CDLA-Permissive 2.0)"}
             log["math_reading"]["free_models"] = {
-                "what": "Free models that read the pictures of display equations as LaTeX, on this server",
+                "what": "Free models that read the pictures of display equations, and of formulas inside a line of "
+                        "text that have a root, a fraction, or an overline, as LaTeX, on this server",
                 "runs": [{"model": names.get(x.get("program"), x.get("program")), "formulas": x.get("formulas"),
+                          "of": "formulas inside a line of text" if x.get("inline") else "display equations",
+                          "used": x.get("used"),
                           "seconds": x.get("seconds"), "repaired_from_page": x.get("repaired_from_page"),
                           "error": x.get("error")} for x in math_info["models"]]}
         ax = math_info.get("arxiv") or {}

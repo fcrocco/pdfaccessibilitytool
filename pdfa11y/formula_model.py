@@ -11,7 +11,13 @@ it shows exactly the printed marks. Before that check, a reading that is off by 
 itself (see repair): a hat read as a bar, a letter read as its look-alike. Only equations no earlier reading placed
 are sent to a model, so pages arXiv or the rules covered cost nothing.
 
+Formulas inside a line of text that the rules hold back (a root, a fraction, something stacked they can't place
+for certain) are read by Granite from their pictures too (read_inline), and used only when the reading shows the
+printed characters at that very place and says how they are set.
+
 Settings (environment):
+  MATH_INLINE_MODEL=0        don't read held formulas inside a line of text from their pictures
+  MATH_INLINE_MAX            the most such pictures per document (default 400)
   MATH_READER=free           read formulas this way (the admin's "free models" choice)
   MATH_MODEL_PYTHON          the Python that has the model packages (mlx-vlm, or torch + transformers);
                              default: the tool's own. MATH_MODEL_PYTHON_GRANITE / _CODEFORMULA set one per model
@@ -245,3 +251,115 @@ def read(doc, src: str, name: str, log: list, workdir: str | None = None) -> dic
         pages.setdefault(b.page, []).append(f"$${latex} \\tag{{{b.caption}}}$$")
     log[-1]["repaired_from_page"] = repaired
     return {p: "\n\n".join(v) for p, v in pages.items()}
+
+
+# ---------------------------------------------------------------- formulas inside a line of text
+
+STRUCTURE_RE = re.compile(r"<(?:mfrac|msqrt|mroot|munder|mover|munderover|mtable)[ >]")
+
+
+def inline_on() -> bool:
+    """Formulas inside a line of text that the rules hold back (a root, a fraction, an overline they can't place)
+    are read from their pictures too: on with Granite, unless MATH_INLINE_MODEL=0."""
+    return ("granite" in [n for n, _ in readers()]
+            and os.environ.get("MATH_INLINE_MODEL", "1").strip().lower() not in ("0", "off", "no"))
+
+
+def _fits(st, latex: str, mathml: str, a: int, b: int) -> bool:
+    """The reading shows exactly the printed characters a..b-1 of the text, raised and lowered as printed."""
+    from . import math_reader as mr
+    for chs, poss in mr.mathml_chars(mathml):
+        r = mr.find(st, chs, poss, a, drawn=mr.drawn_accents(latex), known_math=True)
+        if r and r[0] == a and r[1] == b:
+            return True
+    return False
+
+
+BAR_RE = re.compile(r"\\(?:[dtc]?frac|overline|underline|sqrt|over(?![a-zA-Z]))")
+EMPTY_RE = re.compile(r"(?:\\[a-zA-Z]+|\})\s*\{\s*\}")
+
+
+def _sound(it: dict, latex: str) -> bool:
+    """A reading of a picture that the page's characters can't contradict but its drawn lines can: no fraction,
+    root, or bar with an empty part (the picture showed half of something), and as many fractions, roots,
+    overlines, and underlines as lines are drawn in the picture (a short bar accent may be drawn as a line)."""
+    if EMPTY_RE.search(latex):
+        return False
+    if "bars" not in it:
+        return True
+    n = len(BAR_RE.findall(latex))
+    return it["bars"] in (n, n + len(re.findall(r"\\bar(?![a-zA-Z])", latex)))
+
+
+def _printed(it: dict) -> str:
+    st = it["stream"]
+    return "".join(st.raw[i] for i in range(it["start"], it["end"]) if i == it["start"] or st.tok[i] != st.tok[i - 1])
+
+
+def read_inline(src: str, items: list[dict], log: list, workdir: str | None = None) -> dict:
+    """Granite's reading of formulas inside a line of text that the rules held back (math_rules.read's
+    picture_reader): {key: LaTeX}, only for readings that show exactly the characters printed at that place
+    (after a one-step repair from the page, as for display equations) and that say how they are set (a fraction,
+    a root, something over or under something): the rules' own flat reading is what was held back."""
+    import pymupdf
+    from . import math_reader as mr
+    limit = int(os.environ.get("MATH_INLINE_MAX", "400"))
+    entry = {"program": "free model: granite", "inline": True, "formulas": 0, "seconds": 0, "used": 0}
+    if len(items) > limit:
+        entry["left_out"] = len(items) - limit
+        items = items[:limit]
+    dpi = int(os.environ.get("MATH_MODEL_DPI", "200"))
+    with tempfile.TemporaryDirectory(dir=workdir) as tmp:
+        pics = []
+        with pymupdf.open(src) as pdf:
+            for k, it in enumerate(items):
+                page = pdf[it["page"] - 1]
+                fn = os.path.join(tmp, f"in{k}.png")
+                page.get_pixmap(clip=pymupdf.Rect(it["rect"]) & page.rect, dpi=dpi, alpha=False).save(fn)
+                pics.append({"id": str(k), "png": fn})
+        keep = os.environ.get("MATH_INLINE_KEEP", "").strip()      # tests: a folder to keep the pictures in
+        if keep:
+            import shutil
+            os.makedirs(keep, exist_ok=True)
+            for p in pics:
+                shutil.copy(p["png"], keep)
+        got = run_model("granite", pics, log)
+    log[-1].update(inline=True, used=0)
+    texts = [re.sub(r"\s*[.,;:]\s*$", "", clean(got.get(str(k), ""))) for k in range(len(items))]
+    conv = dict(zip(texts, mr.convert(texts))) if texts else {}
+    out, tries = {}, []
+    for k, (it, t) in enumerate(zip(items, texts)):
+        c = conv.get(t) or {}
+        if not t or "mathml" not in c:
+            continue
+        if it.get("group"):
+            # an equation on lines of its own: checked like a display equation (the same marks, the same number
+            # of times; the text can't say where each sits in the layout)
+            if mr.display_matches(t, c["mathml"], _printed(it)) and STRUCTURE_RE.search(c["mathml"]):
+                if _sound(it, t):
+                    out[it["key"]] = t
+                continue
+        elif _fits(it["stream"], t, c["mathml"], it["start"], it["end"]):
+            if STRUCTURE_RE.search(c["mathml"]) and _sound(it, t):
+                out[it["key"]] = t
+            continue
+        shown = "".join(mr.mathml_chars(c["mathml"])[0][0])
+        tries += [(k, cand) for cand in candidates(t, shown, _printed(it))]
+    uniq = list(dict.fromkeys(c for _, c in tries))
+    cconv = dict(zip(uniq, mr.convert(uniq))) if uniq else {}
+    repaired = 0
+    for k, cand in tries:
+        it = items[k]
+        c = cconv.get(cand) or {}
+        if it["key"] in out or "mathml" not in c or not STRUCTURE_RE.search(c["mathml"]) or not _sound(it, cand):
+            continue
+        if (mr.display_matches(cand, c["mathml"], _printed(it)) if it.get("group")
+                else _fits(it["stream"], cand, c["mathml"], it["start"], it["end"])):
+            out[it["key"]] = cand
+            repaired += 1
+    log[-1].update(used=len(out), repaired_from_page=repaired)
+    if os.environ.get("MATH_INLINE_DEBUG"):
+        json.dump([{"key": it["key"], "why": it["why"], "read": t, "used": out.get(it["key"]),
+                    "printed": _printed(it)}
+                   for it, t in zip(items, texts)], open(os.environ["MATH_INLINE_DEBUG"], "w"), ensure_ascii=False)
+    return out

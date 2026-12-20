@@ -18,7 +18,14 @@ FONT_MAPS = {
     "AdvPSSPS-AS": {"@": "=", "A": "–"},
     "AdvPSSym": {"\x01": "©", "\x03": "°"},
     "AdvCORRESAST": {"⇑": "*"},
+    "CMEX": {'\x00': '(', '\x01': ')', '\x02': '[', '\x03': ']', '\x04': '⌊', '\x05': '⌋', '\x06': '⌈', '\x07': '⌉', '\x08': '{', '\t': '}', '\n': '⟨', '\x0b': '⟩', '\x0c': '|', '\r': '‖', '\x0e': '/', '\x0f': '\\', '\x10': '(', '\x11': ')', '\x12': '(', '\x13': ')', '\x14': '[', '\x15': ']', '\x16': '⌊', '\x17': '⌋', '\x18': '⌈', '\x19': '⌉', '\x1a': '{', '\x1b': '}', '\x1c': '⟨', '\x1d': '⟩', '\x1e': '/', '\x1f': '\\', ' ': '(', '!': ')', '"': '[', '#': ']', '$': '⌊', '%': '⌋', '&': '⌈', "'": '⌉', '(': '{', ')': '}', '*': '⟨', '+': '⟩', ',': '/', '-': '\\', '.': '/', '/': '\\', '0': '⎛', '1': '⎞', '2': '⎡', '3': '⎤', '4': '⎣', '5': '⎦', '6': '⎢', '7': '⎥', '8': '⎧', '9': '⎫', ':': '⎩', ';': '⎭', '<': '⎨', '=': '⎬', '>': '⎪', '?': '⏐', '@': '⎝', 'A': '⎠', 'B': '⎜', 'C': '⎟', 'D': '⟨', 'E': '⟩', 'F': '⨆', 'G': '⨆', 'H': '∮', 'I': '∮', 'J': '⨀', 'K': '⨀', 'L': '⨁', 'M': '⨁', 'N': '⨂', 'O': '⨂', 'P': '∑', 'Q': '∏', 'R': '∫', 'S': '⋃', 'T': '⋂', 'U': '⨄', 'V': '⋀', 'W': '⋁', 'X': '∑', 'Y': '∏', 'Z': '∫', '[': '⋃', '\\': '⋂', ']': '⨄', '^': '⋀', '_': '⋁', '`': '∐', 'a': '∐', 'b': 'ˆ', 'c': 'ˆ', 'd': 'ˆ', 'e': '˜', 'f': '˜', 'g': '˜', 'h': '[', 'i': ']', 'j': '⌊', 'k': '⌋', 'l': '⌈', 'm': '⌉', 'n': '{', 'o': '}', 'p': '√', 'q': '√', 'r': '√', 's': '√', 't': '√', 'w': '‖', 'x': '↑', 'y': '↓', '~': '⇑', '\x7f': '⇓'},
 }
+
+# Computer Modern's extension font with no character table stores each piece under its slot's letter, digit, or
+# control code (P for a sum sign, e for a wide tilde). Those can't be real text in this font, so they are safe to
+# repair. A slot that reads as ordinary punctuation is left alone: a copy of the font that does carry a
+# character table gives a real "(" or "[" there.
+FONT_MAPS["CMEX"] = {k: v for k, v in FONT_MAPS["CMEX"].items() if k.isalnum() or ord(k) < 32 or ord(k) == 127}
 
 SUSPECT_FONT = re.compile(r"AdvP4C4E|AdvPS(?:Sym|MP|SPS)|MathematicalPi|MTSY|MTEX|CMSY|CMEX|MSAM|MSBM|Symbol(?!MT)|Wingding", re.I)
 
@@ -50,6 +57,8 @@ LIGATURES = {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\
 
 
 def fix_text(font: str, text: str) -> str:
+    if "CMSY" in font and "7\u2192" in text:
+        text = text.replace("7\u2192", "\u21a6")      # TeX's \mapsto: a short bar (stored as "7") before an arrow
     m = font_map(font)
     if m:
         text = "".join(m.get(c, c) for c in text)

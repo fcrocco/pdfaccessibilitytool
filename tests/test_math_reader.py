@@ -683,7 +683,7 @@ def test_rules_names_and_one_step_repairs():
     from pdfa11y.math_reader import Stream
     from pdfa11y.math_rules import latex
     st = Stream("log <em>x</em> + Diam<sub>t</sub>")
-    assert latex(st, 0, len(st.chars)) == "\\mathrm{log} x+\\mathrm{Diam}_{t}"
+    assert latex(st, 0, len(st.chars)) == "\\log x+\\mathrm{Diam}_{t}"
     # a hat read as a bar, and one letter read as another: tried from what the page prints
     assert "\\hat{x}+y" in fm.candidates("\\bar{x}+y", "x‾+y", "x^+y")
     assert "a+\\beta " in fm.candidates("a+b", "a+b", "a+β")

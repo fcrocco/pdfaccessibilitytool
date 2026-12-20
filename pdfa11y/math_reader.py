@@ -377,7 +377,9 @@ def math_italic(ch: str) -> bool:
 
 # ---------------------------------------------------------------- the page's text
 
-TOKEN_RE = re.compile(r"<[^>]+>|&[#\w]+;|\x00[^\x00]*\x00|.", re.S)
+# a placed formula or an inline icon is one token; a stray control code from the PDF itself (a math font's drawn
+# piece stored as character 0) is a character on its own, never the start of one
+TOKEN_RE = re.compile(r"<[^>]+>|&[#\w]+;|\x00(?:MATH:\d+|ICON:[^\x00]*)\x00|.", re.S)
 
 
 class Stream:
@@ -405,6 +407,8 @@ class Stream:
                 elif name == "br":
                     pending_space = True
                 continue
+            if t == "\x00":
+                continue                   # a stray control code: not a printed character
             if t.startswith("\x00"):
                 # a formula already placed: nothing is matched across it (a second reading can't take
                 # characters from both sides of it)
@@ -491,11 +495,13 @@ def drawn_accents(latex: str) -> int:
     return len(WIDE_ACCENT_RE.findall(latex))
 
 
-def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool = True, drawn: int = 0):
+def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool = True, drawn: int = 0,
+         known_math: bool = False):
     """First place at or after printed character `start` where the formula's characters are printed.
     Returns (begin, end, notes) in stream.chars, or None. notes lists what couldn't be compared ("scripts").
     strict=False skips the raised/lowered and accent checks (only to explain a mismatch). drawn: how many of
-    the formula's hats and tildes the page may draw instead of storing (drawn_accents)."""
+    the formula's hats and tildes the page may draw instead of storing (drawn_accents). known_math: the reading
+    saw on the page itself that these characters are math (their font), so the text needn't show it."""
     keep = [k for k, c in enumerate(chars) if c not in ACCENTS]
     key = _dots("".join(chars[k] for k in keep))
     kposs = [poss[k] for k in keep]
@@ -520,7 +526,7 @@ def find(stream: Stream, chars: list[str], poss: list, start: int, strict: bool 
         # an accent the page stores as a character of its own beside its letter (˜V, ˆX) is a sign of math too:
         # some PDFs print the rest of such a formula in plain upright letters, with nothing else to tell it apart
         stored_accent = any(stream.chars[k] in accents and not stream.raw[k].isalnum() for k in range(i, j))
-        ok = (any(stream.mathy[i:j]) or stored_accent
+        ok = (known_math or any(stream.mathy[i:j]) or stored_accent
               or any(st_ in BOARD_STYLES and stream.raw[k].isascii()
                      and stream.raw[k].isupper() for k, st_ in styled)) \
             and not any(st_ == "double-struck" and math_italic(stream.raw[k]) for k, st_ in styled)
@@ -727,7 +733,7 @@ SHARP_LIKE_RE = re.compile(r"\\#|\\natural(?![a-zA-Z])")
 
 
 def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "",
-          more: bool = False) -> dict:
+          more: bool = False, hold: dict | None = None, where: dict | None = None, lines=()) -> dict:
     """Put proven formulas into the document's paragraphs, list items, and headings.
     pages_md: {page: markdown} from the program (page 0 = unknown page, matched across the whole document).
     edits: {formula id: LaTeX} typed by a reviewer (checked the same way).
@@ -736,9 +742,17 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
     prefix: put before each formula id (a second reading's ids stay apart from the first's: "a3.12").
     more: a second reading after a first one: formulas already placed stay, and only what's still styled text
     is looked at.
+    hold: {formula id: reason} for formulas this reading knows it can't write right (a root sign or a bar the
+    characters don't show): found, so later formulas stay in step, but left as styled text.
+    where: {formula id: (block index, key, start, end)} when the reading knows where each formula stands (the
+    rules read it from that very place): it is checked there and nowhere else.
+    lines: ids (among those in where) of equations set on lines of their own inside a paragraph, read from their
+    picture: checked like a display equation (the same marks, the same number of times), since the text can't say
+    where each character sits in a layout of several rows.
     Sets doc.math = {id: {...}}. Returns counts for the report."""
     edits = edits or {}
     keep_text = set(keep_text or ())
+    hold = hold or {}
     formulas = []                     # (page, n, latex)
     for page in sorted(pages_md):
         for n, latex in enumerate(inline_formulas(pages_md[page])):
@@ -808,9 +822,19 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
                     return f"{prefix}{page2}.{n2}"
         return None
 
+    where = where or {}
+    slot_of = {(id(b), k): i for i, (b, k) in enumerate(slots)}
+    shift = {}                         # slot -> characters taken out so far by formulas placed in it
+
     for k_f, (page, n, _) in enumerate(formulas):
         fid = f"{prefix}{page}.{n}"
         latex = latex_for[fid]
+        tied = None
+        if fid in where:
+            bi, key, wa, wb = where[fid]
+            ti = slot_of.get((id(doc.blocks[bi]), key)) if 0 <= bi < len(doc.blocks) else None
+            if ti is not None:
+                tied = (ti, wa - shift.get(ti, 0), wb - shift.get(ti, 0))
         c = conv.get(latex) or {}
         if "mathml" not in c:
             counts["not_converted"] += 1
@@ -832,6 +856,21 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
             # a paragraph that starts on the page before (or runs on to the next one) belongs to that page
             order += [i for i, (b, _) in enumerate(slots) if b.page in (page - 1, page + 1)]
         def search(readings, latex):
+            if tied:
+                i, ta, tb = tied
+                if i not in streams:
+                    streams[i] = Stream(get(slots[i]))
+                if fid in lines:
+                    st = streams[i]
+                    printed = "".join(st.raw[x] for x in range(ta, tb) if x == ta or st.tok[x] != st.tok[x - 1])
+                    cm = (conv.get(latex) or {}).get("mathml")
+                    ok = cm and 0 <= ta < tb <= len(st.chars) and display_matches(latex, cm, printed)
+                    return (i, (ta, tb, ["layout"])) if ok else None
+                for chs, poss in readings:
+                    r = find(streams[i], chs, poss, ta, drawn=drawn_accents(latex), known_math=True)
+                    if r and r[0] == ta and r[1] == tb:
+                        return i, r
+                return None
             for k_try, i in enumerate(order):
                 if i not in streams:
                     streams[i] = Stream(get(slots[i]))
@@ -854,20 +893,30 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
                         break
         if not hit:
             counts["not_matched"] += 1
-            loose = any(find(streams[i], chs, poss, 0, strict=False) for i in order for chs, poss in readings)
+            loose = any(find(streams[i], chs, poss, 0, strict=False) for i in order if i in streams
+                        for chs, poss in readings)
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
                               "why": "its accents, or which characters are raised or lowered, differ from the page"
                               if loose else "its characters differ from the page"})
             continue
         i, (a, bnd, notes) = hit
         st = streams[i]
-        longer = later_takes(k_f, page, i, a, bnd, pos if i == si else 0)
+        longer = None if tied else later_takes(k_f, page, i, a, bnd, pos if i == si else 0)
         if longer:
             counts["not_matched"] += 1
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
                               "why": f"its characters are part of a longer formula read after it ({longer})"})
             continue
         res = cut(st, a, bnd, mid)
+        if fid in hold and fid not in edits and fid not in keep_text:
+            ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si and not tied else 0
+            if ahead < 2500 and not tied:
+                cursor[page] = (i, bnd)
+            counts["held"] = counts.get("held", 0) + 1
+            unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
+                              "why": hold[fid], "held": True,
+                              "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", res[1])) if res else ""})
+            continue
         if fid in keep_text:
             ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si else 0
             if ahead < 2500:
@@ -885,12 +934,13 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
         new_html, orig_html = res
         put(slots[i], new_html)
         streams[i] = Stream(new_html)
+        shift[i] = shift.get(i, 0) + (bnd - a) - 1
         # continue after the placeholder: count characters before it
         ph = PLACEHOLDER.format(mid)
         # move on from here, unless this was far ahead (a short formula whose own place wasn't found):
         # then the next formulas are still looked for from where we were
-        ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si else 0
-        if ahead < 2500:
+        ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si and not tied else 0
+        if ahead < 2500 and not tied:
             cursor[page] = (i, len(Stream(new_html.split(ph)[0]).chars))
         doc.math[mid] = {"id": fid, "page": page, "latex": latex, "mathml": _compact(c["mathml"]),
                          "speech": c.get("speech", ""), "orig_html": orig_html,
