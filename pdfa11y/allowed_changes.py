@@ -31,6 +31,9 @@ ALLOWED = {
                  "WCAG 1.1.1 / 1.3.1"),
     "inline_math": ("Inline formula given as MathML (HTML) or a Formula tag with spoken text (PDF); it shows exactly "
                     "the printed characters, and the original is kept for the check", "WCAG 1.3.1 / 1.1.1"),
+    "scan_math": ("Scans only: a printed formula read as MathML (HTML) or a Formula tag with spoken text (PDF) from "
+                  "its picture; the OCR text is kept for the check, and each one is listed on Check Formulas for a "
+                  "person to compare with the page", "WCAG 1.3.1 / 1.1.1"),
     "link_text": ("A raw web address used as link text renamed to a descriptive name; the original is kept",
                   "WCAG 2.4.4 Link Purpose (In Context)"),
     "email_links": ("Email addresses printed as plain text made into email links; the text is unchanged",
@@ -277,6 +280,9 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
                     violation("contents entry renamed", el)
             elif el.name == "a" and el.get("href") and re.match(r"(https?://|www\.)", orig, re.I):
                 counts["link_text"] += 1
+            elif is_math and scanned and "imath-scan" in (el.get("class") or []):
+                # a scanned page has no characters to compare with: the reading is listed for a person instead
+                counts["scan_math"] += 1
             elif is_math:
                 # an inline formula read as math: its MathML must show exactly the printed characters
                 if _math_shows_printed(el.find("math"), el["data-a11y-original"]):
