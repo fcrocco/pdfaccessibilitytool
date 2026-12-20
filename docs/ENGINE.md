@@ -78,6 +78,13 @@ same printed characters, each the same number of times, as the picture's text. O
 stretched brackets (`\left(`, the brace of `cases`) are drawn as lines in the PDF, so they may be missing from the
 page's text; such formulas are flagged "layout" for the person checking. Test pages: 24 of 34 used.
 
+**Equation area** (`extract_digital._find_equations`, `_one_column_bands`): the lines that belong to a numbered
+equation. Letters set as indices ("hu hw bk") are not counted as words (`_word_count`), so a row of them is math;
+a wide equation's first sign at the margin and the start of an upper row join their equation; a row that reads as
+words inside the equation's box (a case list: "1, if the subset is selected,") stays in it (`_inside_lines`). On a
+two-column page the short last line of a paragraph, a lead-in at the column's edge, and pieces that share a row
+with words are sentences, not part of the equation.
+
 **Equation pictures** (`extract_digital.equation_image`, `EQUATION_IMAGES`): the PDF gets a vector copy of the
 printed equation (the page with everything outside the equation's box removed, as SVG with the letters drawn as
 shapes), sharp at any zoom. WeasyPrint draws each one as a single Form XObject (`render._svg_as_one_drawing`), so the
