@@ -346,6 +346,7 @@ def ocr_document(path: str, workers: int = 4):
     ocr_document.halves = {}
     ocr_document.pictures = {}
     ocr_document.tables = {}
+    ocr_document.formulas = {}
     ocr_document.pt_scale = {}
     ocr_document.column_pages = 0
     ocr_document.deskewed = 0
@@ -515,6 +516,8 @@ def _model_pictures(img, g, page_no, columns=False, regions=None):
             off = 0 if h0 == 0 else g
             ocr_document.tables.setdefault((page_no, h0), []).append(
                 {"box": (max(0, x0 - off), y0, x1 - off, y1), "scale": ocr_document.pt_scale.get(page_no, 0)})
+    if _read_formulas():
+        _model_formulas(img, g, page_no, regions)
     for x0, y0, x1, y1 in layout_model.pictures(img, regions=regions):
         if min(x1 - x0, y1 - y0) < 150:                       # specks and tiny marks, not pictures
             continue
@@ -533,6 +536,85 @@ def _model_pictures(img, g, page_no, columns=False, regions=None):
         (h0, box0), rest = parts[0], parts[1:]
         ocr_document.pictures.setdefault((page_no, h0), []).append(
             {"box": box0, "png": b.getvalue(), "also": rest})
+
+
+def _model_formulas(img, g, page_no, regions, threshold: float = 0.5):
+    """Formulas the layout model sees on a scanned page (printed equations, set apart from the text): each is cut
+    from the page as a picture for the formula reader (pipeline.read_scan_formulas), and filed under the book page
+    or column it stands in (ocr_document.formulas). One that crosses the fold or gutter is left as text."""
+    boxes = []
+    for r in regions or ():
+        if str(r["label"]).lower() != "formula" or r["score"] < threshold:
+            continue
+        x0, y0, x1, y1 = r["box"]
+        # the same formula found twice (one box inside the other): the surer one is kept
+        if any(_overlap((x0, y0, x1, y1), b) > 0.5 for b in boxes):
+            continue
+        boxes.append((x0, y0, x1, y1))
+    for x0, y0, x1, y1 in boxes:
+        if g is not None and x0 < g - 20 < g + 20 < x1:
+            continue
+        m = 6
+        crop = img.crop((max(0, int(x0) - m), max(0, int(y0) - m), min(img.width, int(x1) + m),
+                         min(img.height, int(y1) + m)))
+        b = io.BytesIO(); crop.convert("RGB").save(b, "PNG")
+        h0 = 0 if g is None or x1 <= g + 20 else 1
+        off = 0 if h0 == 0 else g
+        ocr_document.formulas.setdefault((page_no, h0), []).append(
+            {"box": (max(0, x0 - off), y0, x1 - off, y1), "png": b.getvalue()})
+
+
+def _read_formulas() -> bool:
+    """The formulas of a scanned document are read as math (admin switch, free formula reader): only then are
+    the formula areas set apart from the text; otherwise the pages read as before."""
+    from . import formula_model, math_reader
+    return math_reader.enabled() and bool(formula_model.readers())
+
+
+def _formula(b) -> bool:
+    """A paragraph that is a printed formula the layout model found: never joined with the text around it."""
+    return bool(getattr(b, "scan_formula", None))
+
+
+def _overlap(a, b) -> float:
+    """The share of the smaller box that the two boxes have in common."""
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+    return ix * iy / small if small > 0 else 0
+
+
+# pictures of the printed formulas of a scanned document, by id ("<page>.<n>"), for the formula reader
+FORMULA_PNG: dict = {}
+
+
+def _place_model_formulas(keys, pages) -> int:
+    """Mark the OCR'd lines that stand inside a formula the layout model found (line["formula"] = its id): they
+    become a paragraph of their own, which the formula reader may replace with the formula as math. Lines of
+    prose inside a box (ten words or more) mean the box is not a formula alone: it is left as text."""
+    FORMULA_PNG.clear()
+    found = getattr(ocr_document, "formulas", {})
+    halves = getattr(ocr_document, "halves", {})
+    by_key = dict(zip(keys, pages))
+    n = 0
+    for key in keys:
+        lines = by_key.get(key)
+        if not lines:
+            continue
+        img = halves.get(key)
+        s = 2 if img is not None and img.width < 1400 else 1
+        for k, f in enumerate(found.get(key, [])):
+            box = tuple(v * s for v in f["box"])
+            inner = [L for L in lines if L.get("figure") is None and not L.get("formula")
+                     and box[0] <= (L["x0"] + L["x1"]) / 2 <= box[2] and box[1] <= (L["y0"] + L["y1"]) / 2 <= box[3]]
+            if not inner or any(len(L["words"]) >= 10 for L in inner):
+                continue
+            fid = f"{key[0]}.{key[1]}.{k}"
+            for L in inner:
+                L["formula"] = fid
+            FORMULA_PNG[fid] = f["png"]
+            n += 1
+    return n
 
 
 def _place_model_pictures(keys, pages):
@@ -863,11 +945,18 @@ def build_document(path: str, source_name: str) -> Document:
     pages, spreads, npages = ocr_document(path)
     CORRECTIONS.clear(); DISPOSITIONS.clear()
     nmodel = _place_model_pictures(list(getattr(ocr_document, "halves", {}).keys()), pages)
+    FORMULA_PNG.clear()
+    if _read_formulas():
+        _place_model_formulas(list(getattr(ocr_document, "halves", {}).keys()), pages)
     # a table's OCR'd lines are still the original text (now sorted into cells), so the content check sees them
     raw_lines = [(T["page"], T["y0"], T["y1"], T["H"], T["text"]) for p in pages for L in p
                  for T in (L.get("table_lines") or [L]) if T.get("text")]
     for p in pages:
         for L in p:
+            if L.get("noise") and L.get("formula"):
+                # OCR of a printed formula looks like noise: kept for the formula reader, which reads its picture
+                # (pipeline.read_scan_math leaves it out again if the reading can't be used)
+                L["noise"], L["formula_noise"] = False, True
             if L.get("noise"):
                 _dispose("scanner noise or handwriting read as text (not printed text)", L)
     pages = [[L for L in p if not L.get("noise")] for p in pages]
@@ -1011,6 +1100,18 @@ def build_document(path: str, source_name: str) -> Document:
                 paras.append({"kind": "figure", "lines": [L], "size": 0, "page": L["page"]})
                 prev = None
                 continue
+            if L.get("formula"):
+                # a printed formula: a paragraph of its own (one per formula), never a heading
+                cur = paras[-1] if paras else None
+                if cur is not None and cur.get("formula") == L["formula"]:
+                    cur["lines"].append(L)
+                else:
+                    paras.append({"kind": "para", "lines": [L], "size": L["h"], "page": L["page"],
+                                  "formula": L["formula"], "noise": True})
+                cur = paras[-1]
+                cur["noise"] = cur["noise"] and bool(L.get("formula_noise"))
+                prev = L
+                continue
             margin, right = lmargin(L["y0"]), rmargin(L["y0"])
             width = max(right - margin, 1)
             big = L["h"] > body_h * 1.18
@@ -1070,7 +1171,7 @@ def build_document(path: str, source_name: str) -> Document:
                     start_new = False                    # paragraph continues from previous page
                 if cur is not None and cur.get("caption") and (prev is None or gap_above > line_gap * 1.5):
                     start_new = True                     # a figure caption never runs on into the next page's text
-                if cur is not None and cur["kind"] == "figure":
+                if cur is not None and (cur["kind"] == "figure" or cur.get("formula")):
                     start_new = True
                 if start_new:
                     paras.append({"kind": "para", "lines": [L], "size": L["h"], "page": L["page"],
@@ -1120,6 +1221,9 @@ def build_document(path: str, source_name: str) -> Document:
             blocks.append(hb)
         else:
             blocks.append(Block("para", text=text, page=pp["page"]))
+            if pp.get("formula"):
+                blocks[-1].scan_formula = pp["formula"]
+                blocks[-1].scan_noise = [L["text"] for L in pp["lines"]] if pp.get("noise") else []
     for a, b in zip(blocks, blocks[1:]):
         if a.kind == "figure" and b.kind == "para" and re.match(r"(Figure|Fig\.|FIGURE)\s*\S+", b.text or ""):
             a.caption, b.kind = b.text, "drop"
@@ -1257,6 +1361,7 @@ def _join_page_breaks(blocks):
             j -= 1
         a = out[j] if j >= 0 else None
         if a is not None and a.kind == "para" and b.kind == "para" and a.text and b.text and \
+                not _formula(a) and not _formula(b) and \
                 b.page in (a.page, a.page + 1) and re.match(r"^[\s‘'_.]*[a-z]", b.text) and \
                 (not a.text.rstrip().endswith(TERMINAL) or a.text.rstrip().endswith("-")):
             nb = re.sub(r"^[\s‘'_.]+", "", b.text)
@@ -1413,7 +1518,7 @@ def _find_figures(pages, halves):
     n = 0
 
     def noise(L):
-        if L.get("figure") is not None:
+        if L.get("figure") is not None or L.get("formula"):      # a formula the reader will read stays out
             return False
         ws = re.findall(r"[A-Za-z]{2,}", L["text"])
         real = sum(1 for w in ws if w.lower() in _SPELL)
@@ -1636,7 +1741,7 @@ def _sentence_heads(blocks):
             continue
         t = (b.text or "").strip()
         nxt = blocks[n + 1] if n + 1 < len(blocks) else None
-        runs_on = nxt is not None and nxt.kind == "para" and nxt.page in (b.page, b.page + 1) and \
+        runs_on = nxt is not None and nxt.kind == "para" and not _formula(nxt) and nxt.page in (b.page, b.page + 1) and \
             (nxt.text or "")[:1].islower() and not t.endswith((".", ":", "?", "!"))
         # a title-case heading stays a heading ("The Network is the Message"); a short lower-case line under it
         # on the same page is its second line ("Self-evolution of the Internet: Shaping the Network" / "by Using it")
@@ -1661,7 +1766,7 @@ def _sentence_heads(blocks):
         other = "=" in t or re.match(r"\d{4}-\d{3}[\dX]\b", t) is not None \
             or (t.endswith(":") and t.upper() != t and nxt is not None and nxt.kind == "para")
         if runs_on or other or (open_paren and nxt is not None and nxt.kind == "para") or two_sentences or sentence or signature:
-            if (runs_on or open_paren) and nxt is not None and nxt.kind == "para":
+            if (runs_on or open_paren) and nxt is not None and nxt.kind == "para" and not _formula(nxt):
                 nxt.text = t + " " + nxt.text.lstrip()
                 continue
             out.append(Block("para", text=t, page=b.page))
@@ -1771,6 +1876,7 @@ def _join_title_lines(blocks):
         prev = out[-1] if out else None
         w = (b.text or "").split()
         if prev is not None and prev.kind == "heading" and b.kind in ("para", "heading") and prev.page == b.page \
+                and not _formula(b) \
                 and 1 <= len(w) <= 4 and w[0][:1].isupper() and len(prev.text.split()) <= 6 \
                 and not re.search(r"[.:;!?]$", prev.text.strip()) \
                 and (prev.text.split()[-1].lower() in _TITLE_LEADS or w[0].lower() in ("and", "of", "&")):
@@ -1802,6 +1908,7 @@ def _join_split_caps_titles(blocks):
     for b in blocks:
         prev = out[-1] if out else None
         if prev is not None and prev.page == b.page and {prev.kind, b.kind} == {"heading", "para"} \
+                and not _formula(prev) and not _formula(b) \
                 and caps(prev.text) and caps(b.text) and re.match(r"^\s*\d{1,2}\.\s+[A-Z]", prev.text or "") \
                 and not re.search(r"[.:;!?]$", prev.text.strip()) and len((prev.text + " " + b.text).split()) <= 14:
             head = prev if prev.kind == "heading" else b
@@ -1879,7 +1986,7 @@ def _not_headings(blocks):
 def _merge_heading_leadins(blocks):
     out = []
     for b in blocks:
-        lead_words = out[-1].text.split() if out and out[-1].kind == "para" else []
+        lead_words = out[-1].text.split() if out and out[-1].kind == "para" and not _formula(out[-1]) else []
         if (b.kind == "heading" and out and out[-1].kind == "para" and out[-1].page == b.page
                 and ((len(out[-1].text) < 90 and out[-1].text.rstrip().endswith(",") and b.text[:1].islower())
                      # a title's first words on a line of their own ("At the" over "Fringes of Our Atmosphere")

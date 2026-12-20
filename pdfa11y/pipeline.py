@@ -477,13 +477,148 @@ def _reading_of(fid) -> str:
     return f[0] if f[:1] and f[:1] in ("a", "r") + PREFIXES else ""
 
 
+def _runaway(latex: str) -> bool:
+    """A reading that went on repeating itself ("0 0 0 0 ..."): the model lost its place."""
+    t = latex.split()
+    for n in (1, 2, 3, 4):
+        run = 1
+        for i in range(n, len(t) - n + 1, n):
+            run = run + 1 if t[i:i + n] == t[i - n:i] else 1
+            if run >= 10:
+                return True
+    return False
+
+
+def scan_reading_ok(latex: str, ocr: str) -> str:
+    """Why a picture reading of a scanned formula can't be used ("" when it can). A scan has no characters to
+    prove a reading against, so this only stops the readings that are plainly wrong: the model repeating itself,
+    or a reading far longer than the printed line. (OCR of a printed formula is too garbled to compare letters
+    with: on Feynman's scan that turned away right readings.)"""
+    if not latex.strip():
+        return "nothing was read"
+    if _runaway(latex) or len(latex) > 10 * len(ocr) + 300:
+        return "the reader lost its place"
+    return ""
+
+
+def read_scan_math(doc, outdir, name, prev) -> dict | None:
+    """Scanned pages: the formulas the layout model found (each a paragraph of its own, extract_scan) are read
+    from their pictures by the free formula model, and placed as math with the OCR'd text kept as the original.
+    There are no printed characters to prove a reading against, so each one is marked for a person to look at
+    on Check Formulas ("scanned"), and plainly wrong readings stay as text (scan_reading_ok). A rebuild reuses the
+    saved readings, with the reviewer's edits and "leave as text" choices."""
+    import html as _html
+    from . import extract_scan, formula_model, math_reader
+    blocks = [b for b in doc.blocks if b.kind == "para" and getattr(b, "scan_formula", None)
+              and b.scan_formula in extract_scan.FORMULA_PNG]
+    doc.math, doc.math_unmatched = {}, []
+    info = {"engine": "scan", "scan_readings": dict(prev.get("scan_readings") or {}),
+            "edits": prev.get("edits") or {}, "keep_text": prev.get("keep_text") or [], "log": []}
+    counts = {"used": 0, "not_matched": 0, "not_converted": 0, "kept_as_text": 0, "held": 0,
+              "display": {"used": 0, "not_matched": 0, "kept_as_text": 0, "unnumbered": 0}, "by_reading": {}}
+    fid_of = {id(b): "s" + b.scan_formula for b in blocks}
+    todo = [b for b in blocks if fid_of[id(b)] not in info["scan_readings"]]
+    reader = formula_model.readers()[0][0]
+    if todo:
+        folder = os.path.join(outdir, "scan_formulas")
+        os.makedirs(folder, exist_ok=True)
+        items = []
+        for b in todo:
+            fn = os.path.join(folder, fid_of[id(b)] + ".png")
+            with open(fn, "wb") as f:
+                f.write(extract_scan.FORMULA_PNG[b.scan_formula])
+            items.append({"id": fid_of[id(b)], "png": fn})
+        try:
+            got = formula_model.run_model(reader, items, info["log"])
+            info["log"][-1]["scanned"] = True
+        except Exception as e:                       # noqa: BLE001  a model failure leaves them as text
+            info["error"] = str(e)[:500]
+            got = {}
+        info["scan_readings"].update({k: v for k, v in got.items() if isinstance(v, str)})
+    edits, keep = info["edits"], set(info["keep_text"])
+    plan = []
+    for b in blocks:
+        fid = fid_of[id(b)]
+        read = info["scan_readings"].get(fid)
+        if read is None:
+            continue
+        latex = edits.get(fid, read)
+        if fid not in edits and "&" in latex and "\\begin" not in latex:
+            latex = " ".join(latex.replace("&", " ").split())    # alignment marks with no table to align: noise
+        entry = {"id": fid, "page": b.page, "latex": latex, "read_latex": read, "display": True,
+                 "orig_text": b.text or ""}
+        why = "" if fid in edits else scan_reading_ok(latex, b.text or "")
+        if why:
+            counts["not_matched"] += 1
+            doc.math_unmatched.append(entry | {"why": why})
+        elif fid in keep:
+            counts["kept_as_text"] += 1
+            counts["display"]["kept_as_text"] += 1
+            doc.math_unmatched.append(entry | {"why": "you chose to leave it as styled text", "kept": True})
+        else:
+            plan.append((b, entry))
+    uniq = sorted({e["latex"] for _, e in plan})
+    try:
+        conv = dict(zip(uniq, math_reader.convert(uniq)))
+    except Exception as e:                           # noqa: BLE001
+        info["error"] = str(e)[:500]
+        conv = {}
+    for b, entry in plan:
+        c = conv.get(entry["latex"]) or {}
+        if "mathml" not in c or not c.get("speech"):        # no spoken text: no Formula tag could carry it
+            counts["not_converted"] += 1
+            doc.math_unmatched.append(entry | {"why": "could not be read as LaTeX"})
+            continue
+        mid = len(doc.math)
+        doc.math[mid] = entry | {"block": True, "scanned": True, "mathml": math_reader._compact(c["mathml"]),
+                                 "speech": c.get("speech", ""), "orig_html": _html.escape(b.text or ""),
+                                 "edited": entry["id"] in edits,
+                                 "check": sorted(set(math_reader.unchecked(c["mathml"]) + ["scanned"]))}
+        b.html = math_reader.PLACEHOLDER.format(mid)
+        counts["used"] += 1
+        counts["display"]["used"] += 1
+        counts["display"]["unnumbered"] += 1
+    # a formula whose OCR looked like scanner noise was left out before; unless its reading is used (or a person
+    # chose to keep it as text), it is left out again, as before
+    keep_blocks = {id(b) for b in blocks if b.html and math_reader.PLACEHOLDER_RE.search(b.html)}
+    gone = [b for b in blocks if getattr(b, "scan_noise", None) and id(b) not in keep_blocks
+            and fid_of[id(b)] not in keep]
+    for b in gone:
+        for t in b.scan_noise:
+            doc.dispositions.append({"category": "scanner noise or handwriting read as text (not printed text)",
+                                     "text": t, "page": b.page})
+    if gone:
+        drop = {id(b) for b in gone}
+        doc.blocks = [b for b in doc.blocks if id(b) not in drop]
+    counts["by_reading"][reader] = {"inline_used": 0, "display_used": counts["used"]}
+    if info["log"]:
+        info["log"][-1]["used"] = counts["used"]
+    info["counts"] = counts
+    info["formulas"] = [{k: f.get(k) for k in ("id", "page", "latex", "read_latex", "speech", "orig_text",
+                                               "mathml", "edited", "check", "display")} for f in doc.math.values()]
+    info["unmatched"] = doc.math_unmatched
+    if blocks:
+        doc.notes.append(f"Read {counts['used']} of {len(blocks)} formulas on the scanned pages as math, from their "
+                         "pictures. A scan has no printed characters to compare them with, so each is listed on "
+                         "Check Formulas for a person to look at; the rest stay as the scanned text.")
+    with open(os.path.join(outdir, f"{name}_math.json"), "w") as f:
+        json.dump(info, f, indent=1, ensure_ascii=False)
+    return {"counts": counts if blocks else None, "error": info.get("error"),
+            "reading": {"this_run": bool(todo)}, "models": info["log"][-1:], "arxiv": {"id": None, "log": []}}
+
+
 def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict | None:
     """Place the formulas the math-reading step read (started by start_math_reading, or an earlier reading of the
     same document from math_json, with any reviewer edits). Writes <name>_math.json for the review screen and the
     next rebuild. A failure leaves the formulas as styled text and is reported; it never stops the document."""
     from . import math_reader
     prev = json.load(open(math_json)) if math_json and os.path.exists(math_json) else {}
-    if scanned or not math_reader.enabled():
+    if scanned:
+        from . import formula_model
+        if not (math_reader.enabled() and formula_model.readers()):
+            return None
+        return read_scan_math(doc, outdir, name, prev)
+    if not math_reader.enabled():
         return None
     # "fingerprint" first: the web app reads it from the top of the file when a document is deleted
     info = {"fingerprint": prev.get("fingerprint", ""),
@@ -653,7 +788,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                 "what": "Free models that read the pictures of display equations, and of formulas inside a line of "
                         "text that have a root, a fraction, or an overline, as LaTeX, on this server",
                 "runs": [{"model": names.get(x.get("program"), x.get("program")), "formulas": x.get("formulas"),
-                          "of": "formulas inside a line of text" if x.get("inline") else "display equations",
+                          "of": "formulas inside a line of text" if x.get("inline") else
+                                "formulas on scanned pages" if x.get("scanned") else "display equations",
                           "used": x.get("used"),
                           "seconds": x.get("seconds"), "repaired_from_page": x.get("repaired_from_page"),
                           "error": x.get("error")} for x in math_info["models"]]}
