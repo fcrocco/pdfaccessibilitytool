@@ -334,11 +334,20 @@ def start_math_reading(src, outdir, math_json, scanned):
         if not math_reader.marker_on():              # no Marker: the article's arXiv LaTeX first (when allowed)
             if not arxiv_source.enabled():
                 return h
+            saved = math_reader.cache_get(key, any_entry=True)
+            if saved and isinstance(saved.get("arxiv"), dict):
+                # the same PDF was looked up before: its arXiv reading (or that it isn't on arXiv) is saved
+                h.update(arxiv=saved["arxiv"], reused=True)
+                h["arxiv_log"] = [{"arxiv_lookup": "reused from an earlier upload of this PDF",
+                                   "id": saved["arxiv"].get("id", "")}]
+                return h
             front = arxiv_source.prepare(src)
 
             def arxiv_alone():
                 alog = h["arxiv_log"] = []
                 h["arxiv"] = arxiv_source.read(front, alog) or {"id": ""}
+                if arxiv_source.settled(alog):
+                    math_reader.cache_update(key, arxiv=h["arxiv"])
             h["thread"] = threading.Thread(target=arxiv_alone, name="arxiv-source", daemon=True)
             h["thread"].start()
             h["parallel"] = True
@@ -360,11 +369,14 @@ def start_math_reading(src, outdir, math_json, scanned):
         # {"id": ""} when it isn't on arXiv: saved too, so the same PDF isn't looked up again
         h["arxiv"] = arxiv_source.read(front, alog) or {"id": ""}
         h["arxiv_log"] = alog
+        if not arxiv_source.settled(alog):
+            h["arxiv_unsettled"] = True
 
     if h["reused"]:                                  # read by Marker before arXiv was looked at: only arXiv now
         def work_arxiv_only():
             arxiv_work()
-            math_reader.cache_put(key, h["pages"], saved.get("seconds", 0), h["arxiv"])
+            math_reader.cache_put(key, h["pages"], saved.get("seconds", 0),
+                                  None if h.get("arxiv_unsettled") else h["arxiv"])
         h["thread"] = threading.Thread(target=work_arxiv_only, name="arxiv-source", daemon=True)
         h["thread"].start()
         return h
@@ -382,7 +394,7 @@ def start_math_reading(src, outdir, math_json, scanned):
             ax.join()
         if h["pages"]:
             math_reader.cache_put(key, h["pages"], next((x.get("seconds", 0) for x in h["log"] if "program" in x), 0),
-                                  h["arxiv"])
+                                  None if h.get("arxiv_unsettled") else h["arxiv"])
 
     if os.environ.get("MATH_READER_PARALLEL", "1").strip() == "0":
         work()
@@ -511,11 +523,20 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
                 doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + h["error"][:200])
     from . import formula_model, math_rules
     if info["pages"] or (info["arxiv"] or {}).get("pages") or math_rules.enabled() or formula_model.readers():
+        # the free models' readings of the same pictures are saved with the PDF's entry (and reused on a rebuild)
+        if not info["fingerprint"]:
+            try:
+                info["fingerprint"] = math_reader.fingerprint(src, math_reader.pages_with_math(src))
+            except Exception:                        # noqa: BLE001
+                pass
+        formula_model.CACHE_KEY = info["fingerprint"]
         try:
             counts = place_readings(doc, info, src, outdir)
         except Exception as e:                       # noqa: BLE001
             info["error"] = str(e)[:500]
             counts = None
+        finally:
+            formula_model.CACHE_KEY = ""
         if counts:
             info["counts"] = counts
             info["formulas"] = [{k: f.get(k) for k in ("id", "page", "latex", "read_latex", "speech", "orig_text",

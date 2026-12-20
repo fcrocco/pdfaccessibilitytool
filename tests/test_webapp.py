@@ -4,6 +4,7 @@ import importlib
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -497,3 +498,49 @@ def test_dynamic_xfa_form_warning(app_env):
     webapp.worker.run_job(job_id)
     assert "dynamic form made in Adobe LiveCycle" in client.get(f"/jobs/{job_id}").text
     assert "dynamic Adobe form" in client.get(f"/jobs/{job_id}/report").text
+
+
+def test_scan_results_saved_by_pdf_and_deleted_with_the_last_copy(app_env, monkeypatch, tmp_path):
+    client, webapp, pdfdir = app_env
+    import hashlib
+    from PIL import Image
+    from pdfa11y import scan_cache
+    pdf = tmp_path / "scan.pdf"
+    pdf.write_bytes(b"%PDF-1.4 a scan")
+    monkeypatch.setenv("SCAN_CACHE_DIR", webapp.jobs.scan_cache_dir())
+    key = scan_cache.start(str(pdf))
+    assert key == hashlib.sha256(pdf.read_bytes()).hexdigest()
+    img, calls = Image.new("L", (20, 10), 255), []
+    def ocr():
+        calls.append(1)
+        return {"text": ["Hello"]}
+    # the slow step runs once for a picture; the same picture and settings get the saved result back, a different
+    # picture or setting runs it again
+    assert scan_cache.memo("ocr", img, ["eng"], ocr) == {"text": ["Hello"]}
+    assert scan_cache.memo("ocr", img, ["eng"], ocr) == {"text": ["Hello"]} and len(calls) == 1
+    scan_cache.memo("ocr", img, ["fra"], ocr)
+    scan_cache.memo("ocr", Image.new("L", (20, 10), 0), ["eng"], ocr)
+    assert len(calls) == 3
+    folder = os.path.join(webapp.jobs.scan_cache_dir(), key)
+    assert len(os.listdir(folder)) == 3
+    # nothing is saved without the folder setting
+    monkeypatch.delenv("SCAN_CACHE_DIR")
+    assert scan_cache.start(str(pdf)) == "" and scan_cache.memo("ocr", img, ["eng"], ocr) and len(calls) == 4
+    # two documents are this PDF: deleting one keeps the saved results, deleting the other deletes them
+    ids = []
+    for n in range(2):
+        jid = f"{n:032x}"
+        os.makedirs(webapp.jobs.job_dir(jid), exist_ok=True)
+        (Path(webapp.jobs.job_dir(jid)) / "source.pdf").write_bytes(pdf.read_bytes())
+        ids.append(jid)
+    webapp.jobs.remove(ids[0])
+    assert os.path.isdir(folder)
+    webapp.jobs.remove(ids[1])
+    assert not os.path.exists(folder)
+    # results not used within the retention period are deleted too
+    os.makedirs(folder)
+    webapp.jobs.prune_math_cache(time.time() - 60)
+    assert os.path.isdir(folder)
+    os.utime(folder, (time.time() - 3600, time.time() - 3600))
+    webapp.jobs.prune_math_cache(time.time() - 60)
+    assert not os.path.exists(folder)

@@ -341,20 +341,55 @@ def _alt_fingerprints(jdir: str) -> set:
     return out
 
 
+def scan_cache_dir() -> str:
+    """Saved results of a scan's slow steps (OCR, layout and table models) by PDF fingerprint, one folder each."""
+    return os.path.join(settings.data_dir, "scan_cache")
+
+
+def _scan_fingerprints(jdir: str) -> set:
+    """The fingerprint (hash of the bytes) of a job's uploaded PDF, worked out once and kept beside it."""
+    note = os.path.join(jdir, "source.sha256")
+    try:
+        with open(note, encoding="utf-8") as f:
+            key = f.read().strip()
+        if re.fullmatch(r"[0-9a-f]{64}", key):
+            return {key}
+    except OSError:
+        pass
+    src = os.path.join(jdir, "source.pdf")
+    if not os.path.exists(src):
+        return set()
+    h = hashlib.sha256()
+    try:
+        with open(src, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        with open(note, "w", encoding="utf-8") as f:
+            f.write(h.hexdigest())
+    except OSError:
+        pass
+    return {h.hexdigest()}
+
+
 def remove(job_id):
-    """Delete a document's files. Its saved formula reading and alt-text drafts go too, unless another document
-    is the same PDF."""
+    """Delete a document's files. Its saved formula reading, alt-text drafts, and scan results go too, unless
+    another document is the same PDF."""
     mine = _math_fingerprints(job_dir(job_id))
     mine_alt = _alt_fingerprints(job_dir(job_id))
+    mine_scan = _scan_fingerprints(job_dir(job_id)) if os.path.isdir(scan_cache_dir()) else set()
     shutil.rmtree(job_dir(job_id), ignore_errors=True)
     for keys, finder, folder in ((mine, _math_fingerprints, math_cache_dir()),
-                                 (mine_alt, _alt_fingerprints, alt_cache_dir())):
+                                 (mine_alt, _alt_fingerprints, alt_cache_dir()),
+                                 (mine_scan, _scan_fingerprints, scan_cache_dir())):
         if not keys:
             continue
         others = set()
         for d in glob.glob(os.path.join(settings.jobs_dir, "*")):
             others |= finder(d)
         for key in keys - others:
+            if folder == scan_cache_dir():
+                shutil.rmtree(os.path.join(folder, key), ignore_errors=True)
+                continue
             try:
                 os.remove(os.path.join(folder, key + ".json"))
             except OSError:
@@ -362,11 +397,17 @@ def remove(job_id):
 
 
 def prune_math_cache(cutoff: float) -> None:
-    """Saved formula readings and alt-text drafts not used since the retention cutoff are deleted, like the
-    documents."""
+    """Saved formula readings, alt-text drafts, and scan results not used since the retention cutoff are deleted,
+    like the documents."""
     for p in glob.glob(os.path.join(math_cache_dir(), "*.json")) + glob.glob(os.path.join(alt_cache_dir(), "*.json")):
         try:
             if os.path.getmtime(p) < cutoff:
                 os.remove(p)
+        except OSError:
+            pass
+    for d in glob.glob(os.path.join(scan_cache_dir(), "*")):
+        try:
+            if os.path.isdir(d) and os.path.getmtime(d) < cutoff:
+                shutil.rmtree(d, ignore_errors=True)
         except OSError:
             pass

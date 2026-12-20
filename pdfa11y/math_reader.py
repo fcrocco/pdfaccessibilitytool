@@ -234,16 +234,37 @@ def _cache_file(key: str) -> str | None:
     return os.path.join(d, key + ".json")
 
 
-def cache_get(key: str) -> dict | None:
-    """An earlier reading of the same PDF: {"pages": {page: markdown}, "seconds": ..., "arxiv": ...}, or None."""
+def cache_get(key: str, any_entry: bool = False) -> dict | None:
+    """An earlier reading of the same PDF: {"pages": {page: markdown}, "seconds": ..., "arxiv": ..., "models": ...},
+    or None. Without any_entry, only one that holds Marker's pages."""
     p = _cache_file(key)
     try:
         with open(p, encoding="utf-8") as f:
             got = json.load(f)
         os.utime(p)                    # kept as long as it is used (deleted after the retention period otherwise)
-        return got if got.get("pages") else None
+        return got if (got.get("pages") or any_entry and isinstance(got, dict)) else None
     except (OSError, ValueError, TypeError):
         return None
+
+
+def cache_update(key: str, **fields) -> None:
+    """Add to the saved entry of a PDF (its arXiv reading, the free models' readings) without touching the rest."""
+    p = _cache_file(key)
+    if not p:
+        return
+    try:
+        with open(p, encoding="utf-8") as f:
+            entry = json.load(f)
+        if not isinstance(entry, dict):
+            entry = {}
+    except (OSError, ValueError):
+        entry = {}
+    entry.update(fields)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(entry, f, ensure_ascii=False)
+    os.replace(tmp, p)
 
 
 def cache_put(key: str, pages_md: dict, seconds: float, arxiv: dict | None = None) -> None:
