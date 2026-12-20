@@ -158,9 +158,10 @@ def _math_shows_printed(math_el, original: str) -> bool:
     from .math_reader import ARROW_RUNS
     pieces = "".join(c for ch in original for c in fold(ch) if not c.isspace())
     for _, run, arrow in ARROW_RUNS:
-        if arrow in shown_text:
-            pieces = run.sub(arrow, pieces, count=shown_text.count(arrow))
-    shown, printed = marks(shown_text), marks(pieces)
+        if shown_text.count(arrow) > pieces.count(arrow):
+            pieces = run.sub(arrow, pieces, count=shown_text.count(arrow) - pieces.count(arrow))
+    shown = marks(shown_text)
+    printed = Counter("".join(c for c in pieces if c not in BARS).replace("⋅⋅⋅", "…").replace("...", "…"))
     if shown == printed:
         return True
     for ch in DRAWN_PIECES | QED:
