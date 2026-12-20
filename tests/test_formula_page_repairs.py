@@ -13,23 +13,43 @@ def _no_document():
     symbols.RAW_OMX.clear()
 
 
-def test_extension_fonts_under_other_names_are_repaired():
+class _Page:
+    def __init__(self, spans):
+        self.spans = spans
+
+    def get_fonts(self):
+        return [(0, "", "", font) for font, _ in self.spans]
+
+    def get_text(self, kind):
+        return {"blocks": [{"lines": [{"spans": [{"font": font, "chars": [{"c": c} for c in text]}
+                                                   for font, text in self.spans]}]}]}
+
+
+def test_extension_fonts_that_keep_tex_slots_are_repaired():
+    symbols.learn([_Page([("LMMathExtension10-Regula", "Z\x14\x15P"), ("txexs", "e\x10\x11"), ("txexas", "e")])])
     assert symbols.fix_text("LMMathExtension10-Regula", "Z") == "∫"        # Latin Modern
-    assert symbols.fix_text("cmex10", "X") == "∑"                          # lower-case name
+    assert symbols.fix_text("LMMathExtension10-Regula", "!") == ")"        # punctuation slots are pieces too
+    assert symbols.fix_text("LMMathExtension10-Regula", " ") == " "        # a space stays a space
     assert symbols.fix_text("txexs", "e\u00cd") == "˜∑"                    # Times-style TeX fonts
     assert symbols.fix_text("txexas", "e") == "e"                          # their companion has other slots
     assert symbols.fix_text("esint10", "\u02c6") == "∫"
 
 
+def test_a_renumbered_extension_font_is_left_alone():
+    # some PDF makers renumber the glyphs 1, 2, 3, ... in order of use: slot 8 is then whatever came eighth
+    symbols.learn([_Page([("cmex10", "".join(chr(c) for c in range(1, 28)))])])
+    assert symbols.fix_text("cmex10", "\x08") == "\x08"
+    symbols.learn([_Page([("LMMathExtension10-Regula", "".join(chr(c) for c in range(1, 60)))])])
+    assert symbols.fix_text("LMMathExtension10-Regula", "\x08") == "\x08"  # letters, but no gaps: renumbered
+
+
+def test_without_a_document_only_the_careful_repair_runs():
+    assert symbols.fix_text("LMMathExtension10-Regula", "Z") == "Z"
+    assert symbols.fix_text("CMEX10", "Z!") == "∫!"                        # as before
+
+
 def test_tx_symbol_font_accents_become_combining_marks():
     assert symbols.fix_text("txsys", "\u00ae\u00a4\u00a5") == "\u20d7\u0307\u0308"
-
-
-def test_punctuation_slots_only_in_a_font_without_a_character_table():
-    assert symbols.fix_text("CMEX10", "!") == "!"                          # may be a real "!" in a mapped copy
-    symbols.RAW_OMX.add("CMEX10")
-    assert symbols.fix_text("CMEX10", "!") == ")"
-    assert symbols.fix_text("CMEX10", " ") == " "                          # a space stays a space
 
 
 def _matches(latex, printed):
