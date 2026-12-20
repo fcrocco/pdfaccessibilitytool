@@ -88,3 +88,13 @@ def test_two_column_equation_leaves_out_the_sentences_around_it():
     assert len(items) == 1 and items[0].data["num"] == "7"
     assert items[0].data["text"] == "2π Tπ = |Γ| √ 1 −Λ2 ,"
     assert id(after) not in used and id(lead) not in used
+
+
+def test_a_footnote_below_an_equation_is_not_part_of_it():
+    # "5Specifically, z† it = zit − z0 ..." printed right under equation (90), split into pieces at each index
+    eq = [_line(10, 251, 86, 262, 100, "n†"), _line(11, 258, 86, 354, 103, "1,t+1 = −n♯† t+1 −n♮†")]
+    num = _line(12, 422, 88, 450, 100, "(90)")
+    note = [_line(13, 53, 112, 123, 125, "5Specifically, z†"), _line(14, 118, 113, 177, 128, "it = zit −z0"),
+            _line(15, 173, 112, 315, 127, "i for zit = n1t, ˜Vt, ¯nt, πt, h0t, n♯")]
+    bands = ed._one_column_bands(_prose() + eq + [num] + note, [num], 10)
+    assert sorted(L["seq"] for L in bands[id(num)]) == [10, 11]

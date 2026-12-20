@@ -3833,7 +3833,8 @@ def _one_column_bands(lines, nums, body):
             and (L["bbox"].x0 > margin + 0.5 * body or (L["bbox"].width < 3 * body and not re.search(
                 r"[A-Za-z0-9]", MATH_WORDS.sub(" ", _clean(L["text"]))))) \
             and not _word_count(L["text"], short=False) \
-            and not EQNO.fullmatch(_clean(L["text"]))
+            and not re.search(r"[A-Za-z]{4,}", MATH_WORDS.sub(" ", L["text"])) \
+            and not EQNO.fullmatch(_clean(L["text"]))        # ("5Specifically, z" starts a footnote)
     cids = {id(L) for L in cand}
     extra_math = [L for L in lines if id(L) not in cids and near_margin_math(L)]
     grew = True
