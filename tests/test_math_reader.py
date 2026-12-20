@@ -78,6 +78,41 @@ def test_speech_fixes():
     assert "Diam sub omega of open paren" in s[2]
 
 
+@needs_node
+def test_speech_says_labels_marks_and_signs_plainly():
+    """What a listener hears (tools/math_speech.js): a raised label isn't a power, and nothing is reordered."""
+    cases = {
+        r"C^{2,\alpha}(X)": "C superscript 2 comma alpha of X",
+        r"g^{ij}": "g superscript i j",
+        r"z^{\dagger}_{1t}": "z sub 1 t superscript dagger",
+        r"n^{0}_{1}": "n sub 1 superscript 0",
+        r"L^q(U)": "L superscript q of U",
+        r"H^1(D)": "H superscript 1 of D",
+        r"\rho^{(k)}": "rho superscript open paren k close paren",
+        r"x^2+y^{n-1}": "x squared plus y raised to the n minus 1 power",
+        r"e^{-x}": "e raised to the negative x power",
+        r"T^{-1}": "T to the negative 1 power",
+        r"\int_0^1 f": "the integral from 0 to 1 of f",
+        r"\|u\|": "the norm of u",
+        r"\mathfrak{s}(\boldsymbol{x})": "fraktur s of bold x",
+        r"X_{\infty}": "X sub infinity",
+        r"\bar{\partial}\phi": "partial bar phi",
+        r"\dot{z}_t": "z dot sub t",
+        r"\underline{\nu}_t": "nu underbar sub t",
+        r"f\mapsto r": "f maps to r",
+        r"L_1\otimes L_2": "L sub 1 tensor L sub 2",
+        r"\lambda_j": "lambda sub j",
+        r"|\psi\rangle": "ket psi",
+        r"\langle\psi(0)|\psi(t)\rangle": "bra psi of 0 ket psi of t",
+        r"\mathrm{d v o l}_T": "dvol sub T",
+        r"\begin{aligned} a & = b \end{aligned}": "a equals b",
+    }
+    out = mr.convert(list(cases))
+    assert {k: o["speech"] for k, o in zip(cases, out)} == cases
+    # only the spoken text changes: the MathML is the formula as read
+    assert "<msup>" in out[0]["mathml"] and "220E" not in "".join(o["mathml"] for o in out)
+
+
 def make_math_pdf(path):
     """One line with an italic x and a lowered 1 (x₁), as LaTeX output prints it."""
     import pymupdf

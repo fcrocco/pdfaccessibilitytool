@@ -1043,7 +1043,7 @@ def fields_of(b) -> list[tuple]:
     return []
 
 
-def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=None) -> dict:
+def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=None, lined=None) -> dict:
     """{page: markdown with $...$ formulas}, in the same reading order the page check uses, plus the one-line
     display equations ($$...$$) when the PDF is given. With the PDF, each character's font and place on the page
     are used too (pdfa11y/math_page.py). notes, when given, is filled with
@@ -1053,12 +1053,14 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
     picture_reader, when given, is asked to read the held formulas that stand whole on one text line from their
     pictures: called with [{"key": (page, n), "page", "rect", "stream", "start", "end", "why"}], it returns
     {key: LaTeX} for the ones it read and checked against the page; those are no longer held, and are listed in
-    notes["pictures"]."""
+    notes["pictures"].
+    lined: the document's math_layout.Review, when there is one: the text was lined up with the page for it already,
+    and that line-up is used here too (its page map stays open for the layout check)."""
     pm = None
     if src and os.path.exists(src) and os.environ.get("MATH_RULES_FONTS", "1").strip() not in ("0", "off", "no"):
         from .math_page import PageMap
         try:
-            pm = PageMap(src)
+            pm = lined.pm if lined is not None else PageMap(src)
         except Exception:                # noqa: BLE001  without the page, the text alone is read as before
             pm = None
     todo, wanted = [], []
@@ -1068,14 +1070,18 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
         if not fields:
             continue
         sts = [Stream(h) for _, h in fields]
-        gls = pm.glyphs(b, sts) if pm else [None] * len(sts)
+        if pm and lined is not None:
+            gls = lined.block_glyphs(b, [k for k, _ in fields], sts)
+        else:
+            gls = pm.glyphs(b, sts) if pm else [None] * len(sts)
         if pm:
             known += sum(1 for gl in gls for g in gl if g is not None)
             total += sum(len(gl) for gl in gls)
         todo.append((getattr(b, "page", 0) or 0, bi, [k for k, _ in fields], sts, gls))
     if pm and known < 0.9 * total:
         # the text doesn't line up with the page (an unusual PDF): read from the text alone, as before
-        pm.close()
+        if lined is None:
+            pm.close()
         pm = None
         todo = [(page, bi, keys, sts, [None] * len(sts)) for page, bi, keys, sts, _ in todo]
     math_fonts = pm is not None and sum(1 for *_, gls in todo for gl in gls for g in gl or ()
@@ -1124,7 +1130,7 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
                         wanted.append({"key": k, "page": at[0], "rect": at[1], "stream": st,
                                        "bars": bar_count(pm, at[0], at[1]),
                                        "start": a, "end": e, "why": why})
-    if pm:
+    if pm and lined is None:
         pm.close()
     if wanted:
         by_key = {it["key"]: it for it in wanted}

@@ -99,6 +99,9 @@ def review_changes(before: dict, after: dict) -> list:
     kta, ktb = set(before.get("math_keep_text") or []), set(after.get("math_keep_text") or [])
     for fid in sorted(kta ^ ktb):
         out.append(f"Formula {fid}: left as styled text" if fid in ktb else f"Formula {fid}: used as math again")
+    oa, ob = set(before.get("math_layout_ok") or []), set(after.get("math_layout_ok") or [])
+    for fid in sorted(oa ^ ob):
+        out.append(f"Formula {fid}: used as math as it was read" if fid in ob else f"Formula {fid}: back to as printed")
     ca, cb = set(before.get("math_checked") or []), set(after.get("math_checked") or [])
     for fid in sorted(ca ^ cb):
         out.append(f"Formula {fid}: approved" if fid in cb else f"Formula {fid}: approval withdrawn")
@@ -179,6 +182,8 @@ def inputs_hash(review: dict) -> str:
         content["math_edits"] = dict(sorted(review["math_edits"].items()))
     if review.get("math_keep_text"):
         content["math_keep_text"] = sorted(review["math_keep_text"])
+    if review.get("math_layout_ok"):
+        content["math_layout_ok"] = sorted(review["math_layout_ok"])
     if review.get("field_labels"):
         content["field_labels"] = dict(sorted(review["field_labels"].items()))
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
@@ -233,10 +238,13 @@ def write_math_sidecar(job_id, job, review: dict, rdir: str):
     """For a rebuild: the previous run's math reading plus the reviewer's LaTeX edits, so the math-reading
     program doesn't run again."""
     prev = load_math(job)
-    if not prev.get("pages"):
+    # an earlier reading of any kind: Marker's pages, the article's arXiv LaTeX, or the tool's own rules and
+    # models (which keep no pages: their formulas are read again from the document, and the choices still apply)
+    if not (prev.get("pages") or (prev.get("arxiv") or {}).get("pages") or prev.get("counts")):
         return None
     prev["edits"] = dict(review.get("math_edits") or {})
     prev["keep_text"] = sorted(review.get("math_keep_text") or [])
+    prev["layout_ok"] = sorted(review.get("math_layout_ok") or [])
     p = os.path.join(rdir, "reviewed.math.json")
     with open(p, "w") as f:
         json.dump(prev, f, ensure_ascii=False)

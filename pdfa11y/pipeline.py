@@ -409,6 +409,25 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         readings.append(("marker", "", {int(k): v for k, v in info["pages"].items()}))
     if src:
         readings += [(name, prefix, None) for name, prefix in formula_model.readers()]
+    # the layout check (math_layout): each text is lined up with the page once, before any formula is placed
+    layout = None
+    from . import math_layout
+    if src and os.path.exists(src) and math_layout.enabled():
+        try:
+            layout = math_layout.Review(doc, src)
+        except Exception:                          # noqa: BLE001  without the page, formulas are checked as before
+            layout = None
+    layout_ok = info.get("layout_ok") or []
+    try:
+        total = _place(doc, info, src, workdir, readings, layout, layout_ok)
+    finally:
+        if layout is not None:
+            layout.close()
+    return total
+
+
+def _place(doc, info, src, workdir, readings, layout, layout_ok) -> dict:
+    from . import formula_model, math_reader, math_rules
     total, by, hold, where, pictured, own_lines = None, {}, {}, {}, set(), set()
     for n, (name, prefix, pages_md) in enumerate(readings):
         if pages_md is None:                       # read now, from the document as the readings before left it
@@ -422,7 +441,7 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
                         except Exception as e:     # noqa: BLE001  a model failure leaves them as styled text
                             info.setdefault("model_errors", []).append(str(e)[:300])
                             return {}
-                pages_md = math_rules.read(doc, src, notes, reader)
+                pages_md = math_rules.read(doc, src, notes, reader, lined=layout)
                 pictured = {f"{prefix}{p}.{k}" for p, k in notes.get("pictures", [])}
                 own_lines = {f"{prefix}{p}.{k}" for p, k in notes.get("lines", [])}
                 hold = {f"{prefix}{p}.{k}": math_rules.HOLD_WHY[w] for (p, k), w in notes.get("holds", {}).items()}
@@ -436,9 +455,9 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
             readings[n] = (name, prefix, pages_md)
         c = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix, more=n > 0,
                               hold=hold if name == "rules" else None, where=where if name == "rules" else None,
-                              lines=own_lines if name == "rules" else ())
+                              lines=own_lines if name == "rules" else (), layout=layout, layout_ok=layout_ok)
         c["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix,
-                                                 by_content=name == "arxiv")
+                                                 by_content=name == "arxiv", layout=layout, layout_ok=layout_ok)
         by[name] = {"inline_used": c["used"] + by.get(name, {}).get("inline_used", 0),
                     "display_used": c["display"]["used"]}
         if name == "rules" and pictured:
@@ -449,9 +468,9 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         if total is None:
             total = c
         else:
-            for k in ("used", "kept_as_text", "held"):
+            for k in ("used", "kept_as_text", "held", "layout"):
                 total[k] = total.get(k, 0) + c.get(k, 0)
-            for k in ("used", "kept_as_text", "unnumbered"):
+            for k in ("used", "kept_as_text", "unnumbered", "layout"):
                 total["display"][k] = total["display"].get(k, 0) + c["display"].get(k, 0)
     if len(readings) > 1:
         # a formula the first reading couldn't place but the second did is not a miss: only the last reading's
@@ -459,8 +478,23 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         last = readings[-1][1]
         # the free models read only display equations: inline misses are the last reading before them
         last_inline = next((r[1] for r in reversed(readings) if r[1] not in formula_model.PREFIXES), last)
+        # (and a display equation an earlier reading got right by its characters but not by its layout, when no
+        # later reading took it: it is still a picture, and a person can look at it)
+        still = {getattr(b, "math_off_place", None) for b in doc.blocks if not getattr(b, "math", None)} - {None}
+        # ... and a formula in a text that an earlier reading had right by its characters but not by its layout,
+        # when no later reading read those characters: it is still as printed, and listed for a person to judge
+        turn = {r[1]: k for k, r in enumerate(readings)}
+        squeeze = lambda t: "".join((t or "").split())
+        taken = {(turn.get(_reading_of(f.get("id")), 0), f.get("page"), squeeze(f.get("orig_text")))
+                 for f in doc.math.values()}
+        for u in doc.math_unmatched:
+            if u.get("layout") and not u.get("display"):
+                mine = turn.get(_reading_of(u["id"]), 0)
+                if not any(k > mine and pg == u.get("page") and t == squeeze(u.get("orig_text")) for k, pg, t in taken):
+                    still.add(u["id"])
         keep = [u for u in doc.math_unmatched if u.get("kept")
-                or _reading_of(u["id"]) == (last if u.get("display") else last_inline)]
+                or _reading_of(u["id"]) == (last if u.get("display") else last_inline)
+                or (u.get("layout") and u["id"] in still)]
         total["not_matched"] = sum(1 for u in keep if not u.get("kept") and not u.get("display")
                                    and not u.get("held"))
         total["display"]["not_matched"] = sum(1 for u in keep if not u.get("kept") and u.get("display")
@@ -488,7 +522,8 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
     # "fingerprint" first: the web app reads it from the top of the file when a document is deleted
     info = {"fingerprint": prev.get("fingerprint", ""),
             "engine": prev.get("engine", "marker"), "pages": prev.get("pages") or {}, "edits": prev.get("edits") or {},
-            "keep_text": prev.get("keep_text") or [], "log": prev.get("log") or [], "arxiv": prev.get("arxiv"),
+            "keep_text": prev.get("keep_text") or [], "layout_ok": prev.get("layout_ok") or [],
+            "log": prev.get("log") or [], "arxiv": prev.get("arxiv"),
             "arxiv_log": prev.get("arxiv_log") or []}
     ran_now = False
     if not info["pages"] and not (info["arxiv"] or {}).get("pages"):
