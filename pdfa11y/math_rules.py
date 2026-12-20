@@ -437,8 +437,8 @@ def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False
                     return None, "bar"
                 top = latex(st, min(over), max(over) + 1, gl, bold_names, drop=_shared(st, over))
                 bot = latex(st, min(under), max(under) + 1, gl, bold_names, drop=_shared(st, under))
-                if not top or not bot:
-                    return None, "bar"
+                if not top or not bot or top.startswith("{}") or bot.startswith("{}"):
+                    return None, "bar"           # (an index with nothing to stand on: the text has its levels wrong)
                 at = _script_level(st, gl, on, cov, over, under, y, main)
                 if at is False:
                     return None, "bar"
@@ -727,8 +727,9 @@ def _display_html(page, rect) -> str | None:
             if over > 0.5 * min(a[1] - a[0], b[1] - b[0]) and abs(a[2] - b[2]) > 0.3 * main:
                 # a raised mark over a lowered index (J′ over α) is two scripts of one letter; anything else
                 # stacked (1 over 2, a fraction whose bar isn't drawn) is a layout the rules can't read
+                # (both raised, or both lowered: a small fraction inside an index)
                 small = a[3] < 0.85 * main and b[3] < 0.85 * main
-                if not small or (a[4].isdigit() and b[4].isdigit()):
+                if not small or (a[4].isdigit() and b[4].isdigit()) or (a[2] - y) * (b[2] - y) > 0:
                     return None
     for m in marks:                                       # an accent goes just before the letter under it
         mid = (m[0] + m[1]) / 2
