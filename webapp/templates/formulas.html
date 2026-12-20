@@ -3,8 +3,8 @@
 {% macro see_page(p) -%}
 <a href="/jobs/{{ job.id }}/source-page/{{ p }}.png" target="_blank" rel="noopener">See page {{ p }} as printed<span class="visually-hidden"> (opens in a new tab)</span></a>
 {%- endmacro %}
-{% macro edit_box(i, latex) -%}
-<details class="formula-edit">
+{% macro edit_box(i, latex, opened=false) -%}
+<details class="formula-edit"{% if opened %} open{% endif %}>
   <summary>Edit<span class="visually-hidden"> the LaTeX of this formula</span></summary>
   <p class="hint">For people who know LaTeX. The formula is used only if your LaTeX matches the printed characters.</p>
   <label for="latex_{{ i }}">LaTeX</label>
@@ -27,11 +27,12 @@
   <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="math:{{ i }}">Use as Math Again</button></div>
   {% else %}
   {% if f.pending_edit %}<p class="formula-note">Your edit is saved. It changes the document when you rebuild it.</p>{% endif %}
+  {% if f.suggested %}<p class="formula-note">Suggested from an earlier review: a reviewer corrected this same formula, with the same words around it, in another upload. Their LaTeX is in the Edit box. Check it against the page, then choose <strong>Save Edit</strong> to use it{% if flagged %}, or <strong>Approve</strong> to keep what the tool read{% endif %}.</p>{% endif %}
   <div class="actions-inline">
     {% if flagged %}<button type="submit" class="button" name="do" value="right:{{ i }}">Approve</button>{% endif %}
     <button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Text</button>
   </div>
-  {{ edit_box(i, f.edit_latex) }}
+  {{ edit_box(i, f.edit_latex, f.suggested) }}
   {% endif %}
 </fieldset>
 {%- endmacro %}
@@ -75,7 +76,8 @@
     <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="math:{{ i }}">Use as Math Again</button></div>
     {% else %}
     {% if u.pending_edit %}<p class="formula-note">Your edit is saved. It changes the document when you rebuild it.</p>{% endif %}
-    {{ edit_box(i, u.edit_latex) }}
+    {% if u.suggested %}<p class="formula-note">Suggested from an earlier review: a reviewer corrected this same formula, with the same words around it, in another upload. Their LaTeX is in the Edit box. Check it against the page, then choose <strong>Save Edit</strong> to use it.</p>{% endif %}
+    {{ edit_box(i, u.edit_latex, u.suggested) }}
     {% endif %}
   </fieldset>
   {% endfor %}

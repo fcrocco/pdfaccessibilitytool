@@ -85,7 +85,38 @@ def crops(src: str, blocks: list, folder: str) -> list[dict]:
     return out
 
 
+# the PDF fingerprint (math_reader.fingerprint) whose saved entry holds this model's earlier readings ("" = none)
+CACHE_KEY = ""
+
+
+def _picture_key(name: str, png: str) -> str:
+    """The same model (by its folder's name) reading the same picture gives the same LaTeX."""
+    import hashlib
+    env_name = dict((n, e) for n, _, e in READERS)[name]
+    model = os.path.basename(os.environ.get(env_name, "").strip().rstrip("/"))
+    with open(png, "rb") as f:
+        return f"{name}|{model}|" + hashlib.sha256(f.read()).hexdigest()
+
+
 def run_model(name: str, items: list[dict], log: list) -> dict:
+    """LaTeX for each picture from one model. Pictures read before for the same PDF (an upload of the same file,
+    or a rebuild after review) are taken from its saved entry; only the rest go to the model."""
+    from . import math_reader
+    saved = (math_reader.cache_get(CACHE_KEY, any_entry=True) or {}).get("models") or {} if CACHE_KEY else {}
+    keys = {it["id"]: _picture_key(name, it["png"]) for it in items} if CACHE_KEY else {}
+    known = {it["id"]: saved[keys[it["id"]]] for it in items if keys.get(it["id"]) in saved}
+    todo = [it for it in items if it["id"] not in known]
+    got = _run_model(name, todo, log) if todo else {}
+    if not todo:
+        log.append({"program": f"free model: {name}", "formulas": 0, "seconds": 0})
+    log[-1]["reused"] = len(known)
+    if CACHE_KEY and todo:
+        new = {keys[it["id"]]: got.get(it["id"], "") for it in todo}
+        math_reader.cache_update(CACHE_KEY, models={**saved, **new})
+    return {**known, **got}
+
+
+def _run_model(name: str, items: list[dict], log: list) -> dict:
     """LaTeX for each picture from one model, in its own Python (tools/read_formulas.py)."""
     env_name = dict((n, e) for n, _, e in READERS)[name]
     python = (os.environ.get(f"MATH_MODEL_PYTHON_{name.upper()}", "").strip()

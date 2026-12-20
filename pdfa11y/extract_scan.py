@@ -14,6 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import pymupdf
+import functools
 import pytesseract
 from PIL import Image, ImageOps, ImageFilter
 
@@ -26,6 +27,28 @@ os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 TERMINAL = tuple('.!?:;"”’)')
 
+
+
+@functools.lru_cache(maxsize=1)
+def _tess_version() -> str:
+    try:
+        return str(pytesseract.get_tesseract_version())
+    except Exception:                                     # noqa: BLE001
+        return ""
+
+
+def _tess_data(img, lang="eng", config="", output_type=None):
+    """Tesseract's words on a picture (saved for the same PDF: scan_cache)."""
+    from . import scan_cache
+    return scan_cache.memo("tesseract-data", img, [lang, config, _tess_version()],
+                           lambda: pytesseract.image_to_data(img, lang=lang, config=config,
+                                                             output_type=pytesseract.Output.DICT))
+
+
+def _tess_string(img, lang="eng", config=""):
+    from . import scan_cache
+    return scan_cache.memo("tesseract-string", img, [lang, config, _tess_version()],
+                           lambda: pytesseract.image_to_string(img, lang=lang, config=config))
 
 def page_image(doc, i) -> Image.Image:
     page = doc[i]
@@ -213,7 +236,7 @@ def refine_gutter(img: Image.Image, g: int) -> int:
     """Move the split to the widest gap between OCR'd words near the centre, so a page whose text is short
     (the end of a chapter) is not clipped by a split found in its blank lower half."""
     small = ImageOps.autocontrast(img.resize((img.width // 2, img.height // 2)), cutoff=1)
-    d = pytesseract.image_to_data(small, config="--psm 3 --oem 1", output_type=pytesseract.Output.DICT)
+    d = _tess_data(small, config="--psm 3 --oem 1", output_type=pytesseract.Output.DICT)
     w = small.width
     cover = np.zeros(w, dtype=bool)
     for k in range(len(d["text"])):
@@ -251,7 +274,7 @@ def _ocr_half(args):
     lang = args[3] if len(args) > 3 else "eng"
     img = Image.open(io.BytesIO(png))
     img = _prep(img)
-    d = pytesseract.image_to_data(img, lang=lang, config="--psm 4 --oem 1",
+    d = _tess_data(img, lang=lang, config="--psm 4 --oem 1",
                                   output_type=pytesseract.Output.DICT)
     lines = {}
     for k in range(len(d["text"])):
@@ -320,7 +343,7 @@ def _word_score(img):
     """Share of OCR tokens that are dictionary words (cheap orientation test on a reduced image)."""
     from .audit import _SPELL
     small = ImageOps.autocontrast(img.resize((img.width // 2, img.height // 2)), cutoff=1)
-    words = re.findall(r"[A-Za-z]{3,}", pytesseract.image_to_string(small, config="--psm 3 --oem 1"))
+    words = re.findall(r"[A-Za-z]{3,}", _tess_string(small, config="--psm 3 --oem 1"))
     return (sum(1 for w in words if w.lower() in _SPELL) / len(words)) if len(words) >= 20 else 0.0, len(words)
 
 
@@ -687,7 +710,7 @@ def _second_reading(crop, boxes):
         return ("number", "1", 100)                         # one unbroken upright stroke: the figure one
     big = cell.resize((cell.width * 3, cell.height * 3))
     big = ImageOps.expand(big, border=20, fill=255)
-    d = pytesseract.image_to_data(big, config="--psm 7 --oem 1 -c tessedit_char_whitelist=0123456789",
+    d = _tess_data(big, config="--psm 7 --oem 1 -c tessedit_char_whitelist=0123456789",
                                   output_type=pytesseract.Output.DICT)
     got = [(t.strip(), float(c)) for t, c in zip(d["text"], d["conf"]) if t.strip()]
     if len(got) != 1:
@@ -860,6 +883,8 @@ def _place_table(lines, tb, s, img, other=None, other_scale=1, number=1):
 
 
 def build_document(path: str, source_name: str) -> Document:
+    from . import scan_cache
+    scan_cache.start(path)                                # the same PDF read before: its OCR is reused
     pages, spreads, npages = ocr_document(path)
     CORRECTIONS.clear(); DISPOSITIONS.clear()
     nmodel = _place_model_pictures(list(getattr(ocr_document, "halves", {}).keys()), pages)
