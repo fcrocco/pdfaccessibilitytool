@@ -9,6 +9,20 @@ os.environ["MATH_ARXIV"] = "0"
 # formulas rebuilt from the page's own letters (pdfa11y/math_rules.py) are on in the tool; tests turn them on themselves
 os.environ["MATH_RULES"] = "0"
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _forget_remembered_fixes():
+    """Each test starts without reviewers' remembered fixes (the same test picture is approved in many tests)."""
+    yield
+    for d in {os.environ.get("DATA_DIR", "")} - {""}:
+        try:
+            os.remove(os.path.join(d, "remembered_fixes.json"))
+        except OSError:
+            pass
+    os.environ.pop("REMEMBERED_FIXES", None)
+
 
 def make_pdf(path, scanned=False):
     """A small born-digital test PDF: a title, two headings, paragraphs, a link and one image."""
