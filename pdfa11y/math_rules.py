@@ -47,6 +47,10 @@ FONT_STYLES = (("mathbb", r"MSBM|BBM|BBOLD|DSROM|txsyb|ntxsyb|pxsyb"),
                ("boldsymbol", r"CMMIB|LMMathItalic\d*-Bold|NewTXBMI|ntxbmi|MT2BMI|rtxbmi"))
 
 
+EQ_SIGNS = set("=<>≤≥≠≈≡∼≃≅≲≳≪≫∝→←↦⇒⇔∈∉⊂⊆⊃⊇")
+BIG_SIGNS = set("∑∏∐∫∬∭∮⋃⋂⋁⋀⨁⨂⨆")
+
+
 def font_style(g) -> str | None:
     """The LaTeX style command for an ordinary letter printed in a math font of a special alphabet."""
     if g is None or not (g.ch.isascii() and g.ch.isalpha()):
@@ -276,7 +280,7 @@ def latex(st: Stream, a: int, b: int, gl=None, bold_names: bool = False, atoms: 
     """The run's characters as LaTeX, with raised and lowered characters as ^{...} and _{...}. gl: the page's
     glyphs, where known: a capital in a script, blackboard, or fraktur font is written in that alphabet.
     bold_names: a bold letter standing alone is a vector or matrix name (the paragraph itself isn't bold).
-    atoms: {start: (end, LaTeX)} for pieces already written (structure: a root, a bar, a fraction).
+    atoms: {start: (end, LaTeX[, levels])} for pieces already written (structure: a root, a bar, a fraction).
     drop: how many outer raised/lowered levels to leave out (the inside of such a piece)."""
     items = []                          # (latex token, levels, upright name so far)
     accent = None
@@ -289,7 +293,7 @@ def latex(st: Stream, a: int, b: int, gl=None, bold_names: bool = False, atoms: 
         if i < skip_to:
             continue
         if atoms and i in atoms:
-            skip_to, tok = atoms[i]
+            skip_to, tok, *at = atoms[i]
             lv = list(st.level[i])
             for k in range(i, skip_to):                      # the piece sits at the level its characters share
                 kl = st.level[k]
@@ -297,6 +301,8 @@ def latex(st: Stream, a: int, b: int, gl=None, bold_names: bool = False, atoms: 
                 while m < len(lv) and m < len(kl) and lv[m] == kl[m]:
                     m += 1
                 lv = lv[:m]
+            if at:                                           # or at the level its place on the page shows
+                lv = list(at[0])
             if accent:
                 tok, accent = "\\%s{%s}" % (accent, tok), None
             items.append((tok, lv[drop:], False))
@@ -418,6 +424,13 @@ def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False
             if over and under and radical is None:
                 if any(max(over) < i < min(under) for i in chars) or max(over) > min(under):
                     return None, "bar"           # the page stores the denominator first, or mixes the two
+                # a character of the formula under or over the bar that wasn't taken as part of the fraction (a
+                # lowered index of the denominator, set deeper than the rest): the fraction isn't these two rows
+                if any(i not in cov and x0 - 0.5 <= (gl[i].x0 + gl[i].x1) / 2 <= x1 + 0.5
+                       and -main <= gl[i].oy - y <= 1.25 * main for i in on):
+                    return None, "bar"
+                if not (_level_rows(st, gl, over, main) and _level_rows(st, gl, under, main)):
+                    return None, "bar"
                 # a fraction's bar is as wide as its wider part
                 wide = max(max(gl[i].x1 for i in part) - min(gl[i].x0 for i in part) for part in (over, under))
                 if wide < 0.7 * (x1 - x0):
@@ -426,12 +439,15 @@ def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False
                 bot = latex(st, min(under), max(under) + 1, gl, bold_names, drop=_shared(st, under))
                 if not top or not bot:
                     return None, "bar"
-                pieces.append((lo, hi, "\\frac{%s}{%s}" % (top, bot)))
+                at = _script_level(st, gl, on, cov, over, under, y, main)
+                if at is False:
+                    return None, "bar"
+                pieces.append((lo, hi, "\\frac{%s}{%s}" % (top, bot)) + ((at,) if at is not None else ()))
                 continue
             if over and under:
                 return None, "bar"
             inside = latex(st, lo, hi, gl, bold_names, drop=_shared(st, cov))
-            if not inside:
+            if not inside or not _level_rows(st, gl, cov, main):
                 return None, "bar"
             if _other_part(pm.page(page), mine, x0, x1, y, main, above=bool(under)):
                 return None, "bar"               # the other half of a fraction, in another piece of the text
@@ -462,13 +478,90 @@ def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False
                         top - 0.3 * main <= cy <= bottom + 0.3 * main and \
                         min(g.y1, bottom) - max(g.y0, top) >= 0.5 * min(g.y1 - g.y0, bottom - top):
                     return None, "root" if g.ch in "√∛∜" else "ext"
+    # a character of the page among the formula's that the text doesn't hold (a sum sign left out of the text):
+    # the reading would say something else than the page shows
+    known = {id(gl[i]) for i in range(a, b) if gl[i] is not None}
+    for page in sorted({gl[i].page for i in idx}):
+        on = [gl[i] for i in idx if gl[i].page == page]
+        lines = {}
+        for g in on:
+            lines.setdefault(round(g.oy / (0.6 * main)), []).append(g)
+        boxes = [(min(q.x0 for q in row), min(q.y0 for q in row), max(q.x1 for q in row), max(q.y1 for q in row), row)
+                 for row in lines.values()]
+        for g in pm.page(page):
+            if id(g) in known or not (g.ch in BIG_SIGNS or g.size >= 1.2 * main) or ext_font(g.font):
+                continue
+            cx, cy = (g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2
+            for X0, Y0, X1, Y1, row in boxes:
+                if X0 < cx < X1 and Y0 - 0.3 * main < cy < Y1 + 0.3 * main:
+                    return None, "missing"
+    # limits with nothing to stand on ("l = 1" below and "m" above, after a fraction or a sign): their sum or
+    # product sign isn't in the text
+    atom_end = {p[1] for p in pieces}
+    inside = {i for p in pieces for i in range(p[0], p[1])}
+    seq = [i for i in chars if i not in inside]
+    k = 0
+    while k < len(seq):
+        i = seq[k]
+        prev = seq[k - 1] if k else None
+        base = list(st.level[prev]) if prev is not None and i not in atom_end else \
+            (list(st.level[i])[:-1] if st.level[i] else None)
+        if i in atom_end and prev is not None:
+            base = [] if base is None else base
+        lv = list(st.level[i])
+        if base is None or len(lv) <= len(base) or lv[:len(base)] != base:
+            k += 1
+            continue
+        j = k
+        while j < len(seq) and len(st.level[seq[j]]) > len(base) and list(st.level[seq[j]])[:len(base)] == base:
+            j += 1
+        group = seq[k:j]
+        kinds = {st.level[q][len(base)] for q in group}
+        bare = prev is None or i in atom_end or st.raw[prev] in "=+−-·×(,[<>≤≥"
+        if kinds == {"sub", "sup"} and bare and \
+                any(st.raw[q] in EQ_SIGNS for q in group if st.level[q][len(base)] == "sub"):
+            return None, "missing"
+        k = j
     if not pieces:
         return ({}, None) if not why else (None, why)
     pieces.sort()
-    for (a1, b1, _), (a2, b2, _) in zip(pieces, pieces[1:]):
-        if a2 < b1:
+    for p1, p2 in zip(pieces, pieces[1:]):
+        if p2[0] < p1[1]:
             return None, "bar"                   # one line inside another (a fraction under a root): not read
-    return {lo: (hi, t) for lo, hi, t in pieces}, None
+    return {p[0]: p[1:] for p in pieces}, None
+
+
+def _level_rows(st: Stream, gl: list, part: list, main: float) -> bool:
+    """The characters of one part of a fraction (or under one bar) that stand at different heights on the page are
+    at different levels in the text too. When they aren't, the text lost a raised or lowered index there."""
+    seq = [i for i in part if st.raw[i] not in ACCENT_CMD and st.raw[i] not in "′″‴'∗*†‡°"]   # (set high as drawn)
+    for i, j in zip(seq, seq[1:]):
+        if abs(gl[i].oy - gl[j].oy) > 0.18 * main and st.level[i] == st.level[j]:
+            return False
+    return True
+
+
+def _script_level(st: Stream, gl: list, on: list, cov: list, over: list, under: list, y: float, main: float):
+    """A small fraction set as a raised index (e to the minus one half) whose denominator the text has back on the
+    line: the levels the fraction belongs at, from where its bar is drawn. None: where the text has it; False:
+    the page and the text disagree in a way the rules can't settle."""
+    if max(gl[i].size for i in cov) >= 0.85 * main:
+        return None
+    full = [gl[i] for i in on if gl[i].size >= 0.85 * main and abs(gl[i].oy - y) < 1.2 * main
+            and st.raw[i] not in ACCENT_CMD]
+    if not full:
+        return None
+    mid = (min(gl[i].x0 for i in cov) + max(gl[i].x1 for i in cov)) / 2
+    base = min(full, key=lambda g: abs((g.x0 + g.x1) / 2 - mid)).oy
+    rise = base - y
+    shared = list(st.level[cov[0]])[:_shared(st, cov)]
+    top = list(st.level[over[0]])[:_shared(st, over)]
+    bot = list(st.level[under[0]])[:_shared(st, under)]
+    if rise >= 0.45 * main and len(top) > len(shared) and top[len(shared)] == "sup":
+        return top[:len(shared) + 1] if len(bot) == len(shared) else False
+    if rise <= 0.05 * main and len(bot) > len(shared) and bot[len(shared)] == "sub":
+        return bot[:len(shared) + 1] if len(top) == len(shared) else False
+    return None
 
 
 def _other_part(glyphs: list, mine: set, x0: float, x1: float, y: float, main: float, above: bool) -> bool:
@@ -729,6 +822,8 @@ def own_lines(pm, st: Stream, gl: list, placed: list) -> list[dict]:
     for a, e, k, why in placed:
         for i in range(a, e):
             in_run[i] = k
+    sizes = sorted(g.size for g in gl if g is not None)
+    body = sizes[len(sizes) // 2] if sizes else 0
     for a, e, k, why in placed:
         if not why or why == "place" or k in seen:
             continue
@@ -771,6 +866,8 @@ def own_lines(pm, st: Stream, gl: list, placed: list) -> list[dict]:
         if any((ra < A or re_ > E0) for ra, re_, rk, _ in placed if rk in keys):
             continue
         gs = [gl[i] for i in range(A, E) if gl[i] is not None]
+        if not _whole_equation(pm, gs, body):
+            continue
         box = [min(g.x0 for g in gs), min(g.y0 for g in gs), max(g.x1 for g in gs), max(g.y1 for g in gs)]
         for x0, by0, x1, by1 in pm.bars(page, box[1] - 0.5 * main, box[3] + 0.5 * main):
             if x1 > box[0] and x0 < box[2]:
@@ -786,15 +883,17 @@ def own_lines(pm, st: Stream, gl: list, placed: list) -> list[dict]:
             continue                         # characters of another piece of text inside: not the whole equation
         cut = False
         for x0, by0, x1, by1 in pm.bars(page, box[1] - 0.5 * main, box[3] + 0.5 * main):
+            if x1 <= box[0] or x0 >= box[2]:
+                continue
             y = (by0 + by1) / 2
-            near = [g for g in others if x0 - 0.5 <= (g.x0 + g.x1) / 2 <= x1 + 0.5
-                    and -0.9 * main <= g.oy - y <= 1.3 * main] if x1 > box[0] and x0 < box[2] else []
-            if near:
-                # characters of another piece of text right over or under a line of the equation: half of a
-                # fraction, unless they are the neighbouring text line, which goes on past the line's ends
-                base = sorted(g.oy for g in near)[len(near) // 2]
-                if not any(abs(g.oy - base) < 0.2 * main and (x0 - 2 * main < g.x1 < x0 - 0.2
-                                                              or x1 + 0.2 < g.x0 < x1 + 2 * main) for g in others):
+            span = [g for g in gs if x0 - 0.5 <= (g.x0 + g.x1) / 2 <= x1 + 0.5]
+            for lo, hi in ((-0.9 * main, 0.1), (0.1, 1.3 * main)):
+                # characters of another piece of text right over (or under) a line of the equation, with none of
+                # the equation's own on that side: the other half of a fraction. (This was once let through when
+                # the other characters' line went on past the line's ends, as a neighbouring text line does: but
+                # so does the numerator of the next fraction of a row of them.)
+                if any(x0 - 0.5 <= (g.x0 + g.x1) / 2 <= x1 + 0.5 and lo < g.oy - y <= hi for g in others) and \
+                        not any(lo < g.oy - y <= hi for g in span):
                     cut = True
         if cut:
             continue
@@ -802,6 +901,73 @@ def own_lines(pm, st: Stream, gl: list, placed: list) -> list[dict]:
         out.append({"keys": keys, "start": A, "end": E, "page": page,
                     "rect": (box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2)})
     return out
+
+
+def _whole_equation(pm, gs: list, body: float) -> bool:
+    """The characters on lines of their own look like an equation by themselves, not a piece of something larger
+    that the paragraph's text holds in parts (a column of a matrix, the limits under a sum): they have a relation
+    sign at the text's size, and rows that stand one over another with no line between them (the lines of an
+    aligned equation) are each as wide as a line of an equation, not as a column."""
+    main = max(g.size for g in gs)
+    if not any(g.ch in EQ_SIGNS and g.size >= 0.85 * max(main, body) for g in gs):
+        return False
+    rows = _rows(gs, main)
+    page = gs[0].page
+    for (b1, r1), (b2, r2) in zip(rows, rows[1:]):
+        a0, a1 = min(g.x0 for g in r1), max(g.x1 for g in r1)
+        c0, c1 = min(g.x0 for g in r2), max(g.x1 for g in r2)
+        if a0 < c1 and c0 < a1 and \
+                not any(x0 < min(a1, c1) and x1 > max(a0, c0) for x0, y0, x1, y1 in pm.bars(page, b1 - main, b2)):
+            if min(a1 - a0, c1 - c0) < 6 * main:
+                return False
+    return True
+
+
+def _rows(gs: list, main: float) -> list:
+    """The glyphs at the formula's full size, as text rows from the top: [baseline, glyphs]."""
+    rows: list = []
+    for g in sorted((g for g in gs if g.size >= 0.85 * main and not ext_font(g.font)
+                     and g.ch not in ACCENT_CMD), key=lambda g: g.oy):
+        if rows and abs(rows[-1][0] - g.oy) < 0.5 * main:
+            rows[-1][1].append(g)
+        else:
+            rows.append([g.oy, [g]])
+    return rows
+
+
+def bar_count(pm, page: int, rect) -> int:
+    """How many lines are drawn inside a formula's picture (a line drawn in pieces, or twice, counts once): a
+    reading of the picture must show as many fractions, roots, overlines, and underlines."""
+    X0, Y0, X1, Y1 = rect
+    seen: list = []
+    for x0, y0, x1, y1 in sorted(pm.bars(page, Y0, Y1), key=lambda d: ((d[1] + d[3]) / 2, d[0])):
+        if min(x1, X1) - max(x0, X0) < 0.5 * (x1 - x0):
+            continue
+        y = (y0 + y1) / 2
+        if seen and abs(seen[-1][0] - y) < 0.8 and x0 <= seen[-1][2] + 1:
+            seen[-1][2] = max(seen[-1][2], x1)
+        else:
+            seen.append([y, x0, x1])
+    return len(seen)
+
+
+def _column(pm, gs: list, box) -> bool:
+    """Characters set one above another with no line between and no bracket around the pair: a column of a matrix
+    or of an aligned group, a piece of something larger. (A binomial has its two tall brackets.)"""
+    main = max(g.size for g in gs)
+    rows = _rows(gs, main)
+    page = gs[0].page
+    for (b1, r1), (b2, r2) in zip(rows, rows[1:]):
+        a0, a1 = min(g.x0 for g in r1), max(g.x1 for g in r1)
+        c0, c1 = min(g.x0 for g in r2), max(g.x1 for g in r2)
+        if a0 < c1 and c0 < a1 and \
+                not any(x0 < min(a1, c1) and x1 > max(a0, c0) for x0, y0, x1, y1 in pm.bars(page, b1 - main, b2)):
+            lo, hi = min(a0, c0), max(a1, c1)
+            tall = [g for g in pm.special(page) if g.y0 < b1 and g.y1 > b2 - 0.5 * main]
+            if not (any(lo - 1.5 * main <= g.x1 <= lo + 1 for g in tall)
+                    and any(hi - 1 <= g.x0 <= hi + 1.5 * main for g in tall)):
+                return True
+    return False
 
 
 def picture_rect(pm, st: Stream, gl: list, a: int, b: int):
@@ -844,6 +1010,8 @@ def picture_rect(pm, st: Stream, gl: list, a: int, b: int):
            for g in pm.page(page) if id(g) not in mine and not g.ch.isspace() and not ext_font(g.font)
            and g.ch not in "√∛∜"):
         return None                          # other characters stand inside the picture: it isn't this formula alone
+    if _column(pm, gs, box):
+        return None
     return page, (box[0] - 1.5, box[1] - 1.5, box[2] + 1.5, box[3] + 1.5)
 
 
@@ -854,7 +1022,8 @@ HOLD_WHY = {"root": "it has a root sign, which the characters alone can't place"
             "bar": "it has a line drawn over, under, or between its characters (a root, an overline, or a fraction)",
             "stacked": "it has characters set one above another",
             "ext": "it has a large sign or a wide accent that the text stores as a stray letter",
-            "place": "its place on the page couldn't be found, so its drawn parts can't be checked"}
+            "place": "its place on the page couldn't be found, so its drawn parts can't be checked",
+            "missing": "the page shows a sign among its characters that the text doesn't hold"}
 
 
 def fields_of(b) -> list[tuple]:
@@ -942,6 +1111,7 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
                 taken = set()
                 for at in own_lines(pm, st, gl, placed):
                     wanted.append({"key": at["keys"][0], "group": at["keys"], "page": at["page"], "rect": at["rect"],
+                                   "bars": bar_count(pm, at["page"], at["rect"]),
                                    "stream": st, "start": at["start"], "end": at["end"], "why": "lines",
                                    "at": (bi, key)})
                     taken.update(at["keys"])
@@ -949,6 +1119,7 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
                     at = picture_rect(pm, st, gl, a, e) if why in PICTURE_WHY and k not in taken else None
                     if at:
                         wanted.append({"key": k, "page": at[0], "rect": at[1], "stream": st,
+                                       "bars": bar_count(pm, at[0], at[1]),
                                        "start": a, "end": e, "why": why})
     if pm:
         pm.close()

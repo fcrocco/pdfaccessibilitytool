@@ -264,3 +264,35 @@ def test_equation_on_its_own_line_inside_a_paragraph_is_read_whole(tmp_path, mon
     d, c = answer("s = \\frac{a+b}{d}+1")
     assert c["held"] >= 1 and not any("frac" in f["latex"] for f in d.math.values())
     assert "<em>a + b</em>" in d.blocks[0].html
+
+
+def test_a_picture_reading_must_agree_with_the_lines_drawn_in_the_picture():
+    from pdfa11y.formula_model import _sound
+    assert _sound({"bars": 1}, r"\frac{a}{b}")
+    assert not _sound({"bars": 1}, r"\frac{2(S_{t}-R_{t})}{}")          # half a fraction was in the picture
+    assert not _sound({"bars": 0}, r"\frac{\dot{b}_{91}}{0}")           # a column of a matrix has no bar
+    assert _sound({"bars": 0}, r"\binom{n}{k}")
+    assert _sound({"bars": 2}, r"\bar{x}+\frac{a}{b}")                  # a bar accent may be a drawn line
+    assert not _sound({"bars": 2}, r"\frac{a}{b}")
+
+
+def _g(ch, x, y, size=10, font="CMMI10"):
+    from types import SimpleNamespace
+    return SimpleNamespace(ch=ch, x0=x, x1=x + 0.5 * size, y0=y - 0.7 * size, y1=y + 0.2 * size, oy=y, size=size,
+                           font=font, page=1)
+
+
+def test_only_whole_equations_on_their_own_lines_go_to_the_model():
+    from types import SimpleNamespace
+    from pdfa11y import math_rules
+    pm = SimpleNamespace(bars=lambda page, y0, y1: [], special=lambda page: [])
+    row = [_g(c, 100 + 6 * k, 200) for k, c in enumerate("Q=a+b+c+d+e+f")]
+    assert math_rules._whole_equation(pm, row, 10)
+    assert not math_rules._whole_equation(pm, [_g(c, 100 + 6 * k, 200) for k, c in enumerate("a+b")], 10)
+    # a column of a matrix: short rows one over another, no line between
+    column = [_g("λ", 100, 200), _g("=", 106, 200), _g("0", 100, 215), _g("0", 100, 230)]
+    assert not math_rules._whole_equation(pm, column, 10)
+    assert math_rules._column(pm, column, None)
+    # the same two rows with a fraction's bar between them are no column
+    barred = SimpleNamespace(bars=lambda page, y0, y1: [(98, 205, 112, 205.4)], special=lambda page: [])
+    assert not math_rules._column(barred, column[:3], None)

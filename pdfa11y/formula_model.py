@@ -275,6 +275,22 @@ def _fits(st, latex: str, mathml: str, a: int, b: int) -> bool:
     return False
 
 
+BAR_RE = re.compile(r"\\(?:[dtc]?frac|overline|underline|sqrt|over(?![a-zA-Z]))")
+EMPTY_RE = re.compile(r"(?:\\[a-zA-Z]+|\})\s*\{\s*\}")
+
+
+def _sound(it: dict, latex: str) -> bool:
+    """A reading of a picture that the page's characters can't contradict but its drawn lines can: no fraction,
+    root, or bar with an empty part (the picture showed half of something), and as many fractions, roots,
+    overlines, and underlines as lines are drawn in the picture (a short bar accent may be drawn as a line)."""
+    if EMPTY_RE.search(latex):
+        return False
+    if "bars" not in it:
+        return True
+    n = len(BAR_RE.findall(latex))
+    return it["bars"] in (n, n + len(re.findall(r"\\bar(?![a-zA-Z])", latex)))
+
+
 def _printed(it: dict) -> str:
     st = it["stream"]
     return "".join(st.raw[i] for i in range(it["start"], it["end"]) if i == it["start"] or st.tok[i] != st.tok[i - 1])
@@ -320,10 +336,11 @@ def read_inline(src: str, items: list[dict], log: list, workdir: str | None = No
             # an equation on lines of its own: checked like a display equation (the same marks, the same number
             # of times; the text can't say where each sits in the layout)
             if mr.display_matches(t, c["mathml"], _printed(it)) and STRUCTURE_RE.search(c["mathml"]):
-                out[it["key"]] = t
+                if _sound(it, t):
+                    out[it["key"]] = t
                 continue
         elif _fits(it["stream"], t, c["mathml"], it["start"], it["end"]):
-            if STRUCTURE_RE.search(c["mathml"]):
+            if STRUCTURE_RE.search(c["mathml"]) and _sound(it, t):
                 out[it["key"]] = t
             continue
         shown = "".join(mr.mathml_chars(c["mathml"])[0][0])
@@ -334,7 +351,7 @@ def read_inline(src: str, items: list[dict], log: list, workdir: str | None = No
     for k, cand in tries:
         it = items[k]
         c = cconv.get(cand) or {}
-        if it["key"] in out or "mathml" not in c or not STRUCTURE_RE.search(c["mathml"]):
+        if it["key"] in out or "mathml" not in c or not STRUCTURE_RE.search(c["mathml"]) or not _sound(it, cand):
             continue
         if (mr.display_matches(cand, c["mathml"], _printed(it)) if it.get("group")
                 else _fits(it["stream"], cand, c["mathml"], it["start"], it["end"])):
