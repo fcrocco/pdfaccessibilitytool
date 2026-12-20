@@ -3805,6 +3805,23 @@ def _label_value_groups(blocks):
     return out
 
 
+def _ink(L):
+    """Where a line's ink is. A big sign or a tall bracket of a math extension font (∑, a brace two rows high)
+    hangs below its baseline, while the PDF's box for it may be one text line high and sit above: a line holding
+    only such a piece is then taken from its baseline down, so it counts with the row it is drawn in, not with
+    the equation above."""
+    from .math_page import ext_font
+    text = L["text"].strip()
+    sp = [s for s in L["spans"] if s["text"].strip()]
+    if not sp or len(text) > 2 or any(ch in "\u02c6\u02dc" or ch.isalnum() for ch in text) \
+            or "origin" not in sp[0] or not all(ext_font(s.get("font", "")) for s in sp):
+        return L["bbox"]
+    b, oy = L["bbox"], sp[0]["origin"][1]
+    if b.height > 1.3 * sp[0].get("size", b.height):
+        return b                                 # (a box as tall as the piece itself already holds its ink)
+    return pymupdf.Rect(b.x0, oy - 1, b.x1, oy - 1 + b.height)
+
+
 def _one_column_bands(lines, nums, body):
     """Display equations on a one-column page (math papers): the math lines are set in from the left margin
     (centred), prose and lead-in lines ("By definition,", "where") start at the margin or a paragraph indent.
@@ -3867,14 +3884,14 @@ def _one_column_bands(lines, nums, body):
     for L in sorted(cand, key=lambda L: L.get("seq", 0)):
         R = rows[-1] if rows else None
         if R and L.get("seq", -9) == R[-1].get("seq", -99) + 1 and \
-                min(L["bbox"].y1, R[-1]["bbox"].y1) - max(L["bbox"].y0, R[-1]["bbox"].y0) > 1:
+                min(_ink(L).y1, _ink(R[-1]).y1) - max(_ink(L).y0, _ink(R[-1]).y0) > 1:
             R.append(L)
         else:
             rows.append([L])
     for R in rows:
-        rr = pymupdf.Rect(R[0]["bbox"])
+        rr = pymupdf.Rect(_ink(R[0]))
         for L in R:
-            rr |= L["bbox"]
+            rr |= _ink(L)
         d, N = min(((abs(mid(rr) - mid(N["bbox"])), N) for N in nums), key=lambda t: t[0])
         if d <= 2.2 * body:
             bands[id(N)] += R; rects[id(N)] |= rr
@@ -3892,7 +3909,7 @@ def _one_column_bands(lines, nums, body):
                 for dq in (-1, 1, -2, 2):
                     M = seq_at.get(L.get("seq", -99) + dq)
                     if M is not None and id(M) in band_of and \
-                            min(L["bbox"].y1, M["bbox"].y1) - max(L["bbox"].y0, M["bbox"].y0) > 0:
+                            min(_ink(L).y1, _ink(M).y1) - max(_ink(L).y0, _ink(M).y0) > 0:
                         k = band_of[id(M)]
                         bands[k].append(L); rects[k] |= L["bbox"]; band_of[id(L)] = k; left.remove(L)
                         changed = True

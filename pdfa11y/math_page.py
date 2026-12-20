@@ -19,7 +19,7 @@ except ImportError:                                   # pragma: no cover
     from difflib import SequenceMatcher
 
 from .math_reader import Stream, fold
-from .symbols import fix_text
+from .symbols import fix_text, font_named, named_sign
 
 
 @dataclass
@@ -64,7 +64,10 @@ def math_font(name: str) -> bool:
 # a math extension font draws pieces, not letters: big signs (∑, ∫), tall brackets, root signs, wide hats and
 # tildes. A PDF without a full character table stores them as stray letters (P for ∑, e for a wide tilde).
 EXT_FONT_RE = re.compile(r"CMEX|LMMathExtension|lmex|txex|pxex|ntxex|MTEX|MT2EX|EUEX|esint|zptmcm7v|zplmr7v|rtxmx|"
-                         r"MathematicalPi-?(?:Five|Six)|Mathematica[1-7]", re.I)
+                         r"MathematicalPi-?(?:Five|Six)|Mathematica[1-7]|#ext$|#wide$", re.I)
+# a glyph of another font that its name in the font shows to be such a piece (symbols.NAMED) is marked with one
+# of these: a wide hat or tilde, or any other piece
+EXT_MARK, WIDE_MARK = "#ext", "#wide"
 
 
 WIDE_ACCENTS = "ˆ˜"
@@ -75,7 +78,7 @@ def ext_font(name: str) -> bool:
 
 
 def page_glyphs(page, number: int) -> list[Glyph]:
-    out = []
+    out, slots = [], []
     for b in page.get_text("rawdict", flags=0)["blocks"]:
         for line in b.get("lines", []):
             for sp in line["spans"]:
@@ -84,7 +87,7 @@ def page_glyphs(page, number: int) -> list[Glyph]:
                     if skip:
                         skip = False
                         continue
-                    ch = c["c"]
+                    ch, font = c["c"], sp["font"]
                     if not ch.strip():
                         continue
                     x0, y0, x1, y1 = c["bbox"]
@@ -92,9 +95,37 @@ def page_glyphs(page, number: int) -> list[Glyph]:
                     if "CMSY" in sp["font"] and nxt and nxt["c"] == "\u2192" and \
                             (ch == "7" or (ch == "\ufffd" and x1 - x0 < 0.5)):
                         ch, skip, x1 = "\u21a6", True, nxt["bbox"][2]
+                    elif ch == "\ufffd" and not ext_font(font) and font_named(font):
+                        slots.append(len(out))    # no character is given for it: its glyph's name may tell
                     else:
-                        ch = fix_text(sp["font"], ch) or ch
-                    out.append(Glyph(number, x0, y0, x1, y1, c["origin"][1], sp["size"], sp["font"], sp["flags"], ch))
+                        fixed = fix_text(sp["font"], ch) or ch
+                        if fixed != ch and fixed in WIDE_ACCENTS and ext_font(font):
+                            pass                  # stays the stray character until its place is checked (below)
+                        elif fixed != ch and fixed in WIDE_ACCENTS and named_sign(font, ch):
+                            ch, font = fixed, font + WIDE_MARK
+                        else:
+                            ch = fixed
+                    out.append(Glyph(number, x0, y0, x1, y1, c["origin"][1], sp["size"], font, sp["flags"], ch))
+    if slots:
+        # the same page once more, with each such glyph's slot in place of the missing character
+        import pymupdf
+        at = {}
+        for b in page.get_text("rawdict", flags=pymupdf.TEXT_CID_FOR_UNKNOWN_UNICODE)["blocks"]:
+            for line in b.get("lines", []):
+                for sp in line["spans"]:
+                    for c in sp["chars"]:
+                        at[(round(c["bbox"][0], 1), round(c["origin"][1], 1), sp["font"])] = c["c"]
+        for i in slots:
+            g = out[i]
+            sign = named_sign(g.font, at.get((round(g.x0, 1), round(g.oy, 1), g.font), ""))
+            if sign and sign in WIDE_ACCENTS:
+                # a wide hat or tilde can span several characters: it is the text's accent only where its place
+                # shows it sits over one character alone (PageMap.glyphs)
+                g.ch, g.font = sign, g.font + WIDE_MARK
+            elif sign or g.x1 - g.x0 >= 0.5:
+                # (a printed piece the text doesn't hold; a glyph with no width, such as the bar of ↦, prints
+                # nothing of its own)
+                g.ch, g.font = sign or g.ch, g.font + EXT_MARK
     return out
 
 
@@ -220,11 +251,19 @@ class PageMap:
             # a wide hat or tilde of an extension font, which the page stores under no character of its own: it is
             # the accent the text has there when it sits over the next character alone
             raw = streams[si].raw[i]
-            if raw in WIDE_ACCENTS and ext_font(g.font) and g.ch != raw:
-                base = got.get(k + 1)
+            if raw in WIDE_ACCENTS and ext_font(g.font) and (g.ch != raw or g.font.endswith(WIDE_MARK)):
+                base, after = got.get(k + 1), got.get(k + 2)
+                # (the glyph's own box is wider than a narrow letter; what tells a wide accent is a second
+                # character of the same row under it)
+                second = after is not None and after.page == g.page and abs(after.oy - base.oy) < 0.5 \
+                    and after.size >= 0.9 * base.size and g.x0 <= (after.x0 + after.x1) / 2 <= g.x1 \
+                    if base is not None else False
                 if base is not None and base.page == g.page and base.x0 - 1 <= (g.x0 + g.x1) / 2 <= base.x1 + 1 \
-                        and g.x1 - g.x0 <= 1.25 * (base.x1 - base.x0) + 1 and abs(g.oy - base.oy) <= base.size:
+                        and g.x1 - g.x0 <= 2 * (base.x1 - base.x0) + 1 and not second \
+                        and abs(g.oy - base.oy) <= base.size:
                     g.ch = raw
+                else:
+                    g.ch = "\ufffd"          # over more than one character (or not placed): not that accent
         return res
 
     def _by_place(self, seq_a, got: dict) -> None:

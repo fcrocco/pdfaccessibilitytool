@@ -8,9 +8,9 @@ from pdfa11y.model import Block, Document
 
 @pytest.fixture(autouse=True)
 def _no_document():
-    symbols.RAW_OMX.clear()
+    symbols.RAW_OMX.clear(); symbols.NAMED.clear(); symbols._LEARNT.clear()
     yield
-    symbols.RAW_OMX.clear()
+    symbols.RAW_OMX.clear(); symbols.NAMED.clear(); symbols._LEARNT.clear()
 
 
 class _Page:
@@ -67,6 +67,63 @@ def test_signs_built_from_pieces():
     assert not _matches(r"|x| = 1", "x| = 1")
 
 
+def test_more_signs_built_from_pieces():
+    assert _matches(r"a \iff b", "a ⇐⇒ b")                                # a long double arrow in two pieces
+    assert _matches(r"a \cong b", "a ∼= b")
+    assert _matches(r"\left\| x \right\| = 1", "‖‖ x ‖‖ = 1")              # a tall double bar in pieces
+    assert _matches(r"\underbrace{a + b}_{n} = c", "a + b ⏟⏟ n = c")       # the tips of a brace are not content
+    assert not _matches(r"a + b = c", "a + b ⏟ = c")
+    assert not _matches(r"a \cong b", "a = b")
+
+
+def test_a_glyph_name_says_which_sign_it_is():
+    assert symbols.glyph_char("summationdisplay") == "∑"
+    assert symbols.glyph_char("parenleftBigg") == "("
+    assert symbols.glyph_char("integraldisplaydouble") == "∬"
+    assert symbols.glyph_char("uni2211") == "∑"
+    assert symbols.glyph_char("a11") is None and symbols.glyph_char("g37") is None   # a name that says nothing
+    assert symbols.glyph_char("mapsto") is None                           # drawn from two pieces: left alone
+
+
+class _NamedPdf:
+    """Fonts with glyph names and no characters given for them: (font name, {slot: glyph name})."""
+    def __init__(self, fonts):
+        self.fonts = fonts
+
+    def __iter__(self):
+        return iter([self])
+
+    def get_fonts(self, full=False):
+        return [(i + 1, "", "Type1", "ABCDEF+" + name) for i, (name, _) in enumerate(self.fonts)]
+
+    def xref_object(self, xref, compressed=True):
+        return str(xref)
+
+
+def _named(monkeypatch, fonts, given=None):
+    pdf = _NamedPdf(fonts)
+    monkeypatch.setattr(symbols, "_glyph_names", lambda pdf, xref, obj, kind: (pdf.fonts[xref - 1][1], True))
+    monkeypatch.setattr(symbols, "_to_unicode", lambda pdf, obj: (given or {}).get(int(obj), {}))
+    symbols._learn_names(pdf)
+
+
+def test_signs_are_repaired_from_the_names_in_the_font(monkeypatch):
+    _named(monkeypatch, [("fourier-mex", {88: "summationdisplay", 90: "integraldisplay", 32: "parenleftbig"})])
+    assert symbols.fix_text("ABCDEF+fourier-mex", "XZ") == "∑∫"
+    assert symbols.fix_text("fourier-mex", " ") == " "                     # a space may be a real space
+
+
+def test_no_repair_where_the_pdf_already_gives_the_character(monkeypatch):
+    _named(monkeypatch, [("mathfont", {88: "summationdisplay"})], given={1: {88: "∑"}})
+    assert symbols.fix_text("mathfont", "X") == "X"
+
+
+def test_no_repair_where_two_glyphs_give_the_same_character(monkeypatch):
+    # a text font and its math companion under one name: "(" from the text font must stay "("
+    _named(monkeypatch, [("Iwona", {40: "braceleftbig"}), ("Iwona", {40: "parenleft"})])
+    assert symbols.fix_text("Iwona", "(") == "("
+
+
 def _doc(*eqs):
     blocks = []
     for num, text, page in eqs:
@@ -92,3 +149,35 @@ def test_by_content_needs_one_candidate_and_enough_characters():
              "$$x = 1 \\tag{14}$$"}
     c = mr.apply_display(doc, md, prefix="a", by_content=True)
     assert c["used"] == 0                                                 # two candidates; and one too short
+
+
+def test_a_lone_big_sign_counts_with_the_row_it_hangs_in():
+    """A ∑ or tall bracket of an extension font hangs below its baseline; the PDF's box for it sits above."""
+    import pymupdf
+    from pdfa11y.extract_digital import _ink
+    piece = {"text": "∑", "bbox": pymupdf.Rect(267, 204, 280, 214),
+             "spans": [{"text": "∑", "font": "txexs", "origin": (267, 212), "size": 10}]}
+    tall = {"text": "(", "bbox": pymupdf.Rect(229, 231, 235, 268),
+            "spans": [{"text": "(", "font": "CMEX10", "origin": (229, 238), "size": 10}]}
+    assert _ink(tall) == tall["bbox"]            # (a box that already spans the tall piece is left as it is)
+    assert _ink(piece).y0 == 211 and _ink(piece).y1 == 221
+    letter = {"text": "x", "bbox": pymupdf.Rect(267, 204, 280, 214),
+              "spans": [{"text": "x", "font": "NewTXMI", "origin": (267, 212)}]}
+    assert _ink(letter) == letter["bbox"]
+    hat = dict(piece, text="ˆ", spans=[{"text": "ˆ", "font": "txexs", "origin": (267, 212)}])
+    assert _ink(hat) == hat["bbox"]
+
+
+def test_allowed_changes_take_an_arrow_built_from_pieces_as_the_one_sign():
+    from bs4 import BeautifulSoup
+    from pdfa11y.allowed_changes import _math_shows_printed
+    m = lambda t: BeautifulSoup(f"<math><mi>a</mi><mo>{t}</mo><mi>b</mi></math>", "lxml").find("math")
+    assert _math_shows_printed(m("⟺"), "a ⇐⇒ b")
+    assert not _math_shows_printed(m("⟺"), "a ⇐ b")
+    assert not _math_shows_printed(m("="), "a ⇐⇒ b")
+
+
+def test_a_hat_before_a_math_letter_is_no_lost_space():
+    from pdfa11y.verify import _space_lost
+    assert not _space_lost(["ˆ𝑋𝑡and"], ["ˆ𝑋𝑡", "and"])
+    assert _space_lost(["Correspondingauthors"], ["Corresponding", "authors"])
