@@ -540,7 +540,7 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
         if counts:
             info["counts"] = counts
             info["formulas"] = [{k: f.get(k) for k in ("id", "page", "latex", "read_latex", "speech", "orig_text",
-                                                       "mathml", "edited", "check", "display", "style_fixed")}
+                                                       "near", "mathml", "edited", "check", "display", "style_fixed")}
                                 for f in doc.math.values()]
             info["unmatched"] = doc.math_unmatched
             if counts["used"]:

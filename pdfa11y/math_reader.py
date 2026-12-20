@@ -938,7 +938,8 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
             counts["held"] = counts.get("held", 0) + 1
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
                               "why": hold[fid], "held": True,
-                              "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", res[1])) if res else ""})
+                              "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", res[1])) if res else "",
+                              "near": _near(res[0], mid) if res else ""})
             continue
         if fid in keep_text:
             ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si else 0
@@ -968,12 +969,25 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
         doc.math[mid] = {"id": fid, "page": page, "latex": latex, "mathml": _compact(c["mathml"]),
                          "speech": c.get("speech", ""), "orig_html": orig_html,
                          "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", orig_html)),
+                         "near": _near(new_html, mid),
                          "edited": fid in edits, "read_latex": read_latex[fid],
                          "check": unchecked(c["mathml"]) + [n for n in notes if n not in unchecked(c["mathml"])]}
         counts["used"] += 1
         mid += 1
     doc.math_unmatched = unmatched
     return counts
+
+
+def _near(html: str, mid: int) -> str:
+    """The words just before and after a formula's place (remembered fixes tell look-alike formulas apart by them)."""
+    ph = PLACEHOLDER.format(mid)
+    if ph not in html:
+        return ""
+    from . import remembered
+    def text(h):
+        return _html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"\x00MATH:\d+\x00", " ", h)))
+    before, after = html.split(ph, 1)
+    return remembered.near_words(text(before), text(after))
 
 
 DISPLAY_RE = re.compile(r"\$\$(.+?)\$\$", re.S)

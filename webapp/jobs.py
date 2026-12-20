@@ -341,6 +341,50 @@ def _alt_fingerprints(jdir: str) -> set:
     return out
 
 
+def remembered_path() -> str:
+    """Reviewers' fixes offered again as suggestions on later uploads (pdfa11y/remembered.py). Not tied to one
+    document, so not deleted with documents."""
+    return os.path.join(settings.data_dir, "remembered_fixes.json")
+
+
+def use_remembered() -> None:
+    os.environ["REMEMBERED_FIXES"] = remembered_path()
+
+
+def remember_alts(job, result, before: dict, review: dict) -> int:
+    """Alt text a person approved that differs from what the tool drafted: remembered for the same picture in
+    later uploads. Returns how many were remembered."""
+    from pdfa11y import remembered
+    use_remembered()
+    idx_path = os.path.join(run_dir(job["id"], job["run_no"]), "images", "index.json")
+    try:
+        with open(idx_path) as f:
+            idx = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    drafts = (result or {}).get("alts") or {}
+    n = 0
+    for key, v in review.get("alts", {}).items():
+        was = (before.get("alts") or {}).get(key) or {}
+        if not v.get("approved") or not idx.get(key):
+            continue
+        fields = ("alt", "description", "decorative", "latex")
+        now = [v.get(k) or "" for k in fields]
+        if was.get("approved") and [was.get(k) or "" for k in fields] == now:
+            continue                                   # nothing new from this save
+        d = drafts.get(key) or {}
+        if [d.get(k) or "" for k in fields] == now and d.get("source") != "remembered":
+            continue                                   # the tool's own draft, approved as it was
+        try:
+            with open(os.path.join(os.path.dirname(idx_path), idx[key]), "rb") as f:
+                png = f.read()
+        except OSError:
+            continue
+        remembered.remember_picture(png, v)
+        n += 1
+    return n
+
+
 def scan_cache_dir() -> str:
     """Saved results of a scan's slow steps (OCR, layout and table models) by PDF fingerprint, one folder each."""
     return os.path.join(settings.data_dir, "scan_cache")
