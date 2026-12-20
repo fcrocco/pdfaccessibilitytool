@@ -3901,7 +3901,7 @@ def _one_column_bands(lines, nums, body):
             for dq in (-1, 1, -2, 2):
                 M = seq_at.get(L.get("seq", -99) + dq)
                 if M is not None and id(M) in band_of and \
-                        min(L["bbox"].y1, M["bbox"].y1) - max(L["bbox"].y0, M["bbox"].y0) > 0:
+                        min(_ink(L).y1, _ink(M).y1) - max(_ink(L).y0, _ink(M).y0) > 0:
                     k = band_of[id(M)]
                     bands[k].append(L); rects[k] |= L["bbox"]; band_of[id(L)] = k; left.remove(L)
                     changed = True
