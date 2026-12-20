@@ -155,38 +155,107 @@ def _token_spots(latex: str, ch: str) -> list[tuple[int, int]]:
     return spots
 
 
-def candidates(latex: str, shown: str, printed: str) -> list[str]:
-    """LaTeX one repair away from latex, guided by what the reading shows and the page prints:
-    an accent read as another accent, or one character read as another (only when exactly one mark is extra
-    and one is missing)."""
+# signs a model mistakes for one another, as the LaTeX that writes each
+SIGNS = {"\u222b": r"\int", "\u222e": r"\oint", "\u2a0b": "\u2a0b", "\u2211": r"\sum", "\u220f": r"\prod",
+         "\u27e8": r"\langle", "\u27e9": r"\rangle", "<": "<", ">": ">", "=": "=", "\u2261": r"\equiv",
+         "\u00d7": r"\times", "\u2216": r"\setminus", "\\": r"\backslash", "\u2205": r"\emptyset|\varnothing",
+         "\u25b3": r"\triangle|\bigtriangleup", "\u2223": r"\mid"}
+BRACKETS = "()[]"
+
+
+def _plain_any(ch: str) -> str:
+    rep = _plain(ch)
+    if rep or ch not in SIGNS:
+        return rep
+    w = SIGNS[ch].split("|")[0]
+    return w + " " if w.startswith("\\") else w
+
+
+def _spots_any(latex: str, ch: str) -> list[tuple[int, int, str]]:
+    """Where the LaTeX writes ch as one token: (start, end, what to put there to take it out)."""
+    if ch in BRACKETS or ch in "<>=":
+        out = []
+        for m in re.finditer(re.escape(ch), latex):
+            i = m.start()
+            if i > 0 and latex[i - 1] == "\\":
+                continue
+            sized = re.search(r"\\(?:left|right)\s*$", latex[:i])
+            out.append((i, i + 1, "." if sized else ""))    # a sized bracket leaves its (unseen) partner slot
+        return out
+    if ch in SIGNS and SIGNS[ch].startswith("\\"):
+        return [(m.start(), m.end(), "") for w in SIGNS[ch].split("|")
+                for m in re.finditer(re.escape(w) + r"(?![a-zA-Z])", latex)]
+    if ch in SIGNS:
+        return [(m.start(), m.end(), "") for m in re.finditer(re.escape(ch), latex)]
+    return [(i, j, "") for i, j in _token_spots(latex, ch)]
+
+
+def candidates(latex: str, shown: str, printed: str) -> list[list[str]]:
+    """LaTeX one repair away from latex, guided by what the reading shows and the page prints, in groups: within
+    a group the repairs differ only in WHERE they change the reading, so a group gives a repair only when the
+    page tells which place is meant (repair()). The repairs: an accent read as another accent; one character or
+    sign read as another, once or every time it occurs; one bracket or sign too many."""
     from .math_reader import fold
-    out = []
+    groups: list[list[str]] = []
     used = [a for a in ACCENTS if re.search(r"\\" + a + r"(?![a-zA-Z])", latex)]
     for a in used:
         for b in ACCENTS:
             if b != a:
-                out.append(re.sub(r"\\" + a + r"(?![a-zA-Z])", lambda m: "\\" + b, latex, count=1))
-                out.append(re.sub(r"\\" + a + r"(?![a-zA-Z])", lambda m: "\\" + b, latex))
+                groups.append([re.sub(r"\\" + a + r"(?![a-zA-Z])", lambda m: "\\" + b, latex, count=1)])
+                groups.append([re.sub(r"\\" + a + r"(?![a-zA-Z])", lambda m: "\\" + b, latex)])
     s = Counter(f for c in shown if not c.isspace() for f in fold(c))
     p = Counter(f for c in printed if not c.isspace() for f in fold(c))
     extra, missing = s - p, p - s
-    if sum(extra.values()) == 1 and sum(missing.values()) == 1:
-        bad, good = next(iter(extra)), next(iter(missing))
-        rep = _plain(good)
-        if rep:
-            for i, j in _token_spots(latex, bad):
-                out.append(latex[:i] + rep + latex[j:])
+    if len(extra) == 1 and len(missing) <= 1:
+        bad, n = next(iter(extra.items()))
+        good, rep = None, None
+        if missing:
+            good, m = next(iter(missing.items()))
+            rep = _plain_any(good) if m == n else None
+        elif bad in BRACKETS or bad in SIGNS:
+            rep = ""                                        # one too many: take it out
+        if rep is not None and (rep or not missing):
+            spots = _spots_any(latex, bad)
+            if rep and len(spots) == n:                     # every one of them was misread the same way
+                out = latex
+                for i, j, _ in sorted(spots, reverse=True):
+                    out = out[:i] + rep + out[j:]
+                groups.append([out])
+            elif n == 1:
+                groups.append([latex[:i] + (rep or gone) + latex[j:] for i, j, gone in spots])
     seen, uniq = {latex}, []
-    for c in out:
-        if c not in seen:
-            seen.add(c)
-            uniq.append(c)
+    for g in groups:
+        g = [c for c in dict.fromkeys(g) if c not in seen]
+        seen.update(g)
+        if g:
+            uniq.append(g[:12])
     return uniq[:40]
 
 
+def _order(mathml: str, printed: str) -> float:
+    """How well the order of the characters a reading shows agrees with the order the page prints them."""
+    import difflib
+    from . import math_reader as mr
+    a = [f for c in "".join(mr.mathml_chars(mathml)[0][0]) if not c.isspace() for f in mr.fold(c)]
+    b = [f for c in printed if not c.isspace() for f in mr.fold(c)]
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def _pick(ok: list[str], cconv: dict, printed: str):
+    """Of repairs of one kind that pass the page check, the one to use: the only one, or the one whose order of
+    characters agrees best with the page's; None when the page doesn't single one out."""
+    ok = list({cconv[c]["mathml"]: c for c in reversed(ok)}.values())[::-1]     # the same formula once
+    if len(ok) <= 1:
+        return ok[0] if ok else None
+    ranked = sorted(((_order(cconv[c]["mathml"], printed), c) for c in ok), reverse=True)
+    return ranked[0][1] if ranked[0][0] - ranked[1][0] > 1e-9 else None
+
+
 def repair(readings: list[tuple[str, str]]) -> dict:
-    """For (latex, printed text) pairs whose reading doesn't pass the page check, the first one-step repair that
-    does: {index: repaired latex}."""
+    """For (latex, printed text) pairs whose reading doesn't pass the page check, a one-step repair that does:
+    {index: repaired latex}. Where a repair could be made at several places (which of two integral signs is the
+    other sign, which bracket is the one too many), the page's order of characters must single one out;
+    otherwise the reading is left as it failed."""
     from . import math_reader as mr
     conv = dict(zip([l for l, _ in readings], mr.convert([l for l, _ in readings]))) if readings else {}
     tries, fixed = [], {}
@@ -197,18 +266,19 @@ def repair(readings: list[tuple[str, str]]) -> dict:
         if mr.display_matches(latex, c["mathml"], printed):
             continue
         shown = "".join(mr.mathml_chars(c["mathml"])[0][0])
-        for cand in candidates(latex, shown, printed):
-            tries.append((k, cand, printed))
+        for group in candidates(latex, shown, printed):
+            tries.append((k, group, printed))
     if not tries:
         return fixed
-    uniq = list(dict.fromkeys(t[1] for t in tries))
+    uniq = list(dict.fromkeys(c for t in tries for c in t[1]))
     cconv = dict(zip(uniq, mr.convert(uniq)))
-    for k, cand, printed in tries:
+    for k, group, printed in tries:
         if k in fixed:
             continue
-        c = cconv.get(cand) or {}
-        if "mathml" in c and mr.display_matches(cand, c["mathml"], printed):
-            fixed[k] = cand
+        got = _pick([c for c in group if "mathml" in (cconv.get(c) or {})
+                     and mr.display_matches(c, cconv[c]["mathml"], printed)], cconv, printed)
+        if got:
+            fixed[k] = got
     return fixed
 
 
@@ -344,17 +414,23 @@ def read_inline(src: str, items: list[dict], log: list, workdir: str | None = No
                 out[it["key"]] = t
             continue
         shown = "".join(mr.mathml_chars(c["mathml"])[0][0])
-        tries += [(k, cand) for cand in candidates(t, shown, _printed(it))]
-    uniq = list(dict.fromkeys(c for _, c in tries))
+        tries += [(k, group) for group in candidates(t, shown, _printed(it))]
+    uniq = list(dict.fromkeys(c for _, g in tries for c in g))
     cconv = dict(zip(uniq, mr.convert(uniq))) if uniq else {}
     repaired = 0
-    for k, cand in tries:
+    for k, group in tries:
         it = items[k]
-        c = cconv.get(cand) or {}
-        if it["key"] in out or "mathml" not in c or not STRUCTURE_RE.search(c["mathml"]) or not _sound(it, cand):
+        if it["key"] in out:
             continue
-        if (mr.display_matches(cand, c["mathml"], _printed(it)) if it.get("group")
-                else _fits(it["stream"], cand, c["mathml"], it["start"], it["end"])):
+        sound = [c for c in group if "mathml" in (cconv.get(c) or {}) and STRUCTURE_RE.search(cconv[c]["mathml"])
+                 and _sound(it, c)]
+        if it.get("group"):
+            cand = _pick([c for c in sound if mr.display_matches(c, cconv[c]["mathml"], _printed(it))],
+                         cconv, _printed(it))
+        else:                                  # checked character by character, in order: the place is told
+            cand = next((c for c in sound if _fits(it["stream"], c, cconv[c]["mathml"], it["start"], it["end"])),
+                        None)
+        if cand:
             out[it["key"]] = cand
             repaired += 1
     log[-1].update(used=len(out), repaired_from_page=repaired)

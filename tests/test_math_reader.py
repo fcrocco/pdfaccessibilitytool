@@ -685,9 +685,22 @@ def test_rules_names_and_one_step_repairs():
     st = Stream("log <em>x</em> + Diam<sub>t</sub>")
     assert latex(st, 0, len(st.chars)) == "\\log x+\\mathrm{Diam}_{t}"
     # a hat read as a bar, and one letter read as another: tried from what the page prints
-    assert "\\hat{x}+y" in fm.candidates("\\bar{x}+y", "x‾+y", "x^+y")
-    assert "a+\\beta " in fm.candidates("a+b", "a+b", "a+β")
+    flat = lambda *a: [c for g in fm.candidates(*a) for c in g]
+    assert "\\hat{x}+y" in flat("\\bar{x}+y", "x‾+y", "x^+y")
+    assert "a+\\beta " in flat("a+b", "a+b", "a+β")
     assert fm.candidates("a+b", "a+b", "a+b") == []
+    # the same letter misread every time it occurs; a sign read as its look-alike
+    assert "f_{Z}(Z)" in flat("f_{z}(z)", "fz(z)", "fZ(Z)")
+    # which of two integral signs is the other sign: the page's order tells; one bracket too many is taken out
+    fixed = fm.repair([(r"\int a \, dx + \int _ { m } b", "∫ a dx + ⨋ m b"),
+                       (r"\int _ { m } b + \int a \, dx", "⨋ m b + ∫ a dx"),
+                       (r"f ( x ) ) + g ( y )", "f(x) + g(y)"),
+                       (r"a + a", "a + b")])                 # which a? the page can tell here too
+    assert fixed[0] == r"\int a \, dx + ⨋ _ { m } b" and fixed[1].startswith("⨋")
+    assert fixed[2].replace(" ", "") == "f(x)+g(y)"
+    assert fixed[3] == "a + b"
+    # two places fit the page equally well: left as it failed
+    assert fm.repair([("a + a", "+ a b")]) == {}
     # a style written twice by the model: the inner one is kept
     assert fm.clean("\\text{\\mathrm{Tr}} A") == "\\mathrm{Tr} A"
     assert fm.clean("\\text { \\text{peri} }") == "\\text{peri}"
