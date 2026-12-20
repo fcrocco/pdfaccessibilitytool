@@ -719,6 +719,8 @@ def test_rules_names_and_one_step_repairs():
     # an accent becomes a bar only where the page prints a bar (a bar passes the check with no mark at all)
     assert "\\bar{x}+y" in flat("\\hat{x}+y", "x^+y", "x‾+y")
     assert "\\bar{x}+y" not in flat("\\hat{x}+y", "x^+y", "x+y")
+    assert "\\widehat{x}+y" not in flat("\\dot{x}+y", "x˙+y", "x+y")
+    assert "\\tilde{x}+y" in flat("\\hat{x}+y", "x^+y", "x˜+y")
     assert fm.candidates("a+b", "a+b", "a+b") == []
     # the same letter misread every time it occurs; a sign read as its look-alike
     assert "f_{Z}(Z)" in flat("f_{z}(z)", "fz(z)", "fZ(Z)")
