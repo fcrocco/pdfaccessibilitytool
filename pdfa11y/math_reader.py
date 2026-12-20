@@ -55,14 +55,16 @@ MATH_RANGES = ((0x1D400, 0x1D7FF), (0x0370, 0x03FF), (0x2200, 0x22FF), (0x2190, 
 FOLD = {"ϵ": "ε", "ϕ": "φ", "ϑ": "θ", "ϱ": "ρ", "ϖ": "π", "ς": "σ", "−": "-", "–": "-", "∗": "*", "⋆": "*",
         "′": "'", "’": "'", "∶": ":", "∣": "|", "‖": "||", "∥": "||", "·": "⋅", "∙": "⋅", "…": "...", "⋯": "⋅⋅⋅", "―": "‾", "⁃": "-",
         "˜": "~", "̃": "~", "ˆ": "^", "̂": "^", "¯": "‾", "̄": "‾", "‾": "‾", "˙": "˙", "̇": "˙", "⟨": "〈", "⟩": "〉",
-        "∖": "\\", "◦": "∘", "√": "", "ı": "i", "ȷ": "j", "ℏ": "ħ", "∼": "~", "‐": "-", "＝": "="}
+        "∖": "\\", "◦": "∘", "√": "", "ı": "i", "ȷ": "j", "ℏ": "ħ", "∼": "~", "‐": "-", "＝": "=",
+        # the increment sign many fonts print for a capital delta; accents stored as combining marks
+        "∆": "Δ", "\u0308": "¨", "\u20d7": "→"}
 # marks MathML writes that the page doesn't print as a character
 SILENT = set("⁡⁢⁣⁤​  \t\n")
 
 
 def fold(ch: str) -> str:
     """One printed character -> the comparison form (maybe several characters, maybe none)."""
-    if ch in SILENT:
+    if ch in SILENT or "\ufe00" <= ch <= "\ufe0f":       # (a variation selector: which shape of the sign, not a mark)
         return ""
     t = unicodedata.normalize("NFKC", ch)
     return "".join(FOLD.get(c, c) for c in t if not c.isspace())
@@ -992,6 +994,8 @@ def _count(pattern: str, latex: str) -> int:
 # hook and an arrow (↩→). Only as many as the LaTeX has such arrows, and only these exact runs.
 ARROW_RUNS = ((r"\\(?:xrightarrow|longrightarrow)", re.compile(r"-+→"), "→"),
               (r"\\(?:xleftarrow|longleftarrow)", re.compile(r"←-+"), "←"),
+              (r"\\(?:implies|Longrightarrow)", re.compile(r"=+⇒"), "⟹"),
+              (r"\\(?:impliedby|Longleftarrow)", re.compile(r"⇐=+"), "⟸"),
               (r"\\hookrightarrow", re.compile(r"↩→"), "↪"),
               (r"\\hookleftarrow", re.compile(r"←↪"), "↩"))
 # a big-delimiter font whose glyphs come out as plain ASCII: tall [ ] as " #, a big ∏ as !
@@ -1010,16 +1014,31 @@ def _drawn_arrows(latex: str, printed: str) -> str:
     return printed
 
 
+def _struck(m) -> str:
+    one = unicodedata.normalize("NFC", m.group(1) + "\u0338")
+    return one if len(one) == 1 else m.group(0)
+
+
+def _whole_signs(printed: str) -> str:
+    """Signs a page builds from pieces, as the one sign they print: a tall bar set as three or more short bars
+    in a row, and a struck-through sign set as a slash and then the sign (TeX's \\not: ≠ as "̸" and "=")."""
+    printed = re.sub(r"\|{3,}", "|", printed)
+    if "\u0338" in printed:
+        printed = re.sub("(\\S)\u0338", _struck, printed)
+        printed = re.sub("\u0338\\s*(\\S)", _struck, printed)
+    return printed
+
+
 def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
     """A display equation's reading shows exactly the printed marks (the same marks, the same number of times),
     allowing only for marks a PDF draws as lines or pictures instead of storing them as characters: over- and
     underlines, wide hats and tildes, big operators (∑, ∫), and stretched brackets and braces (which the page
     may store as pieces, or not at all). Every other printed character must be in the formula, and nothing else."""
     try:
-        shown_t = _dots("".join(mathml_chars(mathml)[0][0])).replace("◻", "□")
+        shown_t = _dots(_whole_signs("".join(mathml_chars(mathml)[0][0]))).replace("◻", "□")
     except Exception:                                  # noqa: BLE001  MathML the parser refuses never matches
         return False
-    printed_t = _dots("".join(fold(ch) for ch in printed_text)).replace("◻", "□")
+    printed_t = _dots("".join(fold(ch) for ch in _whole_signs(printed_text))).replace("◻", "□")
     printed_t = _drawn_arrows(latex, printed_t)
     if not re.search(r"\\(square|Box)(?![a-zA-Z])", latex):
         printed_t = "".join(ch for ch in printed_t if ch not in QED)    # an end-of-proof box, not the formula's
@@ -1052,7 +1071,58 @@ def display_matches(latex: str, mathml: str, printed_text: str) -> bool:
     return not extra and not (printed - shown)
 
 
-def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "") -> dict:
+def _letters(text: str) -> str:
+    return "".join(sorted(c for ch in text for c in fold(ch) if c.isalnum()))
+
+
+def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts) -> None:
+    """The article's own LaTeX, for equations whose number in this copy differs from the source's (a journal
+    renumbers, an appendix counts on, a later version adds an equation): an equation still shown as a picture
+    takes the one formula of the source that shows exactly its printed marks. Only when a single formula of
+    the whole source does, on a nearby page, and the equation is long enough for that to be no coincidence."""
+    used = {f.get("id") for f in doc.math.values()}
+    pool = [(fid, page, latex) for fid, page, _, _, latex in found if fid not in used and fid not in keep_text]
+    pool += [(fid, page, latex) for fid, page, _, latex in unnum if fid not in keep_text]
+    left = [b for b in eqs if not getattr(b, "math", None) and not getattr(b, "math_kept", False) and b.text]
+    if not pool or not left:
+        return
+    shown = {}
+    for fid, page, latex in pool:
+        c = conv.get(latex) or {}
+        if "mathml" not in c or latex in shown:
+            continue
+        try:
+            shown[latex] = _letters("".join(mathml_chars(c["mathml"])[0][0]))
+        except Exception:                               # noqa: BLE001
+            continue
+    for b in left:
+        key = _letters(b.text)
+        if len(key) < 8:
+            continue
+        hits = [(fid, page, latex) for fid, page, latex in pool
+                if shown.get(latex) == key and display_matches(latex, conv[latex]["mathml"], b.text)]
+        if not hits or len({h[2] for h in hits}) != 1:
+            continue
+        fid, page, latex = min(hits, key=lambda h: abs((h[1] or 0) - (b.page or 0)))
+        if page and abs(page - (b.page or 0)) > 2:
+            continue
+        pool = [h for h in pool if h[0] != fid]
+        c = conv[latex]
+        for u in [u for u in doc.math_unmatched if u.get("id") == fid and not u.get("kept")]:
+            doc.math_unmatched.remove(u)                # it was tried under its number first, and missed
+            counts["not_matched"] = max(0, counts["not_matched"] - 1)
+        f = {"id": fid, "page": page, "latex": latex, "read_latex": latex, "display": True,
+             "mathml": _compact(c["mathml"]), "speech": c.get("speech", ""), "orig_html": "", "orig_text": b.text,
+             "edited": fid in edits, "by_content": True,
+             "check": sorted(set(unchecked(c["mathml"]) + ["layout"]))}
+        doc.math[fid] = f
+        b.math = f
+        counts["used"] += 1
+        counts["by_content"] = counts.get("by_content", 0) + 1
+
+
+def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "",
+                  by_content: bool = False) -> dict:
     """Numbered display equations: the reader's version replaces the picture of the equation when it shows
     exactly the printed characters (the same marks, the same number of times; the page's text layer can't
     say where each one sits in a 2-D layout, so a person may still check it). Matched by equation number.
@@ -1116,6 +1186,8 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
         doc.math[fid] = f
         b.math = f
         counts["used"] += 1
+    if by_content:
+        _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts)
     # Display equations without a number: printed as a paragraph of their own (the tool doesn't cut them out).
     # The reading is used when it shows exactly that paragraph's marks (same allowances as above); the
     # paragraph's text is kept as the original for the word-for-word check.

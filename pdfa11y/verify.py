@@ -13,6 +13,7 @@ except ImportError:                          # pragma: no cover - plain difflib 
 
 import pymupdf
 
+from . import symbols
 from .audit import audit_pdf
 
 TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
@@ -245,6 +246,7 @@ def fidelity(source_pdf: str, html_text: str, drop_lines: set | None = None) -> 
     """How much of the source's text survives, in order. Source headers/footers excluded."""
     from .symbols import fix_text, span_text_with_spaces
     doc = pymupdf.open(source_pdf)
+    symbols.learn(doc)
     npages = len(doc)
     pages = []
     zone_count = Counter()
@@ -416,7 +418,9 @@ def original_pdf_lines(path: str) -> list:
     text match what is printed (symbol fonts, ligatures). [(page, y0, y1, page_height, text)]"""
     from .symbols import fix_text, span_text_with_spaces
     out = []
-    for pno, page in enumerate(pymupdf.open(path), 1):
+    pdf = pymupdf.open(path)
+    symbols.learn(pdf)
+    for pno, page in enumerate(pdf, 1):
         H, W = page.rect.height, page.rect.width
         lines = []
         for b in page.get_text("rawdict")["blocks"]:

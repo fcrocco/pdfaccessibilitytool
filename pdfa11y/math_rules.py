@@ -777,6 +777,8 @@ def read_displays(doc, src: str) -> dict:
     if not todo or not src:
         return out
     with pymupdf.open(src) as pdf:
+        from . import symbols
+        symbols.learn(pdf)
         for b in todo:
             page = pdf[b.page - 1]
             if _drawn(page, b.eq_rect):

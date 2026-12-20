@@ -111,6 +111,8 @@ class PageMap:
     def __init__(self, src: str):
         import pymupdf
         self.pdf = pymupdf.open(src)
+        from . import symbols
+        symbols.learn(self.pdf)
         self._pages: dict = {}
         self._drawings: dict = {}
         self._bars: dict = {}

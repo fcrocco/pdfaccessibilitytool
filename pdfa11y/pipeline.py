@@ -437,7 +437,8 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         c = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix, more=n > 0,
                               hold=hold if name == "rules" else None, where=where if name == "rules" else None,
                               lines=own_lines if name == "rules" else ())
-        c["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix)
+        c["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix,
+                                                 by_content=name == "arxiv")
         by[name] = {"inline_used": c["used"] + by.get(name, {}).get("inline_used", 0),
                     "display_used": c["display"]["used"]}
         if name == "rules" and pictured:
