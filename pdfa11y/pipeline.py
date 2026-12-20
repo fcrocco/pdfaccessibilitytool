@@ -334,11 +334,20 @@ def start_math_reading(src, outdir, math_json, scanned):
         if not math_reader.marker_on():              # no Marker: the article's arXiv LaTeX first (when allowed)
             if not arxiv_source.enabled():
                 return h
+            saved = math_reader.cache_get(key, any_entry=True)
+            if saved and isinstance(saved.get("arxiv"), dict):
+                # the same PDF was looked up before: its arXiv reading (or that it isn't on arXiv) is saved
+                h.update(arxiv=saved["arxiv"], reused=True)
+                h["arxiv_log"] = [{"arxiv_lookup": "reused from an earlier upload of this PDF",
+                                   "id": saved["arxiv"].get("id", "")}]
+                return h
             front = arxiv_source.prepare(src)
 
             def arxiv_alone():
                 alog = h["arxiv_log"] = []
                 h["arxiv"] = arxiv_source.read(front, alog) or {"id": ""}
+                if arxiv_source.settled(alog):
+                    math_reader.cache_update(key, arxiv=h["arxiv"])
             h["thread"] = threading.Thread(target=arxiv_alone, name="arxiv-source", daemon=True)
             h["thread"].start()
             h["parallel"] = True
@@ -360,11 +369,14 @@ def start_math_reading(src, outdir, math_json, scanned):
         # {"id": ""} when it isn't on arXiv: saved too, so the same PDF isn't looked up again
         h["arxiv"] = arxiv_source.read(front, alog) or {"id": ""}
         h["arxiv_log"] = alog
+        if not arxiv_source.settled(alog):
+            h["arxiv_unsettled"] = True
 
     if h["reused"]:                                  # read by Marker before arXiv was looked at: only arXiv now
         def work_arxiv_only():
             arxiv_work()
-            math_reader.cache_put(key, h["pages"], saved.get("seconds", 0), h["arxiv"])
+            math_reader.cache_put(key, h["pages"], saved.get("seconds", 0),
+                                  None if h.get("arxiv_unsettled") else h["arxiv"])
         h["thread"] = threading.Thread(target=work_arxiv_only, name="arxiv-source", daemon=True)
         h["thread"].start()
         return h
@@ -382,7 +394,7 @@ def start_math_reading(src, outdir, math_json, scanned):
             ax.join()
         if h["pages"]:
             math_reader.cache_put(key, h["pages"], next((x.get("seconds", 0) for x in h["log"] if "program" in x), 0),
-                                  h["arxiv"])
+                                  None if h.get("arxiv_unsettled") else h["arxiv"])
 
     if os.environ.get("MATH_READER_PARALLEL", "1").strip() == "0":
         work()
@@ -409,6 +421,25 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         readings.append(("marker", "", {int(k): v for k, v in info["pages"].items()}))
     if src:
         readings += [(name, prefix, None) for name, prefix in formula_model.readers()]
+    # the layout check (math_layout): each text is lined up with the page once, before any formula is placed
+    layout = None
+    from . import math_layout
+    if src and os.path.exists(src) and math_layout.enabled():
+        try:
+            layout = math_layout.Review(doc, src)
+        except Exception:                          # noqa: BLE001  without the page, formulas are checked as before
+            layout = None
+    layout_ok = info.get("layout_ok") or []
+    try:
+        total = _place(doc, info, src, workdir, readings, layout, layout_ok)
+    finally:
+        if layout is not None:
+            layout.close()
+    return total
+
+
+def _place(doc, info, src, workdir, readings, layout, layout_ok) -> dict:
+    from . import formula_model, math_reader, math_rules
     total, by, hold, where, pictured, own_lines = None, {}, {}, {}, set(), set()
     for n, (name, prefix, pages_md) in enumerate(readings):
         if pages_md is None:                       # read now, from the document as the readings before left it
@@ -422,7 +453,7 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
                         except Exception as e:     # noqa: BLE001  a model failure leaves them as styled text
                             info.setdefault("model_errors", []).append(str(e)[:300])
                             return {}
-                pages_md = math_rules.read(doc, src, notes, reader)
+                pages_md = math_rules.read(doc, src, notes, reader, lined=layout)
                 pictured = {f"{prefix}{p}.{k}" for p, k in notes.get("pictures", [])}
                 own_lines = {f"{prefix}{p}.{k}" for p, k in notes.get("lines", [])}
                 hold = {f"{prefix}{p}.{k}": math_rules.HOLD_WHY[w] for (p, k), w in notes.get("holds", {}).items()}
@@ -436,9 +467,9 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
             readings[n] = (name, prefix, pages_md)
         c = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix, more=n > 0,
                               hold=hold if name == "rules" else None, where=where if name == "rules" else None,
-                              lines=own_lines if name == "rules" else ())
+                              lines=own_lines if name == "rules" else (), layout=layout, layout_ok=layout_ok)
         c["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix,
-                                                 by_content=name == "arxiv")
+                                                 by_content=name == "arxiv", layout=layout, layout_ok=layout_ok)
         by[name] = {"inline_used": c["used"] + by.get(name, {}).get("inline_used", 0),
                     "display_used": c["display"]["used"]}
         if name == "rules" and pictured:
@@ -449,9 +480,9 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         if total is None:
             total = c
         else:
-            for k in ("used", "kept_as_text", "held"):
+            for k in ("used", "kept_as_text", "held", "layout"):
                 total[k] = total.get(k, 0) + c.get(k, 0)
-            for k in ("used", "kept_as_text", "unnumbered"):
+            for k in ("used", "kept_as_text", "unnumbered", "layout"):
                 total["display"][k] = total["display"].get(k, 0) + c["display"].get(k, 0)
     if len(readings) > 1:
         # a formula the first reading couldn't place but the second did is not a miss: only the last reading's
@@ -459,8 +490,23 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
         last = readings[-1][1]
         # the free models read only display equations: inline misses are the last reading before them
         last_inline = next((r[1] for r in reversed(readings) if r[1] not in formula_model.PREFIXES), last)
+        # (and a display equation an earlier reading got right by its characters but not by its layout, when no
+        # later reading took it: it is still a picture, and a person can look at it)
+        still = {getattr(b, "math_off_place", None) for b in doc.blocks if not getattr(b, "math", None)} - {None}
+        # ... and a formula in a text that an earlier reading had right by its characters but not by its layout,
+        # when no later reading read those characters: it is still as printed, and listed for a person to judge
+        turn = {r[1]: k for k, r in enumerate(readings)}
+        squeeze = lambda t: "".join((t or "").split())
+        taken = {(turn.get(_reading_of(f.get("id")), 0), f.get("page"), squeeze(f.get("orig_text")))
+                 for f in doc.math.values()}
+        for u in doc.math_unmatched:
+            if u.get("layout") and not u.get("display"):
+                mine = turn.get(_reading_of(u["id"]), 0)
+                if not any(k > mine and pg == u.get("page") and t == squeeze(u.get("orig_text")) for k, pg, t in taken):
+                    still.add(u["id"])
         keep = [u for u in doc.math_unmatched if u.get("kept")
-                or _reading_of(u["id"]) == (last if u.get("display") else last_inline)]
+                or _reading_of(u["id"]) == (last if u.get("display") else last_inline)
+                or (u.get("layout") and u["id"] in still)]
         total["not_matched"] = sum(1 for u in keep if not u.get("kept") and not u.get("display")
                                    and not u.get("held"))
         total["display"]["not_matched"] = sum(1 for u in keep if not u.get("kept") and u.get("display")
@@ -477,18 +523,184 @@ def _reading_of(fid) -> str:
     return f[0] if f[:1] and f[:1] in ("a", "r") + PREFIXES else ""
 
 
+def _runaway(latex: str) -> bool:
+    """A reading that went on repeating itself ("0 0 0 0 ..."): the model lost its place."""
+    t = latex.split()
+    for n in (1, 2, 3, 4):
+        run = 1
+        for i in range(n, len(t) - n + 1, n):
+            run = run + 1 if t[i:i + n] == t[i - n:i] else 1
+            if run >= 10:
+                return True
+    return False
+
+
+def scan_reading_ok(latex: str, ocr: str) -> str:
+    """Why a picture reading of a scanned formula can't be used ("" when it can). A scan has no characters to
+    prove a reading against, so this only stops the readings that are plainly wrong: the model repeating itself,
+    or a reading far longer than the printed line. (OCR of a printed formula is too garbled to compare letters
+    with: on Feynman's scan that turned away right readings.)"""
+    if not latex.strip():
+        return "nothing was read"
+    if _runaway(latex) or len(latex) > 10 * len(ocr) + 300:
+        return "the reader lost its place"
+    if _words_lost(latex, ocr):
+        return "the words printed in it were misread"
+    return ""
+
+
+_TEXT_GROUP = re.compile(r"(?:\\(?:operatorname|text|mathrm)\s*\{[^{}]*\}\s*)+")
+
+
+def _letters(s: str) -> str:
+    return "".join(c for c in s.lower() if "a" <= c <= "z")
+
+
+def _words_lost(latex: str, ocr: str) -> bool:
+    """Words printed in a formula ("Prob(first index is +)") that the reader spelled wrong: an English word OCR
+    read there that the reading lacks, or a word the reader wrote (in \\text or \\operatorname) that is neither
+    on the page nor a word ("P B O" for "Prob"). Math letters are not checked: OCR garbles them."""
+    from .audit import _SPELL
+    page = _letters(ocr)
+    read = _letters(re.sub(r"\\[A-Za-z]+", " ", latex))
+    for w in re.findall(r"[A-Za-z]{5,}", ocr):          # (OCR of math makes short words: "pate", "Peal")
+        if w.lower() in _SPELL and w.lower() not in read:
+            return True
+    for m in _TEXT_GROUP.finditer(latex):
+        inner = " ".join(re.findall(r"\{([^{}]*)\}", m.group(0)))
+        run = _letters(inner)
+        if len(run) < 3 or run in page:
+            continue
+        if not all(t.lower() in _SPELL for t in re.findall(r"[A-Za-z]{3,}", inner)) or \
+                not re.search(r"[A-Za-z]{3,}", inner):
+            return True
+    return False
+
+
+def read_scan_math(doc, outdir, name, prev) -> dict | None:
+    """Scanned pages: the formulas the layout model found (each a paragraph of its own, extract_scan) are read
+    from their pictures by the free formula model, and placed as math with the OCR'd text kept as the original.
+    There are no printed characters to prove a reading against, so each one is marked for a person to look at
+    on Check Formulas ("scanned"), and plainly wrong readings stay as text (scan_reading_ok). A rebuild reuses the
+    saved readings, with the reviewer's edits and "leave as text" choices."""
+    import html as _html
+    from . import extract_scan, formula_model, math_reader
+    blocks = [b for b in doc.blocks if b.kind == "para" and getattr(b, "scan_formula", None)
+              and b.scan_formula in extract_scan.FORMULA_PNG]
+    doc.math, doc.math_unmatched = {}, []
+    info = {"engine": "scan", "scan_readings": dict(prev.get("scan_readings") or {}),
+            "edits": prev.get("edits") or {}, "keep_text": prev.get("keep_text") or [], "log": []}
+    counts = {"used": 0, "not_matched": 0, "not_converted": 0, "kept_as_text": 0, "held": 0,
+              "display": {"used": 0, "not_matched": 0, "kept_as_text": 0, "unnumbered": 0}, "by_reading": {}}
+    fid_of = {id(b): "s" + b.scan_formula for b in blocks}
+    todo = [b for b in blocks if fid_of[id(b)] not in info["scan_readings"]]
+    reader = formula_model.readers()[0][0]
+    if todo:
+        folder = os.path.join(outdir, "scan_formulas")
+        os.makedirs(folder, exist_ok=True)
+        items = []
+        for b in todo:
+            fn = os.path.join(folder, fid_of[id(b)] + ".png")
+            with open(fn, "wb") as f:
+                f.write(extract_scan.FORMULA_PNG[b.scan_formula])
+            items.append({"id": fid_of[id(b)], "png": fn})
+        try:
+            got = formula_model.run_model(reader, items, info["log"])
+            info["log"][-1]["scanned"] = True
+        except Exception as e:                       # noqa: BLE001  a model failure leaves them as text
+            info["error"] = str(e)[:500]
+            got = {}
+        info["scan_readings"].update({k: v for k, v in got.items() if isinstance(v, str)})
+    edits, keep = info["edits"], set(info["keep_text"])
+    plan = []
+    for b in blocks:
+        fid = fid_of[id(b)]
+        read = info["scan_readings"].get(fid)
+        if read is None:
+            continue
+        latex = edits.get(fid, read)
+        if fid not in edits and "&" in latex and "\\begin" not in latex:
+            latex = " ".join(latex.replace("&", " ").split())    # alignment marks with no table to align: noise
+        entry = {"id": fid, "page": b.page, "latex": latex, "read_latex": read, "display": True,
+                 "orig_text": b.text or ""}
+        why = "" if fid in edits else scan_reading_ok(latex, b.text or "")
+        if why:
+            counts["not_matched"] += 1
+            doc.math_unmatched.append(entry | {"why": why})
+        elif fid in keep:
+            counts["kept_as_text"] += 1
+            counts["display"]["kept_as_text"] += 1
+            doc.math_unmatched.append(entry | {"why": "you chose to leave it as styled text", "kept": True})
+        else:
+            plan.append((b, entry))
+    uniq = sorted({e["latex"] for _, e in plan})
+    try:
+        conv = dict(zip(uniq, math_reader.convert(uniq)))
+    except Exception as e:                           # noqa: BLE001
+        info["error"] = str(e)[:500]
+        conv = {}
+    for b, entry in plan:
+        c = conv.get(entry["latex"]) or {}
+        if "mathml" not in c or not c.get("speech"):        # no spoken text: no Formula tag could carry it
+            counts["not_converted"] += 1
+            doc.math_unmatched.append(entry | {"why": "could not be read as LaTeX"})
+            continue
+        mid = len(doc.math)
+        doc.math[mid] = entry | {"block": True, "scanned": True, "mathml": math_reader._compact(c["mathml"]),
+                                 "speech": c.get("speech", ""), "orig_html": _html.escape(b.text or ""),
+                                 "edited": entry["id"] in edits,
+                                 "check": sorted(set(math_reader.unchecked(c["mathml"]) + ["scanned"]))}
+        b.html = math_reader.PLACEHOLDER.format(mid)
+        counts["used"] += 1
+        counts["display"]["used"] += 1
+        counts["display"]["unnumbered"] += 1
+    # a formula whose OCR looked like scanner noise was left out before; unless its reading is used (or a person
+    # chose to keep it as text), it is left out again, as before
+    keep_blocks = {id(b) for b in blocks if b.html and math_reader.PLACEHOLDER_RE.search(b.html)}
+    gone = [b for b in blocks if getattr(b, "scan_noise", None) and id(b) not in keep_blocks
+            and fid_of[id(b)] not in keep]
+    for b in gone:
+        for t in b.scan_noise:
+            doc.dispositions.append({"category": "scanner noise or handwriting read as text (not printed text)",
+                                     "text": t, "page": b.page})
+    if gone:
+        drop = {id(b) for b in gone}
+        doc.blocks = [b for b in doc.blocks if id(b) not in drop]
+    counts["by_reading"][reader] = {"inline_used": 0, "display_used": counts["used"]}
+    if info["log"]:
+        info["log"][-1]["used"] = counts["used"]
+    info["counts"] = counts
+    info["formulas"] = [{k: f.get(k) for k in ("id", "page", "latex", "read_latex", "speech", "orig_text",
+                                               "mathml", "edited", "check", "display")} for f in doc.math.values()]
+    info["unmatched"] = doc.math_unmatched
+    if blocks:
+        doc.notes.append(f"Read {counts['used']} of {len(blocks)} formulas on the scanned pages as math, from their "
+                         "pictures. A scan has no printed characters to compare them with, so each is listed on "
+                         "Check Formulas for a person to look at; the rest stay as the scanned text.")
+    with open(os.path.join(outdir, f"{name}_math.json"), "w") as f:
+        json.dump(info, f, indent=1, ensure_ascii=False)
+    return {"counts": counts if blocks else None, "error": info.get("error"),
+            "reading": {"this_run": bool(todo)}, "models": info["log"][-1:], "arxiv": {"id": None, "log": []}}
+
+
 def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict | None:
     """Place the formulas the math-reading step read (started by start_math_reading, or an earlier reading of the
     same document from math_json, with any reviewer edits). Writes <name>_math.json for the review screen and the
     next rebuild. A failure leaves the formulas as styled text and is reported; it never stops the document."""
     from . import math_reader
     prev = json.load(open(math_json)) if math_json and os.path.exists(math_json) else {}
-    if scanned or not math_reader.enabled():
+    if scanned:
+        from . import formula_model
+        if not (math_reader.enabled() and formula_model.readers()):
+            return None
+        return read_scan_math(doc, outdir, name, prev)
+    if not math_reader.enabled():
         return None
     # "fingerprint" first: the web app reads it from the top of the file when a document is deleted
     info = {"fingerprint": prev.get("fingerprint", ""),
             "engine": prev.get("engine", "marker"), "pages": prev.get("pages") or {}, "edits": prev.get("edits") or {},
-            "keep_text": prev.get("keep_text") or [], "log": prev.get("log") or [], "arxiv": prev.get("arxiv"),
+            "keep_text": prev.get("keep_text") or [], "layout_ok": prev.get("layout_ok") or [],
+            "log": prev.get("log") or [], "arxiv": prev.get("arxiv"),
             "arxiv_log": prev.get("arxiv_log") or []}
     ran_now = False
     if not info["pages"] and not (info["arxiv"] or {}).get("pages"):
@@ -511,15 +723,24 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
                 doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + h["error"][:200])
     from . import formula_model, math_rules
     if info["pages"] or (info["arxiv"] or {}).get("pages") or math_rules.enabled() or formula_model.readers():
+        # the free models' readings of the same pictures are saved with the PDF's entry (and reused on a rebuild)
+        if not info["fingerprint"]:
+            try:
+                info["fingerprint"] = math_reader.fingerprint(src, math_reader.pages_with_math(src))
+            except Exception:                        # noqa: BLE001
+                pass
+        formula_model.CACHE_KEY = info["fingerprint"]
         try:
             counts = place_readings(doc, info, src, outdir)
         except Exception as e:                       # noqa: BLE001
             info["error"] = str(e)[:500]
             counts = None
+        finally:
+            formula_model.CACHE_KEY = ""
         if counts:
             info["counts"] = counts
             info["formulas"] = [{k: f.get(k) for k in ("id", "page", "latex", "read_latex", "speech", "orig_text",
-                                                       "mathml", "edited", "check", "display", "style_fixed")}
+                                                       "near", "mathml", "edited", "check", "display", "style_fixed")}
                                 for f in doc.math.values()]
             info["unmatched"] = doc.math_unmatched
             if counts["used"]:
@@ -527,6 +748,12 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
                                  f"with spoken text in the PDF). {counts['not_matched']} didn't match the printed "
                                  "characters exactly and stay as styled text.")
             dsp = counts["display"]
+            off = (counts.get("layout") or 0) + (dsp.get("layout") or 0)
+            if off:
+                doc.notes.append(f"{off} formula{'' if off == 1 else 's'} matched the printed characters, but "
+                                 "the parts sit somewhere else on the page than the reading says (a raised or "
+                                 "lowered part, a fraction, an accent, or a bar). They stay as printed and are "
+                                 "listed first on Check Formulas.")
             if dsp["used"]:
                 doc.notes.append(f"Read {dsp['used']} numbered display equations as math. {dsp['not_matched']} didn't "
                                  "match the printed characters exactly and stay as a picture with spoken text.")
@@ -653,7 +880,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                 "what": "Free models that read the pictures of display equations, and of formulas inside a line of "
                         "text that have a root, a fraction, or an overline, as LaTeX, on this server",
                 "runs": [{"model": names.get(x.get("program"), x.get("program")), "formulas": x.get("formulas"),
-                          "of": "formulas inside a line of text" if x.get("inline") else "display equations",
+                          "of": "formulas inside a line of text" if x.get("inline") else
+                                "formulas on scanned pages" if x.get("scanned") else "display equations",
                           "used": x.get("used"),
                           "seconds": x.get("seconds"), "repaired_from_page": x.get("repaired_from_page"),
                           "error": x.get("error")} for x in math_info["models"]]}

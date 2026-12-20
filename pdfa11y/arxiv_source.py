@@ -525,6 +525,12 @@ def assign_pages(items: list[tuple], W: list[str], P: list[int]) -> tuple[dict, 
     return {p: "\n\n".join(v) for p, v in pages.items()}, stats
 
 
+def settled(log: list) -> bool:
+    """The lookup reached an answer (found and read, or not on arXiv), rather than failing on the way (arXiv busy,
+    no network): only a settled answer is saved for the next upload of the same PDF."""
+    return not any(x.get("arxiv_lookup") == "search failed" or x.get("arxiv") == "failed" for x in log)
+
+
 def read(front: dict, log: list) -> dict | None:
     """The arXiv reading of a PDF ({"id", "pages"}), or None when it isn't on arXiv or can't be read.
     front: prepare(pdf). Never raises: a failure is logged and Marker's reading is used alone."""

@@ -78,6 +78,41 @@ def test_speech_fixes():
     assert "Diam sub omega of open paren" in s[2]
 
 
+@needs_node
+def test_speech_says_labels_marks_and_signs_plainly():
+    """What a listener hears (tools/math_speech.js): a raised label isn't a power, and nothing is reordered."""
+    cases = {
+        r"C^{2,\alpha}(X)": "C superscript 2 comma alpha of X",
+        r"g^{ij}": "g superscript i j",
+        r"z^{\dagger}_{1t}": "z sub 1 t superscript dagger",
+        r"n^{0}_{1}": "n sub 1 superscript 0",
+        r"L^q(U)": "L superscript q of U",
+        r"H^1(D)": "H superscript 1 of D",
+        r"\rho^{(k)}": "rho superscript open paren k close paren",
+        r"x^2+y^{n-1}": "x squared plus y raised to the n minus 1 power",
+        r"e^{-x}": "e raised to the negative x power",
+        r"T^{-1}": "T to the negative 1 power",
+        r"\int_0^1 f": "the integral from 0 to 1 of f",
+        r"\|u\|": "the norm of u",
+        r"\mathfrak{s}(\boldsymbol{x})": "fraktur s of bold x",
+        r"X_{\infty}": "X sub infinity",
+        r"\bar{\partial}\phi": "partial bar phi",
+        r"\dot{z}_t": "z dot sub t",
+        r"\underline{\nu}_t": "nu underbar sub t",
+        r"f\mapsto r": "f maps to r",
+        r"L_1\otimes L_2": "L sub 1 tensor L sub 2",
+        r"\lambda_j": "lambda sub j",
+        r"|\psi\rangle": "ket psi",
+        r"\langle\psi(0)|\psi(t)\rangle": "bra psi of 0 ket psi of t",
+        r"\mathrm{d v o l}_T": "dvol sub T",
+        r"\begin{aligned} a & = b \end{aligned}": "a equals b",
+    }
+    out = mr.convert(list(cases))
+    assert {k: o["speech"] for k, o in zip(cases, out)} == cases
+    # only the spoken text changes: the MathML is the formula as read
+    assert "<msup>" in out[0]["mathml"] and "220E" not in "".join(o["mathml"] for o in out)
+
+
 def make_math_pdf(path):
     """One line with an italic x and a lowered 1 (x₁), as LaTeX output prints it."""
     import pymupdf
@@ -755,3 +790,48 @@ def test_apple_chip_copy_found_by_its_path(monkeypatch):
     assert use_mlx("/hub/models--ibm-granite--granite-docling-258M-mlx/snapshots/0a1b2c")
     monkeypatch.setenv("MATH_MODEL_BACKEND", "torch")
     assert not use_mlx("/x/granite-docling-258M-mlx")
+
+
+@needs_node
+def test_free_reader_upload_again_reuses_arxiv_and_model_readings(tmp_path, monkeypatch):
+    """With the free reader (no Marker), the arXiv lookup and the models' readings are saved by the PDF's
+    fingerprint: an upload of the same file, or a rebuild, asks neither again. A failed lookup isn't saved."""
+    from pdfa11y import arxiv_source, pipeline
+    prog = tmp_path / "model_python"
+    prog.write_text(f"#!{sys.executable}\n" + FAKE_MODEL)
+    prog.chmod(0o755)
+    for k, v in {"MATH_READER": "free", "MATH_RULES": "1", "MATH_MODEL_PYTHON": str(prog), "MATH_ARXIV": "1",
+                 "MATH_MODEL_GRANITE": "granite-docling-258M-mlx", "MATH_CACHE_DIR": str(tmp_path / "cache")}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("MATH_MODEL_CODEFORMULA", raising=False)
+    calls = []
+
+    def busy(front, log):
+        calls.append(1)
+        log.append({"arxiv_lookup": "search failed", "error": "429"})
+        return None
+    monkeypatch.setattr(arxiv_source, "prepare", lambda src: {"id": "", "titles": [], "text": "", "words": [],
+                                                               "word_pages": []})
+    monkeypatch.setattr(arxiv_source, "read", busy)
+    monkeypatch.setattr(mr, "pages_with_math", lambda path: [1])
+    pdf = make_equations_pdf(str(tmp_path / "lines.pdf"))
+    r1 = pipeline.remediate(pdf, str(tmp_path / "a"), name="n", ai=False)
+    assert r1["math"]["counts"]["display"]["used"] == 2 and len(calls) == 1
+
+    def not_there(front, log):
+        calls.append(1)
+        log.append({"arxiv_lookup": "not on arXiv (or not sure)"})
+        return None
+    monkeypatch.setattr(arxiv_source, "read", not_there)
+    pipeline.remediate(pdf, str(tmp_path / "b"), name="n", ai=False)
+    assert len(calls) == 2                       # arXiv was busy the first time: asked again
+    # now both are saved: a third upload asks neither arXiv nor the model
+    monkeypatch.setattr(arxiv_source, "read", lambda front, log: 1 / 0)
+    os.remove(str(prog) + ".granite")
+    prog.write_text("#!/bin/sh\nexit 3\n")
+    r3 = pipeline.remediate(pdf, str(tmp_path / "c"), name="n", ai=False)
+    assert r3["math"]["counts"] == r1["math"]["counts"] and not r3["math"].get("error")
+    got = {f["id"]: f["latex"] for f in json.load(open(tmp_path / "c" / "n_math.json"))["formulas"]}
+    assert got["gd1.2"] == "m = \\frac{a}{b}"
+    assert r3["math"]["arxiv"]["log"][0]["arxiv_lookup"].startswith("reused")
+    assert r3["math"]["models"][-1]["reused"] == 1

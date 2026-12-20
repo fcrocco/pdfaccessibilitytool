@@ -3837,7 +3837,7 @@ def _one_column_bands(lines, nums, body):
     def setin(L):
         return id(L) not in num_ids and L["bbox"].width < 0.8 * cw and L["bbox"].x0 > margin + 2.5 * body \
             and not EQNO.fullmatch(_clean(L["text"])) \
-            and len(re.findall(r"\b[a-z]{2,}\b", L["text"])) < 4      # an indented line of words is prose
+            and _word_count(L["text"]) < 4                         # an indented line of words is prose
     cand = [L for L in lines if setin(L)]
     # a piece of a prose line (math inside a sentence) shares its row with words: not a display line
     rowmate = lambda L, M: min(L["bbox"].y1, M["bbox"].y1) - max(L["bbox"].y0, M["bbox"].y0) > \
@@ -3845,9 +3845,13 @@ def _one_column_bands(lines, nums, body):
     # a wide equation can start closer to the margin than a centred one: a line of math only (no words), set
     # in at least a little, on the row of an equation number or of a set-in math line, is part of the display
     def near_margin_math(L):
-        return id(L) not in num_ids and L["bbox"].width < 0.8 * cw and L["bbox"].x0 > margin + 0.5 * body \
-            and not re.search(r"[A-Za-z]{2,}", MATH_WORDS.sub(" ", L["text"])) \
-            and not EQNO.fullmatch(_clean(L["text"]))
+        # (a wide formula's first sign, "−" or "tr", can sit right at the margin)
+        return id(L) not in num_ids and L["bbox"].width < 0.8 * cw \
+            and (L["bbox"].x0 > margin + 0.5 * body or (L["bbox"].width < 3 * body and not re.search(
+                r"[A-Za-z0-9]", MATH_WORDS.sub(" ", _clean(L["text"]))))) \
+            and not _word_count(L["text"], short=False) \
+            and not re.search(r"[A-Za-z]{4,}", MATH_WORDS.sub(" ", L["text"])) \
+            and not EQNO.fullmatch(_clean(L["text"]))        # ("5Specifically, z" starts a footnote)
     cids = {id(L) for L in cand}
     extra_math = [L for L in lines if id(L) not in cids and near_margin_math(L)]
     grew = True
@@ -3897,25 +3901,28 @@ def _one_column_bands(lines, nums, body):
     # (a numerator at the far end of a tall equation is closer to the next number down)
     band_of = {id(L): k for k, b in bands.items() for L in b}
     seq_at = {L.get("seq"): L for L in lines if "seq" in L}
-    changed = True
-    while changed:
-        changed = False
-        for L in list(left):
-            for dq in (-1, 1, -2, 2):
-                M = seq_at.get(L.get("seq", -99) + dq)
-                if M is not None and id(M) in band_of and \
-                        min(_ink(L).y1, _ink(M).y1) - max(_ink(L).y0, _ink(M).y0) > 0:
-                    k = band_of[id(M)]
-                    bands[k].append(L); rects[k] |= L["bbox"]; band_of[id(L)] = k; left.remove(L)
-                    changed = True
-                    break
+    def stored_beside():
+        changed = True
+        while changed:
+            changed = False
+            for L in list(left):
+                for dq in (-1, 1, -2, 2):
+                    M = seq_at.get(L.get("seq", -99) + dq)
+                    if M is not None and id(M) in band_of and \
+                            min(_ink(L).y1, _ink(M).y1) - max(_ink(L).y0, _ink(M).y0) > 0:
+                        k = band_of[id(M)]
+                        bands[k].append(L); rects[k] |= L["bbox"]; band_of[id(L)] = k; left.remove(L)
+                        changed = True
+                        break
+    stored_beside()
     for _ in range(3):
         for L in list(left):
             for N in nums:
                 r = rects[id(N)]
                 if bands[id(N)] and L["bbox"].intersects(pymupdf.Rect(r.x0 - 2, r.y0 - 1.2 * body, r.x1 + 2, r.y1 + 1.2 * body)):
-                    bands[id(N)].append(L); rects[id(N)] |= L["bbox"]; left.remove(L)
+                    bands[id(N)].append(L); rects[id(N)] |= L["bbox"]; band_of[id(L)] = id(N); left.remove(L)
                     break
+        stored_beside()      # the start of a row that reaches further left than the rows nearer the number
     for k in bands:                                     # keep the page's reading order
         bands[k].sort(key=lambda L: lines.index(L))
     return bands
@@ -3994,6 +4001,41 @@ MATH_WORDS = re.compile(r"(?<![A-Za-z])(?:log|ln|exp|sin|cos|tan|sinh|cosh|tanh|
                         r"Tr|tr|dvol|vol|Re|Im|deg|ker|id|Hom|End|Ric|diag|span|rank|sgn|arg)(?![A-Za-z])")
 # an equation number: "(12)", "(3a)", or by section "(2.5)", "(3.291)"
 EQNO = re.compile(r"\(\d{1,3}(?:\.\d{1,3}){0,2}[a-z]?\)")
+
+
+# short words of a sentence; two letters set as an index ("hk", "bn", "ns") are not words
+SHORT_WORDS = {"a", "an", "as", "at", "be", "by", "if", "in", "is", "it", "of", "on", "or", "so", "to", "we"}
+
+
+def _word_count(text, short=True):
+    """How many words of a sentence a line holds: runs of three or more letters that are not function names
+    ("sin", "max"), plus, with short, the common one- and two-letter words standing alone. Letters set as
+    indices ("hu(v) hw(v) bk") are not counted."""
+    text = MATH_WORDS.sub(" ", _clean(text))
+    n = len(re.findall(r"(?<!\w)[A-Za-z][a-z]{2,}(?!\w)", text))
+    if short:
+        n += sum(1 for w in re.findall(r"(?<!\S)[A-Za-z]{1,2}(?!\S)", text) if w.lower() in SHORT_WORDS)
+    return n
+
+
+def _inside_lines(band, N, lines, taken):
+    """Lines that sit wholly within the height of the formula's box and start inside it, left of its number:
+    the row of a case list that reads as words ("1, if the subset is selected,") and the pieces of its brace
+    beside it. Words printed inside a formula's box are part of the formula."""
+    if not band:
+        return band
+    rect = pymupdf.Rect(band[0]["bbox"])
+    for L in band:
+        rect |= L["bbox"]
+    ids = {id(L) for L in band} | {id(N)}
+    for L in lines:
+        b = L["bbox"]
+        if id(L) in ids or id(L) in taken or EQNO.fullmatch(_clean(L["text"])):
+            continue
+        if b.y0 >= rect.y0 - 1 and b.y1 <= rect.y1 + 1 and b.x0 >= rect.x0 - 1 and b.x1 <= N["bbox"].x0 - 4 \
+                and b.x0 < rect.x1:
+            band.append(L); ids.add(id(L))
+    return band
 
 
 def _stream_text(band, N):
@@ -4113,6 +4155,7 @@ def _find_equations(page, lines, body):
                 continue
             others = {id(L) for M in nums if M is not N for L in (bands.get(id(M)) or [])} | used
             band = _edge_lines(band, N, lines, others, body)
+            band = _inside_lines(band, N, lines, others)
             rect = pymupdf.Rect(N["bbox"])
             for L in band:
                 rect |= L["bbox"]
@@ -4155,6 +4198,18 @@ def _find_equations(page, lines, body):
             # is prose, not part of the formula, unless it shares the number's line
             if PROSE_RUN.search(_clean(L["text"])) and not (L["bbox"].y0 < N["bbox"].y1 and L["bbox"].y1 > N["bbox"].y0):
                 return False
+            if not (L["bbox"].y0 < N["bbox"].y1 and L["bbox"].y1 > N["bbox"].y0):
+                # the short last line of a paragraph, or the lead-in, starts at the column's edge and has words
+                # ("which we verify numerically in Fig. 1.", "where Π = U/v and ω = ΩH/v.")
+                if L["bbox"].x0 < cx0 + 0.5 * body and _word_count(L["text"], short=False) >= 2:
+                    return False
+                # a piece of a sentence's line (the math inside it, or its first words) shares its row with words
+                for M in col_lines:
+                    if M is not L and M is not N and _word_count(M["text"]) >= 2 and \
+                            min(L["bbox"].y1, M["bbox"].y1) - max(L["bbox"].y0, M["bbox"].y0) > \
+                            0.5 * min(L["bbox"].height, M["bbox"].height) and \
+                            (M["bbox"].width >= 0.3 * cw or M["bbox"].x0 < cx0 + 0.5 * body):
+                        return False
             return True
 
         seq = col_lines
@@ -4174,6 +4229,7 @@ def _find_equations(page, lines, body):
         if not band:
             continue
         band = _edge_lines(band, N, col_lines, used, body)
+        band = _inside_lines(band, N, col_lines, used)
         rect = pymupdf.Rect(N["bbox"])
         for L in band:
             rect |= L["bbox"]

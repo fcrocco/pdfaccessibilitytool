@@ -235,16 +235,37 @@ def _cache_file(key: str) -> str | None:
     return os.path.join(d, key + ".json")
 
 
-def cache_get(key: str) -> dict | None:
-    """An earlier reading of the same PDF: {"pages": {page: markdown}, "seconds": ..., "arxiv": ...}, or None."""
+def cache_get(key: str, any_entry: bool = False) -> dict | None:
+    """An earlier reading of the same PDF: {"pages": {page: markdown}, "seconds": ..., "arxiv": ..., "models": ...},
+    or None. Without any_entry, only one that holds Marker's pages."""
     p = _cache_file(key)
     try:
         with open(p, encoding="utf-8") as f:
             got = json.load(f)
         os.utime(p)                    # kept as long as it is used (deleted after the retention period otherwise)
-        return got if got.get("pages") else None
+        return got if (got.get("pages") or any_entry and isinstance(got, dict)) else None
     except (OSError, ValueError, TypeError):
         return None
+
+
+def cache_update(key: str, **fields) -> None:
+    """Add to the saved entry of a PDF (its arXiv reading, the free models' readings) without touching the rest."""
+    p = _cache_file(key)
+    if not p:
+        return
+    try:
+        with open(p, encoding="utf-8") as f:
+            entry = json.load(f)
+        if not isinstance(entry, dict):
+            entry = {}
+    except (OSError, ValueError):
+        entry = {}
+    entry.update(fields)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(entry, f, ensure_ascii=False)
+    os.replace(tmp, p)
 
 
 def cache_put(key: str, pages_md: dict, seconds: float, arxiv: dict | None = None) -> None:
@@ -736,7 +757,8 @@ SHARP_LIKE_RE = re.compile(r"\\#|\\natural(?![a-zA-Z])")
 
 
 def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "",
-          more: bool = False, hold: dict | None = None, where: dict | None = None, lines=()) -> dict:
+          more: bool = False, hold: dict | None = None, where: dict | None = None, lines=(),
+          layout=None, layout_ok=()) -> dict:
     """Put proven formulas into the document's paragraphs, list items, and headings.
     pages_md: {page: markdown} from the program (page 0 = unknown page, matched across the whole document).
     edits: {formula id: LaTeX} typed by a reviewer (checked the same way).
@@ -752,6 +774,9 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
     lines: ids (among those in where) of equations set on lines of their own inside a paragraph, read from their
     picture: checked like a display equation (the same marks, the same number of times), since the text can't say
     where each character sits in a layout of several rows.
+    layout: the document's math_layout.Review, when the layout check is on: a formula whose parts don't sit on
+    the page as its reading says is found, so later formulas stay in step, but left as styled text (listed with
+    "layout": True). layout_ok: formula ids a reviewer chose to use as math all the same.
     Sets doc.math = {id: {...}}. Returns counts for the report."""
     edits = edits or {}
     keep_text = set(keep_text or ())
@@ -826,6 +851,8 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
         return None
 
     where = where or {}
+    layout_ok = set(layout_ok or ())
+    glyph_map = {}                     # slot -> the page glyph of each character of its text as it stands now
     slot_of = {(id(b), k): i for i, (b, k) in enumerate(slots)}
     shift = {}                         # slot -> characters taken out so far by formulas placed in it
 
@@ -911,14 +938,25 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
                               "why": f"its characters are part of a longer formula read after it ({longer})"})
             continue
         res = cut(st, a, bnd, mid)
-        if fid in hold and fid not in edits and fid not in keep_text:
+        off_place = None
+        if layout is not None and fid not in hold and fid not in edits and fid not in keep_text and fid not in layout_ok:
+            if i not in glyph_map:
+                glyph_map[i] = layout.stream_glyphs(slots[i][0], slots[i][1], st)
+            if glyph_map[i] is not None:
+                off_place = layout.inline(glyph_map[i][a:bnd], c["mathml"])
+        if (fid in hold or off_place) and fid not in edits and fid not in keep_text:
             ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si and not tied else 0
             if ahead < 2500 and not tied:
                 cursor[page] = (i, bnd)
             counts["held"] = counts.get("held", 0) + 1
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
-                              "why": hold[fid], "held": True,
-                              "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", res[1])) if res else ""})
+                              "why": hold.get(fid) or off_place, "held": True,
+                              "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", res[1])) if res else "",
+                              "near": _near(res[0], mid) if res else ""}
+                             | ({"layout": True, "mathml": _compact(c["mathml"]), "speech": c.get("speech", "")}
+                                if fid not in hold else {}))
+            if fid not in hold:
+                counts["layout"] = counts.get("layout", 0) + 1
             continue
         if fid in keep_text:
             ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si else 0
@@ -937,6 +975,10 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
         new_html, orig_html = res
         put(slots[i], new_html)
         streams[i] = Stream(new_html)
+        if glyph_map.get(i) is not None:
+            glyph_map[i] = glyph_map[i][:a] + [None] + glyph_map[i][bnd:]
+            if len(glyph_map[i]) != len(streams[i].chars):
+                del glyph_map[i]                 # lined up afresh when the next formula of this text is checked
         shift[i] = shift.get(i, 0) + (bnd - a) - 1
         # continue after the placeholder: count characters before it
         ph = PLACEHOLDER.format(mid)
@@ -948,12 +990,25 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
         doc.math[mid] = {"id": fid, "page": page, "latex": latex, "mathml": _compact(c["mathml"]),
                          "speech": c.get("speech", ""), "orig_html": orig_html,
                          "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", orig_html)),
+                         "near": _near(new_html, mid),
                          "edited": fid in edits, "read_latex": read_latex[fid],
                          "check": unchecked(c["mathml"]) + [n for n in notes if n not in unchecked(c["mathml"])]}
         counts["used"] += 1
         mid += 1
     doc.math_unmatched = unmatched
     return counts
+
+
+def _near(html: str, mid: int) -> str:
+    """The words just before and after a formula's place (remembered fixes tell look-alike formulas apart by them)."""
+    ph = PLACEHOLDER.format(mid)
+    if ph not in html:
+        return ""
+    from . import remembered
+    def text(h):
+        return _html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"\x00MATH:\d+\x00", " ", h)))
+    before, after = html.split(ph, 1)
+    return remembered.near_words(text(before), text(after))
 
 
 DISPLAY_RE = re.compile(r"\$\$(.+?)\$\$", re.S)
@@ -1090,7 +1145,7 @@ def _letters(text: str) -> str:
     return "".join(sorted(c for ch in text for c in fold(ch) if c.isalnum()))
 
 
-def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts) -> None:
+def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts, layout=None, layout_ok=()) -> None:
     """The article's own LaTeX, for equations whose number in this copy differs from the source's (a journal
     renumbers, an appendix counts on, a later version adds an equation): an equation still shown as a picture
     takes the one formula of the source that shows exactly its printed marks. Only when a single formula of
@@ -1123,6 +1178,15 @@ def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts) ->
             continue
         pool = [h for h in pool if h[0] != fid]
         c = conv[latex]
+        off_place = layout.display(b, c["mathml"]) if layout is not None and fid not in edits \
+            and fid not in layout_ok else None
+        if off_place:
+            counts["layout"] = counts.get("layout", 0) + 1
+            doc.math_unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": latex, "display": True,
+                                       "why": off_place, "layout": True, "orig_text": b.text,
+                                       "mathml": _compact(c["mathml"]), "speech": c.get("speech", "")})
+            b.math_off_place = fid
+            continue
         for u in [u for u in doc.math_unmatched if u.get("id") == fid and not u.get("kept")]:
             doc.math_unmatched.remove(u)                # it was tried under its number first, and missed
             counts["not_matched"] = max(0, counts["not_matched"] - 1)
@@ -1137,13 +1201,15 @@ def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts) ->
 
 
 def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "",
-                  by_content: bool = False) -> dict:
+                  by_content: bool = False, layout=None, layout_ok=()) -> dict:
     """Numbered display equations: the reader's version replaces the picture of the equation when it shows
     exactly the printed characters (the same marks, the same number of times; the page's text layer can't
     say where each one sits in a 2-D layout, so a person may still check it). Matched by equation number.
     Adds the formulas to doc.math (ids "d<page>.<number>", after prefix) and sets block.math for the renderer.
-    An equation a first reading already placed (or a person kept as a picture) is left alone."""
+    An equation a first reading already placed (or a person kept as a picture) is left alone.
+    layout, layout_ok: as in apply; an equation whose reading doesn't sit as it is printed stays a picture."""
     edits, keep_text = edits or {}, set(keep_text or ())
+    layout_ok = set(layout_ok or ())
     eqs = [b for b in doc.blocks if b.kind == "equation" and b.caption]
     found = []
     for page in sorted(pages_md):
@@ -1195,6 +1261,17 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
                                                "orig_text": b.text})
             b.math_kept = True
             continue
+        off_place = layout.display(b, c["mathml"]) if layout is not None and fid not in edits \
+            and fid not in layout_ok else None
+        if off_place:
+            counts["not_matched"] += 1
+            counts["layout"] = counts.get("layout", 0) + 1
+            doc.math_unmatched.append(entry | {"why": off_place, "layout": True, "orig_text": b.text,
+                                               "mathml": _compact(c["mathml"]), "speech": c.get("speech", "")})
+            # the picture stays. A rules reading may still take it; the models are not asked to read it again
+            # (that would add their time to the document)
+            b.math_off_place = fid
+            continue
         f = entry | {"mathml": _compact(c["mathml"]), "speech": c.get("speech", ""), "orig_html": "",
                      "orig_text": b.text, "edited": fid in edits,
                      "check": sorted(set(unchecked(c["mathml"]) + ["layout"]))}
@@ -1202,7 +1279,7 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
         b.math = f
         counts["used"] += 1
     if by_content:
-        _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts)
+        _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts, layout, layout_ok)
     # Display equations without a number: printed as a paragraph of their own (the tool doesn't cut them out).
     # The reading is used when it shows exactly that paragraph's marks (same allowances as above); the
     # paragraph's text is kept as the original for the word-for-word check.
@@ -1294,6 +1371,8 @@ def render_inline(h: str, math: dict, for_pdf: bool) -> str:
         if not f:
             return ""
         cls = "imath imath-block" if f.get("block") else "imath"
+        if f.get("scanned"):
+            cls += " imath-scan"                         # read from a scanned page's picture (allowed_changes)
         if len(f.get("orig_text") or "") > 60:
             cls += " imath-long"                         # may wrap: kept on one line it can run off the page
         if for_pdf:

@@ -4,6 +4,7 @@ import importlib
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -397,6 +398,39 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     m2 = webapp.jobs.load_math(webapp.db.get(again))
     assert not m2.get("error") and m2["counts"]["read"] == m["counts"]["read"]
     assert "reused that saved reading" in client.get(f"/jobs/{again}/ai-log").text
+    # a formula the layout check holds (its characters match, its parts sit elsewhere): listed first with its
+    # reading, and a person can choose Use as Math; the choice reaches the next build
+    import json as _j
+    job = webapp.db.get(again)
+    mpath = next(Path(webapp.jobs.run_dir(job["id"], job["run_no"])).glob("*_math.json"))
+    held = {"id": "r1.7", "page": 1, "latex": "x_{t0}", "read_latex": "x_{t0}", "held": True, "layout": True,
+            "why": "where its parts sit differs from the page: a raised or lowered part is printed somewhere else",
+            "orig_text": "xt0", "speech": "x sub t 0",
+            "mathml": '<math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>x</mi><mrow><mi>t</mi><mn>0</mn></mrow></msub></math>'}
+    mfile = _j.load(open(mpath))
+    mfile["unmatched"] = (mfile.get("unmatched") or []) + [held]
+    _j.dump(mfile, open(mpath, "w"))
+    fp = client.get(f"/jobs/{again}/formulas").text
+    first = fp.split('<fieldset class="review-item formula-item"')[1]
+    assert "where its parts sit differs from the page" in first and "How it was read" in first and "Use as Math<" in first
+    row = next(k for k, v in re.findall(r'name="fid_(\w+)" value="([^"]+)"', fp) if v == "r1.7")
+    post = lambda action: client.post(f"/jobs/{again}/formulas", follow_redirects=False, data={
+        "csrf": tok, "do": f"{action}:{row}", **{f"fid_{k}": v for k, v in re.findall(r'name="fid_(\w+)" value="([^"]+)"', fp)}})
+    r = post("use")
+    assert "done=use" in r.headers["location"] and webapp.jobs.load_review(again)["math_layout_ok"] == ["r1.7"]
+    fp2 = client.get(r.headers["location"]).text
+    assert "will be read as math" in fp2 and "Leave as Printed" in fp2 and "You have 1 change" in fp2
+    assert webapp.jobs.inputs_hash(webapp.jobs.load_review(again)) != job["inputs_hash"]
+    side = webapp.jobs.write_math_sidecar(again, job, webapp.jobs.load_review(again), str(tmp_path))
+    assert _j.load(open(side))["layout_ok"] == ["r1.7"]
+    # the tool's own readers keep no pages: the reviewer's choices still reach a rebuild
+    mfile["pages"] = {}
+    _j.dump(mfile, open(mpath, "w"))
+    assert webapp.jobs.write_math_sidecar(again, job, webapp.jobs.load_review(again), str(tmp_path))
+    assert post("text").status_code == 303 and webapp.jobs.load_review(again)["math_layout_ok"] == []
+    assert "r1.7" not in (webapp.jobs.load_review(again).get("math_keep_text") or [])
+    changes = [c for e in webapp.jobs.read_changes(again) for c in e.get("changes") or []]
+    assert "Formula r1.7: used as math as it was read" in changes and "Formula r1.7: back to as printed" in changes
     for jid in (job_id, again):
         assert client.post(f"/jobs/{jid}/delete", data={"csrf": tok, "confirm": "1"}).status_code == 200
         assert cache[0].exists() == (jid == job_id)          # kept while the other copy still uses it
@@ -497,3 +531,103 @@ def test_dynamic_xfa_form_warning(app_env):
     webapp.worker.run_job(job_id)
     assert "dynamic form made in Adobe LiveCycle" in client.get(f"/jobs/{job_id}").text
     assert "dynamic Adobe form" in client.get(f"/jobs/{job_id}/report").text
+
+
+def test_scan_results_saved_by_pdf_and_deleted_with_the_last_copy(app_env, monkeypatch, tmp_path):
+    client, webapp, pdfdir = app_env
+    import hashlib
+    from PIL import Image
+    from pdfa11y import scan_cache
+    pdf = tmp_path / "scan.pdf"
+    pdf.write_bytes(b"%PDF-1.4 a scan")
+    monkeypatch.setenv("SCAN_CACHE_DIR", webapp.jobs.scan_cache_dir())
+    key = scan_cache.start(str(pdf))
+    assert key == hashlib.sha256(pdf.read_bytes()).hexdigest()
+    img, calls = Image.new("L", (20, 10), 255), []
+    def ocr():
+        calls.append(1)
+        return {"text": ["Hello"]}
+    # the slow step runs once for a picture; the same picture and settings get the saved result back, a different
+    # picture or setting runs it again
+    assert scan_cache.memo("ocr", img, ["eng"], ocr) == {"text": ["Hello"]}
+    assert scan_cache.memo("ocr", img, ["eng"], ocr) == {"text": ["Hello"]} and len(calls) == 1
+    scan_cache.memo("ocr", img, ["fra"], ocr)
+    scan_cache.memo("ocr", Image.new("L", (20, 10), 0), ["eng"], ocr)
+    assert len(calls) == 3
+    folder = os.path.join(webapp.jobs.scan_cache_dir(), key)
+    assert len(os.listdir(folder)) == 3
+    # nothing is saved without the folder setting
+    monkeypatch.delenv("SCAN_CACHE_DIR")
+    assert scan_cache.start(str(pdf)) == "" and scan_cache.memo("ocr", img, ["eng"], ocr) and len(calls) == 4
+    # two documents are this PDF: deleting one keeps the saved results, deleting the other deletes them
+    ids = []
+    for n in range(2):
+        jid = f"{n:032x}"
+        os.makedirs(webapp.jobs.job_dir(jid), exist_ok=True)
+        (Path(webapp.jobs.job_dir(jid)) / "source.pdf").write_bytes(pdf.read_bytes())
+        ids.append(jid)
+    webapp.jobs.remove(ids[0])
+    assert os.path.isdir(folder)
+    webapp.jobs.remove(ids[1])
+    assert not os.path.exists(folder)
+    # results not used within the retention period are deleted too
+    os.makedirs(folder)
+    webapp.jobs.prune_math_cache(time.time() - 60)
+    assert os.path.isdir(folder)
+    os.utime(folder, (time.time() - 3600, time.time() - 3600))
+    webapp.jobs.prune_math_cache(time.time() - 60)
+    assert not os.path.exists(folder)
+
+
+def test_remembered_picture_fix_is_suggested_on_a_later_upload(app_env):
+    client, webapp, pdfdir = app_env
+    def run(name):
+        jid = upload(client, make_pdf(str(pdfdir / name))).headers["location"].split("/jobs/")[1].split("?")[0]
+        while (j := webapp.db.claim_next()) not in (jid, None):
+            webapp.db.update(j, status="failed")
+        webapp.worker.run_job(jid)
+        return jid
+    first = run("remember1.pdf")
+    tok = csrf(client)
+    key = re.search(r'name="key_0" value="([^"]+)"', client.get(f"/jobs/{first}/review").text).group(1)
+    # a person's own wording, approved, is remembered
+    client.post(f"/jobs/{first}/review", data={"csrf": tok, "key_0": key, "alt_0": "Gray box marking the logo",
+                                                "approved_0": "on"})
+    saved = json.loads(Path(webapp.jobs.remembered_path()).read_text())
+    assert [v["alt"] for v in saved["pictures"].values()] == ["Gray box marking the logo"]
+    assert "Francesco" not in json.dumps(saved) and "remember1" not in json.dumps(saved)   # no names kept
+    # another upload with the same picture (anyone's) gets it as a suggestion: not approved, marked as such
+    again = run("remember2.pdf")
+    v = webapp.jobs.load_review(again)["alts"][key]
+    assert v["alt"] == "Gray box marking the logo" and v["source"] == "remembered" and not v["approved"]
+    page = client.get(f"/jobs/{again}/review").text
+    assert ">Suggested<" in page and "Suggested from an earlier review" in page
+    assert webapp.db.get(again)["status"] == "review"
+    for jid in (first, again):
+        webapp.jobs.remove(jid); webapp.db.delete(jid)
+    os.remove(webapp.jobs.remembered_path())
+
+
+def test_remembered_formula_fix_needs_the_same_nearby_words(app_env, monkeypatch):
+    client, webapp, pdfdir = app_env
+    from pdfa11y import remembered
+    webapp.jobs.use_remembered()
+    rec = {"orig_text": "S", "near": "let | be the", "latex": "S"}
+    remembered.remember_formula(rec, "\\mathcal{S}")
+    remembered.remember_formula({"orig_text": "S", "near": " | "}, "\\mathcal{S}")      # no words: not kept
+    remembered.remember_formula({"orig_text": "x+y", "display": True}, "x + y")
+    assert len(remembered.load()["formulas"]) == 2
+    math = {"formulas": [dict(rec, id="r1.0", page=1, check=[]),
+                         dict(rec, id="r2.0", page=2, near="sub | of the", check=[]),
+                         {"id": "d3.1", "page": 3, "orig_text": "x+y", "latex": "x+y", "display": True, "check": []}],
+            "unmatched": [dict(rec, id="r4.0", page=4, held=True, why="held")]}
+    groups, unmatched = webapp.main._formula_rows(math, {})
+    by_id = {g["ids"][0]: g for g in groups}
+    assert by_id["r1.0"]["suggested"] == by_id["r1.0"]["edit_latex"] == "\\mathcal{S}"
+    assert "suggested" not in by_id["r2.0"]                 # the same letter with other words around it
+    assert "suggested" not in by_id["d3.1"]                 # the suggestion reads the same: nothing to offer
+    assert unmatched[0]["suggested"] == "\\mathcal{S}"
+    # once the reviewer has approved what the tool read, nothing is suggested
+    groups, _ = webapp.main._formula_rows(math, {"math_checked": ["r1.0"]})
+    assert "suggested" not in groups[0]
+    os.remove(webapp.jobs.remembered_path())

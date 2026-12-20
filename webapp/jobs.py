@@ -99,6 +99,9 @@ def review_changes(before: dict, after: dict) -> list:
     kta, ktb = set(before.get("math_keep_text") or []), set(after.get("math_keep_text") or [])
     for fid in sorted(kta ^ ktb):
         out.append(f"Formula {fid}: left as styled text" if fid in ktb else f"Formula {fid}: used as math again")
+    oa, ob = set(before.get("math_layout_ok") or []), set(after.get("math_layout_ok") or [])
+    for fid in sorted(oa ^ ob):
+        out.append(f"Formula {fid}: used as math as it was read" if fid in ob else f"Formula {fid}: back to as printed")
     ca, cb = set(before.get("math_checked") or []), set(after.get("math_checked") or [])
     for fid in sorted(ca ^ cb):
         out.append(f"Formula {fid}: approved" if fid in cb else f"Formula {fid}: approval withdrawn")
@@ -179,6 +182,8 @@ def inputs_hash(review: dict) -> str:
         content["math_edits"] = dict(sorted(review["math_edits"].items()))
     if review.get("math_keep_text"):
         content["math_keep_text"] = sorted(review["math_keep_text"])
+    if review.get("math_layout_ok"):
+        content["math_layout_ok"] = sorted(review["math_layout_ok"])
     if review.get("field_labels"):
         content["field_labels"] = dict(sorted(review["field_labels"].items()))
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
@@ -233,10 +238,15 @@ def write_math_sidecar(job_id, job, review: dict, rdir: str):
     """For a rebuild: the previous run's math reading plus the reviewer's LaTeX edits, so the math-reading
     program doesn't run again."""
     prev = load_math(job)
-    if not prev.get("pages"):
+    # an earlier reading of any kind: Marker's pages, the pictures' readings of a scan, the article's arXiv LaTeX,
+    # or the tool's own rules and models (which keep no pages: their formulas are read again from the document,
+    # and the choices still apply)
+    if not (prev.get("pages") or prev.get("scan_readings") or (prev.get("arxiv") or {}).get("pages")
+            or prev.get("counts")):
         return None
     prev["edits"] = dict(review.get("math_edits") or {})
     prev["keep_text"] = sorted(review.get("math_keep_text") or [])
+    prev["layout_ok"] = sorted(review.get("math_layout_ok") or [])
     p = os.path.join(rdir, "reviewed.math.json")
     with open(p, "w") as f:
         json.dump(prev, f, ensure_ascii=False)
@@ -341,20 +351,99 @@ def _alt_fingerprints(jdir: str) -> set:
     return out
 
 
+def remembered_path() -> str:
+    """Reviewers' fixes offered again as suggestions on later uploads (pdfa11y/remembered.py). Not tied to one
+    document, so not deleted with documents."""
+    return os.path.join(settings.data_dir, "remembered_fixes.json")
+
+
+def use_remembered() -> None:
+    os.environ["REMEMBERED_FIXES"] = remembered_path()
+
+
+def remember_alts(job, result, before: dict, review: dict) -> int:
+    """Alt text a person approved that differs from what the tool drafted: remembered for the same picture in
+    later uploads. Returns how many were remembered."""
+    from pdfa11y import remembered
+    use_remembered()
+    idx_path = os.path.join(run_dir(job["id"], job["run_no"]), "images", "index.json")
+    try:
+        with open(idx_path) as f:
+            idx = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    drafts = (result or {}).get("alts") or {}
+    n = 0
+    for key, v in review.get("alts", {}).items():
+        was = (before.get("alts") or {}).get(key) or {}
+        if not v.get("approved") or not idx.get(key):
+            continue
+        fields = ("alt", "description", "decorative", "latex")
+        now = [v.get(k) or "" for k in fields]
+        if was.get("approved") and [was.get(k) or "" for k in fields] == now:
+            continue                                   # nothing new from this save
+        d = drafts.get(key) or {}
+        if [d.get(k) or "" for k in fields] == now and d.get("source") != "remembered":
+            continue                                   # the tool's own draft, approved as it was
+        try:
+            with open(os.path.join(os.path.dirname(idx_path), idx[key]), "rb") as f:
+                png = f.read()
+        except OSError:
+            continue
+        remembered.remember_picture(png, v)
+        n += 1
+    return n
+
+
+def scan_cache_dir() -> str:
+    """Saved results of a scan's slow steps (OCR, layout and table models) by PDF fingerprint, one folder each."""
+    return os.path.join(settings.data_dir, "scan_cache")
+
+
+def _scan_fingerprints(jdir: str) -> set:
+    """The fingerprint (hash of the bytes) of a job's uploaded PDF, worked out once and kept beside it."""
+    note = os.path.join(jdir, "source.sha256")
+    try:
+        with open(note, encoding="utf-8") as f:
+            key = f.read().strip()
+        if re.fullmatch(r"[0-9a-f]{64}", key):
+            return {key}
+    except OSError:
+        pass
+    src = os.path.join(jdir, "source.pdf")
+    if not os.path.exists(src):
+        return set()
+    h = hashlib.sha256()
+    try:
+        with open(src, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        with open(note, "w", encoding="utf-8") as f:
+            f.write(h.hexdigest())
+    except OSError:
+        pass
+    return {h.hexdigest()}
+
+
 def remove(job_id):
-    """Delete a document's files. Its saved formula reading and alt-text drafts go too, unless another document
-    is the same PDF."""
+    """Delete a document's files. Its saved formula reading, alt-text drafts, and scan results go too, unless
+    another document is the same PDF."""
     mine = _math_fingerprints(job_dir(job_id))
     mine_alt = _alt_fingerprints(job_dir(job_id))
+    mine_scan = _scan_fingerprints(job_dir(job_id)) if os.path.isdir(scan_cache_dir()) else set()
     shutil.rmtree(job_dir(job_id), ignore_errors=True)
     for keys, finder, folder in ((mine, _math_fingerprints, math_cache_dir()),
-                                 (mine_alt, _alt_fingerprints, alt_cache_dir())):
+                                 (mine_alt, _alt_fingerprints, alt_cache_dir()),
+                                 (mine_scan, _scan_fingerprints, scan_cache_dir())):
         if not keys:
             continue
         others = set()
         for d in glob.glob(os.path.join(settings.jobs_dir, "*")):
             others |= finder(d)
         for key in keys - others:
+            if folder == scan_cache_dir():
+                shutil.rmtree(os.path.join(folder, key), ignore_errors=True)
+                continue
             try:
                 os.remove(os.path.join(folder, key + ".json"))
             except OSError:
@@ -362,11 +451,17 @@ def remove(job_id):
 
 
 def prune_math_cache(cutoff: float) -> None:
-    """Saved formula readings and alt-text drafts not used since the retention cutoff are deleted, like the
-    documents."""
+    """Saved formula readings, alt-text drafts, and scan results not used since the retention cutoff are deleted,
+    like the documents."""
     for p in glob.glob(os.path.join(math_cache_dir(), "*.json")) + glob.glob(os.path.join(alt_cache_dir(), "*.json")):
         try:
             if os.path.getmtime(p) < cutoff:
                 os.remove(p)
+        except OSError:
+            pass
+    for d in glob.glob(os.path.join(scan_cache_dir(), "*")):
+        try:
+            if os.path.isdir(d) and os.path.getmtime(d) < cutoff:
+                shutil.rmtree(d, ignore_errors=True)
         except OSError:
             pass

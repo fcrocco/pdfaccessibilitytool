@@ -58,6 +58,32 @@ with no character added or missing, raised and lowered characters in the same pl
 then the text is replaced by a placeholder; the renderer writes MathML with the original text in
 `data-a11y-original` (HTML), or the original styled text inside a span that `render._tag_inline_formulas` tags as
 `<Formula>` with `/Alt` (PDF). Unmatched formulas stay as styled text and are listed on the Check Formulas page.
+
+**The layout check** (`pdfa11y/math_layout.py`, with every reading). The character check can't see where a
+character sits: a display equation's layout, a fraction, an accent, a script inside a script. So a formula that
+passed it is also lined up with the printed characters (`math_page.py`: place, size, font, and the thin drawn
+lines), and what the MathML says is tested against those places: one row shares a baseline and a size and runs
+left to right; a raised or lowered part is smaller, above or below its base, and next to it; a fraction's top is
+over its bottom; limits are over and under their sign; an accent is over its own character; the drawn lines
+(fraction bars, roots, lines over and under) are as many as the reading has; rows are in order. Two printed
+copies of one character can't be told apart by the text, so other copies are tried before a rule counts as
+broken. A formula that breaks a rule is not put in: it stays as printed (a display equation stays a picture, and
+the models are not asked to read it again, which would add their time), and it is listed first on Check
+Formulas with its reading, where a person can choose **Use as Math** (`layout_ok` in the math file) or correct the
+LaTeX. The text is lined up with the page once, before any formula is placed, and the rules reader uses the same
+line-up (`math_layout.Review`), so the check adds a few thousandths of a second per formula and no second pass
+over the page. `MATH_LAYOUT_CHECK=0` turns it off.
+
+**Spoken text** (`tools/math_speech.js`). Speech Rule Engine's ClearSpeak guesses wrong for much of what papers
+print, so the copy of the MathML sent to it is changed first, and its words are tidied after; the MathML in the
+output is never changed. A raised part that is plainly a label (it holds a comma, stands in parentheses, is a
+dagger, star, sharp, or infinity sign, a zero, an upright or Greek letter, or a run of letters), and a power on a
+name followed by its argument (which the engine would reorder: "the q-th power of L of U"), is spoken in place as
+"superscript ...", like "sub ..."; real powers stay ("x squared", "e raised to the negative x power"). Also: "the
+norm of" (not "the metric of"), "fraktur" (not "German"), no "normal" or "italic" style words, "partial bar",
+"z dot", "underbar" for a line under a letter, "vertical bar" (not "divides"), "bra" and "ket" for quantum states,
+"maps to", "tensor", "direct sum", "perp", "sharp", names the picture reader spelled letter by letter read as one
+word, and no "1 lines Line 1:" before a one-row equation.
 What the match can't prove is flagged there: letter style (`mathvariant`) and the layout of accents, fractions,
 and roots. The reading is saved as `<name>_math.json`; a rebuild reuses it with the reviewer's LaTeX edits
 and the formulas they chose to leave as text (`edits`, `keep_text`; `--math`), so the program doesn't run again.
@@ -77,6 +103,13 @@ the HTML, the picture with the formula's spoken text as the Formula tag's Alt in
 same printed characters, each the same number of times, as the picture's text. Over/underlines, wide hats, and
 stretched brackets (`\left(`, the brace of `cases`) are drawn as lines in the PDF, so they may be missing from the
 page's text; such formulas are flagged "layout" for the person checking. Test pages: 24 of 34 used.
+
+**Equation area** (`extract_digital._find_equations`, `_one_column_bands`): the lines that belong to a numbered
+equation. Letters set as indices ("hu hw bk") are not counted as words (`_word_count`), so a row of them is math;
+a wide equation's first sign at the margin and the start of an upper row join their equation; a row that reads as
+words inside the equation's box (a case list: "1, if the subset is selected,") stays in it (`_inside_lines`). On a
+two-column page the short last line of a paragraph, a lead-in at the column's edge, and pieces that share a row
+with words are sentences, not part of the equation.
 
 **Equation pictures** (`extract_digital.equation_image`, `EQUATION_IMAGES`): the PDF gets a vector copy of the
 printed equation (the page with everything outside the equation's box removed, as SVG with the letters drawn as

@@ -18,7 +18,7 @@
   {% set err = (errors | selectattr(0, 'equalto', 'alt_' ~ it.i) | list) %}
   <fieldset class="review-item {% if it.approved %}is-approved{% endif %} {% if err %}has-error{% endif %}">
     <legend>Image {{ it.i + 1 }} of {{ items|length }}{% if it.kind == 'icon' %} (inline icon){% elif it.kind == 'equation' %} (equation){% endif %}
-      <span class="badge badge-src-{{ it.source or 'none' }}">{% if it.approved %}Approved{% elif it.source == 'ai-draft' %}AI draft{% elif it.source == 'missing' %}Needs alt text{% else %}Not yet approved{% endif %}</span></legend>
+      <span class="badge badge-src-{{ it.source or 'none' }}">{% if it.approved %}Approved{% elif it.source == 'ai-draft' %}AI draft{% elif it.source == 'remembered' %}Suggested{% elif it.source == 'missing' %}Needs alt text{% else %}Not yet approved{% endif %}</span></legend>
     <input type="hidden" name="key_{{ it.i }}" value="{{ it.key }}">
     <div class="review-grid">
       <div class="review-image">
@@ -35,6 +35,7 @@
         <textarea id="latex_{{ it.i }}" name="latex_{{ it.i }}" rows="2" class="mono">{{ it.latex }}</textarea>
         {% else %}
         <label for="alt_{{ it.i }}">Alt text</label>
+        {% if not it.approved and it.source == 'remembered' %}<p class="hint">Suggested from an earlier review: a reviewer wrote this for the same picture in another upload. Check that it fits here, change it if needed, and approve it.</p>{% endif %}
         {% if not it.approved and it.source == 'divider' %}<p class="hint">Marked decorative because it is a thin line or a single color (a divider or border). Untick Decorative if it carries meaning.</p>{% endif %}
         <p class="hint" id="alt_{{ it.i }}-hint">{{ alt_max }} characters or fewer. Longer text is shortened automatically and the full text moves to the description.</p>
         <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="2" data-maxlen="{{ alt_max }}" aria-describedby="alt_{{ it.i }}-hint alt_{{ it.i }}-count{% if err %} alt_{{ it.i }}-error{% endif %}" {% if err %}aria-invalid="true"{% endif %}>{{ it.alt }}</textarea>
