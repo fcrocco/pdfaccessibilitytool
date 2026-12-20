@@ -218,6 +218,10 @@ def candidates(latex: str, shown: str, printed: str) -> list[list[str]]:
         if missing:
             good, m = next(iter(missing.items()))
             rep = _plain_any(good) if m == n else None
+            # a bracket the page lacks may be a drawn one, and the sign the page has may simply be missing from
+            # the reading (a set-minus "\\"): a bracket becomes another bracket, never another kind of sign
+            if bad in "()[]{}|" and good not in "()[]{}|\u27e8\u27e9":
+                rep = None
         elif bad in BRACKETS or bad in SIGNS:
             rep = ""                                        # one too many: take it out
         if rep is not None and (rep or not missing):

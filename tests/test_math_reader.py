@@ -720,6 +720,8 @@ def test_rules_names_and_one_step_repairs():
     assert "\\bar{x}+y" in flat("\\hat{x}+y", "x^+y", "x‾+y")
     assert "\\bar{x}+y" not in flat("\\hat{x}+y", "x^+y", "x+y")
     assert "\\widehat{x}+y" not in flat("\\dot{x}+y", "x˙+y", "x+y")
+    # a tall bracket the page draws is no misread set-minus sign
+    assert flat("\\left(a+b\\right)_{(c)d}", "(a+b)(c)d", "a+b)(c)\\d") == []
     assert "\\tilde{x}+y" in flat("\\hat{x}+y", "x^+y", "x˜+y")
     assert fm.candidates("a+b", "a+b", "a+b") == []
     # the same letter misread every time it occurs; a sign read as its look-alike
