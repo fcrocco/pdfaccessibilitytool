@@ -233,7 +233,7 @@ def write_math_sidecar(job_id, job, review: dict, rdir: str):
     """For a rebuild: the previous run's math reading plus the reviewer's LaTeX edits, so the math-reading
     program doesn't run again."""
     prev = load_math(job)
-    if not prev.get("pages"):
+    if not (prev.get("pages") or prev.get("scan_readings")):    # scans: the pictures' readings
         return None
     prev["edits"] = dict(review.get("math_edits") or {})
     prev["keep_text"] = sorted(review.get("math_keep_text") or [])
