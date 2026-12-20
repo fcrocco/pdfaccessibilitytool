@@ -156,7 +156,10 @@ def test_a_lone_big_sign_counts_with_the_row_it_hangs_in():
     import pymupdf
     from pdfa11y.extract_digital import _ink
     piece = {"text": "∑", "bbox": pymupdf.Rect(267, 204, 280, 214),
-             "spans": [{"text": "∑", "font": "txexs", "origin": (267, 212)}]}
+             "spans": [{"text": "∑", "font": "txexs", "origin": (267, 212), "size": 10}]}
+    tall = {"text": "(", "bbox": pymupdf.Rect(229, 231, 235, 268),
+            "spans": [{"text": "(", "font": "CMEX10", "origin": (229, 238), "size": 10}]}
+    assert _ink(tall) == tall["bbox"]            # (a box that already spans the tall piece is left as it is)
     assert _ink(piece).y0 == 211 and _ink(piece).y1 == 221
     letter = {"text": "x", "bbox": pymupdf.Rect(267, 204, 280, 214),
               "spans": [{"text": "x", "font": "NewTXMI", "origin": (267, 212)}]}

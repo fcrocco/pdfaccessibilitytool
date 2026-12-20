@@ -3807,8 +3807,9 @@ def _label_value_groups(blocks):
 
 def _ink(L):
     """Where a line's ink is. A big sign or a tall bracket of a math extension font (∑, a brace two rows high)
-    hangs below its baseline, while the PDF's box for it sits above: a line holding only such a piece is taken
-    from its baseline down, so it counts with the row it is drawn in, not with the equation above."""
+    hangs below its baseline, while the PDF's box for it may be one text line high and sit above: a line holding
+    only such a piece is then taken from its baseline down, so it counts with the row it is drawn in, not with
+    the equation above."""
     from .math_page import ext_font
     text = L["text"].strip()
     sp = [s for s in L["spans"] if s["text"].strip()]
@@ -3816,6 +3817,8 @@ def _ink(L):
             or "origin" not in sp[0] or not all(ext_font(s.get("font", "")) for s in sp):
         return L["bbox"]
     b, oy = L["bbox"], sp[0]["origin"][1]
+    if b.height > 1.3 * sp[0].get("size", b.height):
+        return b                                 # (a box as tall as the piece itself already holds its ink)
     return pymupdf.Rect(b.x0, oy - 1, b.x1, oy - 1 + b.height)
 
 

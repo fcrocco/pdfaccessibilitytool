@@ -122,7 +122,9 @@ def page_glyphs(page, number: int) -> list[Glyph]:
                 # a wide hat or tilde can span several characters: it is the text's accent only where its place
                 # shows it sits over one character alone (PageMap.glyphs)
                 g.ch, g.font = sign, g.font + WIDE_MARK
-            else:
+            elif sign or g.x1 - g.x0 >= 0.5:
+                # (a printed piece the text doesn't hold; a glyph with no width, such as the bar of ↦, prints
+                # nothing of its own)
                 g.ch, g.font = sign or g.ch, g.font + EXT_MARK
     return out
 
