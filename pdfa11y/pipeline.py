@@ -498,7 +498,37 @@ def scan_reading_ok(latex: str, ocr: str) -> str:
         return "nothing was read"
     if _runaway(latex) or len(latex) > 10 * len(ocr) + 300:
         return "the reader lost its place"
+    if _words_lost(latex, ocr):
+        return "the words printed in it were misread"
     return ""
+
+
+_TEXT_GROUP = re.compile(r"(?:\\(?:operatorname|text|mathrm)\s*\{[^{}]*\}\s*)+")
+
+
+def _letters(s: str) -> str:
+    return "".join(c for c in s.lower() if "a" <= c <= "z")
+
+
+def _words_lost(latex: str, ocr: str) -> bool:
+    """Words printed in a formula ("Prob(first index is +)") that the reader spelled wrong: an English word OCR
+    read there that the reading lacks, or a word the reader wrote (in \\text or \\operatorname) that is neither
+    on the page nor a word ("P B O" for "Prob"). Math letters are not checked: OCR garbles them."""
+    from .audit import _SPELL
+    page = _letters(ocr)
+    read = _letters(re.sub(r"\\[A-Za-z]+", " ", latex))
+    for w in re.findall(r"[A-Za-z]{5,}", ocr):          # (OCR of math makes short words: "pate", "Peal")
+        if w.lower() in _SPELL and w.lower() not in read:
+            return True
+    for m in _TEXT_GROUP.finditer(latex):
+        inner = " ".join(re.findall(r"\{([^{}]*)\}", m.group(0)))
+        run = _letters(inner)
+        if len(run) < 3 or run in page:
+            continue
+        if not all(t.lower() in _SPELL for t in re.findall(r"[A-Za-z]{3,}", inner)) or \
+                not re.search(r"[A-Za-z]{3,}", inner):
+            return True
+    return False
 
 
 def read_scan_math(doc, outdir, name, prev) -> dict | None:

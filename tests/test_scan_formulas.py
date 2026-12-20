@@ -50,3 +50,23 @@ def test_prose_box_is_not_a_formula(monkeypatch):
         formulas={(1, 0): [{"box": (90, 190, 510, 240), "png": b"png"}]}, halves={}), raising=False)
     assert extract_scan._place_model_formulas([(1, 0)], [lines]) == 0
     assert "formula" not in lines[0]
+
+
+def test_misspelled_words_stay_text():
+    # the live reader on Feynman's scan: "Prob" read as letters "P B O", "first index is" as "f s i s"
+    ocr = "Prob(second index is ++)=f,,+f_, [spinx up]"
+    bad = (r"\operatorname { P B O } ( \operatorname { s e c o n d } \operatorname { i n d e x } \operatorname { i s } + )"
+           r" = f _ { + + } + f _ { - + }")
+    assert scan_reading_ok(bad, ocr) == "the words printed in it were misread"
+    bad2 = r"\operatorname { P B } ( \operatorname { f } \operatorname { s } \operatorname { i } \operatorname { s } + ) = f"
+    assert scan_reading_ok(bad2, "Prob(first indexis+)=f,,+f,—[spinz up]") == "the words printed in it were misread"
+    good = r"\operatorname { P r o b } ( \operatorname { n o m a t c h } ) = f _ { + - } + f _ { - + }"
+    assert scan_reading_ok(good, "Prob(no match)= f,_+/f_, [spin y down]") == ""
+
+
+def test_garbled_math_letters_are_not_words():
+    # OCR of math makes look-alike words ("pate", "Dasisjesi"); they don't count against a reading
+    assert scan_reading_ok(r"\rho ( x , x ^ { \prime } ) = \sum _ { \alpha } p _ { \alpha }",
+                           "Ep(x, x’)= 2 pate\"(x)pa(x’).") == ""
+    assert scan_reading_ok(r"F _ { t + 1 } ( \{ s \} ) = \sum _ { \{ s ^ { \prime } \} }",
+                           "Faui(())= & [Dasisjesi.--) ACC)") == ""
