@@ -1029,6 +1029,140 @@ HOLD_WHY = {"root": "it has a root sign, which the characters alone can't place"
             "missing": "the page shows a sign among its characters that the text doesn't hold"}
 
 
+# ---------------------------------------------------------------- runs that are not math
+# Raised and lowered characters are not always math: chemistry (H2O, SO4 2-), ordinals (3rd), degrees typed as a
+# raised "o", and author or footnote marks. Read as math they are spoken with the wrong meaning ("H sub 2 of O",
+# "C equals O" for a double bond, "3 raised to the r d power"), so they stay as the page's styled text.
+ELEMENTS = set("""H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr
+Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os
+Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc
+Lv Ts Og D""".split())
+# words a formula never stands on (an index set beside the word before a symbol: "is ⁴₂He")
+_WORDS = {"is", "the", "of", "and", "an", "to", "in", "on", "at", "by", "for", "or", "as", "with", "from",
+          "are", "was", "be", "its", "this", "that", "we", "it"}
+_GROUP = re.compile(r"[\^_]?\{[^{}]*\}|\\mathrm\{[^{}]*\}")
+_CHARGE = r"(?:\d*[+\-−])"
+_STATE = r"(?:\((?:aq|s|l|g)\))"
+_SPECIES = re.compile(r"^(?:\d*)(?:(?:[A-Z][a-z]?|[()\[\]])(?:_\{\d+\})?)+(?:\^\{%s\})?(?:_\{\d+\})?%s?$" % (_CHARGE, _STATE))
+
+
+def _flat(t: str) -> str:
+    """LaTeX with \\mathrm{..} unwrapped and spaces gone, for the shape tests below."""
+    t = re.sub(r"\\mathrm\{([^{}]*)\}", r"\1", t)
+    return re.sub(r"\s+", "", t).replace("−", "-")
+
+
+def _chemistry(t: str, chem_doc: bool = False) -> bool:
+    """A chemical formula, ion, isotope, or reaction piece: element symbols with counts and charges, bonds (=, ≡),
+    reaction signs (+, →, ⇌), and nothing a formula of algebra would show."""
+    f = _flat(t)
+    if re.search(r"\\(?!rightarrow|rightleftharpoons|to\b)[a-zA-Z]", f):
+        return False
+    f = f.replace("\\rightarrow", "→").replace("\\to", "→").replace("\\rightleftharpoons", "⇌")
+    f = re.sub(r"^[+→⇌⟶]+", "", f)                         # the sign before a species in a reaction
+    # an isotope or nuclide: masses and numbers set before the symbol ({}^{235}U, {}^{4}_{2}He)
+    f = re.sub(r"\((?:aq|s|l|g)(?:,[^()]*)?\)?$", "", f)        # a state cut off by the run's end: H2O (l, 100
+    f = re.sub(r"^>(?=[A-Z][a-z]?[=≡])", "", f)                    # >C=N (a carbon's two other bonds)
+    nuclide = bool(re.search(r"\{\}(?:[\^_]\{\d+\})+(?=[A-Z])", f))
+    f = re.sub(r"\{\}(?:[\^_]\{\d+\})+(?=[A-Z])", "", f)
+    if not f:
+        return False
+    # split at the reaction's signs, not at a charge's (H^{+})
+    parts = [p for p in re.split(r"[=≡+→⇌⟶](?![^{]*\})", f) if p]
+    if not parts or any(not _SPECIES.match(p) for p in parts):
+        return False
+    symbols = re.findall(r"[A-Z][a-z]?", f)
+    if not symbols or any(s not in ELEMENTS for s in symbols):
+        return False
+    if nuclide:
+        return True
+    if re.search(r"_\{1\}", f):
+        return False                                     # chemistry never writes a count of one (A_{1}B_{2})
+    charged = bool(re.search(r"\^\{%s\}" % _CHARGE, f))
+    if charged and len(symbols) == 1 and not chem_doc and not re.search(r"\^\{\d", f) and \
+            len(symbols[0]) == 1 and "_{" not in f:
+        charged = False                                  # C^{+}, S^{-}: as likely algebra, unless the text is chemistry
+    # one symbol with one count (P_{1}, S_{2}, H_{2}) is as likely an index of algebra: only the gases written so
+    counted = len(symbols) > 1 and bool(re.search(r"[A-Za-z)\]]_\{\d+\}", f)) or \
+        bool(re.fullmatch(r"\d*(?:O|N|Cl|F|Br|I)_\{2\}", parts[0]) and len(parts) == 1)
+    bond = bool(re.fullmatch(r"\(?[A-Z][a-z]?[=≡][A-Z][a-z]?\)?", f) or "≡" in f)
+    return charged or counted or bond
+
+
+_CHEM_TEXT = re.compile(r"(?:[A-Z][a-z]?(?:<sub>(?:[2-9]|\d\d)</sub>)?){2,}")
+
+
+def chemistry_text(doc) -> bool:
+    """The document writes chemical formulas (H<sub>2</sub>O, SO<sub>4</sub>) in its text: two or more."""
+    n = 0
+    for b in doc.blocks:
+        for m in _CHEM_TEXT.finditer(getattr(b, "html", "") or ""):
+            sy = re.findall(r"[A-Z][a-z]?", re.sub(r"<[^>]+>", "", m.group(0)))
+            if "<sub>" in m.group(0) and all(x in ELEMENTS for x in sy):
+                n += 1
+                if n >= 2:
+                    return True
+    return False
+
+
+def _underlined_index(t: str) -> bool:
+    """An \\underline inside a raised or lowered part: Word draws a fraction's bar under its numerator, and the
+    rules take it for an underlined index (n^{\\underline{A}} for n_A / n)."""
+    depth, script = 0, []
+    i = 0
+    while i < len(t):
+        c = t[i]
+        if c in "^_" and t[i + 1:i + 2] == "{":
+            script.append(depth + 1)
+            depth += 1
+            i += 2
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            if script and script[-1] == depth:
+                script.pop()
+            depth -= 1
+        elif script and t.startswith("\\underline", i):
+            return True
+        i += 1
+    return False
+
+
+def not_math(t: str, upright: bool = True, chem_doc: bool = False, first_page: bool = False) -> str | None:
+    """Why a run read as LaTeX t is not math and stays as the page's text, or None: "chemistry", "ordinal",
+    "degrees", "mark" (an author's or note's mark), "word" (an index set beside an ordinary word).
+    upright: no letter of the run is set in a math italic (chemistry is upright; 𝐻₂ is algebra). chem_doc: the
+    text holds plain chemical formulas elsewhere, so a lone ion (H⁺) is chemistry too. first_page: the run is on
+    the first page, where the authors' marks stand."""
+    f = _flat(t)
+    if re.fullmatch(r"[\dA-Za-z]+\^\{(?:st|nd|rd|th)\}", f):
+        return "ordinal"
+    if re.search(r"\d\^\{[o°]\}", f):
+        return "degrees"
+    if re.fullmatch(r"(?:\d[spdf](?:\\mathbf\{[spdf]\})?\^\{\d+\})+", f) or \
+            re.fullmatch(r"(?:\d\\mathbf\{[spdf]\}\^\{\d+\})+", f):
+        return "chemistry"                                  # an electron configuration (1s² 2s² 2p⁶)
+    bare = re.sub(r"\^\{[^{}]*\}", "", f).replace("{}", "")
+    marks = re.findall(r"\^\{([^{}]*)\}", f)
+    if f.startswith("{}^") and re.fullmatch(r"[*∗†‡§,]*", bare) and \
+            all(re.fullmatch(r"[a-z\d,*∗†‡§]*", g) for g in marks) and not re.fullmatch(r"\{\}\^\{\d+\}", f) and \
+            (first_page or any(re.search(r"[,*∗†‡§]", g) for g in marks + [bare])):
+        return "mark"                                       # an author's marks (ᵃ'*'¹); a lone ᶜ only by the authors
+    m = re.fullmatch(r"\\mathrm\{([A-Za-z]{4,})\}\^\{[\d,]+\}", t.strip())
+    if m and m.group(1) not in NAMES:
+        return "mark"                                       # a note's number on a word (data⁴)
+    words = [w for w in re.findall(r"\\mathrm\{([a-z]{2,})\}", t) if w not in NAMES]
+    if len(words) >= 3:
+        return "words"                                      # a sentence taken for a formula
+    m = re.match(r"([a-z]+)[\^_]\{", f)
+    if m and m.group(1) in _WORDS:
+        return "word"
+    if upright and _chemistry(t, chem_doc):
+        return "chemistry"
+    return None
+
+
 def fields_of(b) -> list[tuple]:
     """(key, inline HTML) for the texts of a block that formulas are looked for in, in the page check's order.
     key: None (the block's own html), a list item's index, or a table cell's (row, column)."""
@@ -1081,6 +1215,7 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
     math_fonts = pm is not None and sum(1 for *_, gls in todo for gl in gls for g in gl or ()
                                         if g is not None and g.ch.isalpha() and math_font(g.font)) >= 20
     pages: dict = {}
+    chem_doc = chemistry_text(doc)
     for page, bi, keys, sts, gls in todo:
         for key, st, gl in zip(keys, sts, gls):
             bold_names = bool(gl) and sum(1 for g in gl if _bold(g)) < 0.3 * max(1, sum(1 for g in gl if g is not None))
@@ -1101,6 +1236,28 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
                 if plain_cell and not any(st.raw[i].isalpha() for i in range(a, e)):
                     continue                 # a table's numbers (−0.5) stay as its text
                 t = latex(st, a, e, gl, bold_names, atoms or None)
+                upright = not gl or not any(
+                    g is not None and st.raw[i].isalpha() and (is_mathy(st.raw[i]) and not st.raw[i].isascii()
+                                                                or re.search(r"Ital|CMMI|-It\b|Oblique", g.font or ""))
+                    for i, g in zip(range(a, e), gl[a:e]))
+                why_not = not_math(t, upright, chem_doc, page <= 1) if t else None
+                if t and not why_not and upright:
+                    # the letters the run stands next to, with no space between (C + H₃, HC + ≡ + CH, > + C=N)
+                    a2, e2 = a, e
+                    while a2 > 0 and (st.raw[a2 - 1].isascii() and (st.raw[a2 - 1].isalnum() or st.raw[a2 - 1] in "()[]>")):
+                        a2 -= 1
+                    while e2 < len(st.raw) and st.raw[e2].isascii() and (st.raw[e2].isalnum() or st.raw[e2] in "()[]"):
+                        e2 += 1
+                    if (a2, e2) != (a, e) and _chemistry(latex(st, a2, e2, gl, bold_names) or "", chem_doc):
+                        why_not = "chemistry"
+                if why_not:
+                    if notes is not None:
+                        notes.setdefault("not_math", {})[why_not] = notes.get("not_math", {}).get(why_not, 0) + 1
+                    continue                 # chemistry, an ordinal, degrees, a mark: the page's text stays
+                if t and why is None and _underlined_index(t):
+                    why = "bar"              # a fraction's bar (Word's equations) taken for an underlined index
+                if t and why is None and re.search(r"[+\-−×][=<>≤≥]_\{", t):
+                    why = "stacked"          # a sign right before a relation: pieces of a fraction set in a row
                 if t:
                     if notes is not None:
                         n = len(pages.get(page, []))
