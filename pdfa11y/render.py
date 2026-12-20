@@ -469,7 +469,7 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             speech = meta.get("alt") or b.text or ""
             # LaTeX drafted by AI is not shown to readers until a person approves it: an AI transcription
             # of an equation could differ from the author's. Until then the original typeset equation is shown.
-            reviewed = meta.get("source") != "ai-draft"
+            reviewed = meta.get("source") not in ("ai-draft", "remembered")   # suggestions too
             mm = None if for_pdf or not reviewed else (_mathml(meta["latex"], speech) if meta.get("latex") else None)
             dm = getattr(b, "math", None)                # read by the formula reader and proven against the page
             if dm and dm.get("speech"):

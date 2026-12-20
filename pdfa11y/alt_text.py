@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from . import remembered
 
 PROMPT_FIGURE = """You are writing alt text for an image in a course document that must meet WCAG 2.1 AA.
 Context from the document:
@@ -304,6 +305,22 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
         if kinds.get(key) not in ("equation", "icon") and _is_rule(png):
             # a thin line or bar (a divider, a border strip): page decoration, not sent to the AI
             out[key] = {"alt": "", "decorative": True, "source": "divider", "needs_review": True}
+            continue
+        hit = remembered.picture(png)
+        if hit and (hit.get("alt") or hit.get("decorative")):
+            # a reviewer fixed this exact picture before (in any upload): offered as a suggestion, not sent to
+            # the AI; a person still approves it
+            out[key] = {"alt": hit.get("alt", ""), "decorative": bool(hit.get("decorative")),
+                        "source": "remembered", "needs_review": True}
+            for f in ("description", "latex"):
+                if hit.get(f):
+                    out[key][f] = hit[f]
+            if ai_log is not None:
+                import datetime
+                ai_log.append({"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                               "provider": "none", "model": "", "image_key": key, "kind": kinds.get(key) or "figure",
+                               "reused": True, "image_bytes": 0, "context_sent": "",
+                               "note": "Suggested from an earlier review of the same picture; nothing was sent."})
             continue
         if provider is not None and getattr(provider, "name", "none") != "none" and (icon_text or {}).get(key):
             # a small button or label: its own printed words name it ("Post", "Go"); a person checks it

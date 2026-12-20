@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from pdfa11y import remembered
 from . import ai_settings, db, jobs, math_settings, users, worker
 from .wording import title_case
 from .config import settings
@@ -491,7 +492,7 @@ async def review_save(request: Request, job_id: str):
         if approved and not v["decorative"] and not v["alt"]:
             errors.append((f"alt_{i}", f"Image {i + 1}: write alt text or mark it decorative before approving it."))
             approved = False
-        if approved and v.get("source") in ("ai-draft", "icon-text", "divider", "missing", ""):
+        if approved and v.get("source") in ("ai-draft", "icon-text", "divider", "missing", "remembered", ""):
             v["source"] = "reviewer"
         v["approved"] = approved
     # OCR corrections: suspects list + free-form rows
@@ -523,6 +524,7 @@ async def review_save(request: Request, job_id: str):
     review["keep_as_read"] = keep
     review["ocr_reviewed"] = bool(form.get("ocr_reviewed"))
     jobs.save_review(job_id, review)
+    jobs.remember_alts(job, result, before, review)     # offered as suggestions for the same picture later
     changed = jobs.review_changes(before, review)
     if changed:
         jobs.log_change(job_id, "review", by=who(request), changes=changed)
@@ -565,11 +567,13 @@ FORMULA_CHECK_WORDS = {"style": "The letter style (script, double-struck, bold, 
                        "scripts": "The page's text doesn't mark which characters are raised or lowered, so that isn't compared."}
 
 
-def _formula_groups(formulas):
-    """The same formula, read the same way, is checked once: [{..first formula.., "ids": [...], "pages": [...]}]."""
+def _formula_groups(formulas, suggestion=None):
+    """The same formula, read the same way, is checked once: [{..first formula.., "ids": [...], "pages": [...]}].
+    suggestion(f): a remembered fix for that one formula (by its own nearby words), which splits a group."""
     groups = {}
     for f in formulas:
-        g = groups.setdefault((f["latex"], f["orig_text"]), dict(f, ids=[], pages=[]))
+        s = suggestion(f) if suggestion else None
+        g = groups.setdefault((f["latex"], f["orig_text"], s), dict(f, ids=[], pages=[], suggestion=s))
         g["ids"].append(f["id"])
         if f["page"] not in g["pages"]:
             g["pages"].append(f["page"])
@@ -588,13 +592,15 @@ def _formula_rows(math, review):
     edits = review.get("math_edits") or {}
     keep = set(review.get("math_keep_text") or [])
     checked = set(review.get("math_checked") or [])
-    groups = _formula_groups(math.get("formulas") or [])
+    jobs.use_remembered()
+    groups = _formula_groups(math.get("formulas") or [], remembered.formula)
     for g in groups:
         ids = g["ids"]
         g["state"] = "text" if all(i in keep for i in ids) else "checked" if all(i in checked for i in ids) else ""
         g["edit_latex"] = edits.get(ids[0], g["latex"])
         g["pending_edit"] = any(edits.get(i, g.get("read_latex", g["latex"])) != g["latex"] for i in ids)
         g["pending"] = g["state"] == "text" or g["pending_edit"]
+        _suggest(g, g["state"] == "" and not g["pending_edit"] and not g.get("edited"))
     layout_ok = set(review.get("math_layout_ok") or [])
     unmatched = [dict(u) for u in math.get("unmatched") or []]
     for u in unmatched:
@@ -603,9 +609,19 @@ def _formula_rows(math, review):
         u["back_to_math"] = bool(u.get("kept")) and u["id"] not in keep
         u["use_math"] = bool(u.get("layout")) and u["id"] in layout_ok
         u["pending"] = u["pending_edit"] or u["back_to_math"] or u["use_math"]
+        _suggest(u, not u.get("kept") and not u["pending_edit"] and not u.get("edited") and not u["use_math"])
     # the formulas whose layout differs from the page come first: each has a reading a person can judge
     unmatched.sort(key=lambda u: not u.get("layout"))
     return groups, unmatched
+
+
+def _suggest(row, open_to_it: bool):
+    """A reviewer's earlier fix for the same printed formula with the same nearby words (in any upload): shown
+    as a suggestion in the Edit box; it is used only if this reviewer saves it."""
+    s = (row["suggestion"] if "suggestion" in row else remembered.formula(row)) if open_to_it else None
+    if s and "".join(s.split()) != "".join((row.get("latex") or "").split()):
+        row["suggested"] = s
+        row["edit_latex"] = s
 
 
 @app.get("/jobs/{job_id}/formulas", response_class=HTMLResponse)
@@ -615,8 +631,9 @@ def formulas_page(request: Request, job_id: str, start: int = 0, done: str = "")
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     math = jobs.load_math(job)
     groups, unmatched = _formula_rows(math, jobs.load_review(job_id))
-    flagged = [f for f in groups if f.get("check") and f["state"] != "checked"]
-    others = [f for f in groups if not (f.get("check") and f["state"] != "checked")]
+    flagged = [f for f in groups if (f.get("check") or f.get("suggested")) and f["state"] != "checked"]
+    seen = {id(f) for f in flagged}
+    others = [f for f in groups if id(f) not in seen]
     start = max(0, min(start, max(0, len(others) - 1)))
     page_rows = others[start:start + FORMULAS_PER_PAGE]
     pending = sum(1 for r in groups + unmatched if r["pending"])
@@ -650,6 +667,8 @@ async def formulas_save(request: Request, job_id: str):
         raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then check the formulas again.")
     math = jobs.load_math(job)
     read = {f["id"]: f.get("read_latex", f.get("latex", "")) for f in (math.get("formulas") or []) + (math.get("unmatched") or [])}
+    records = {f["id"]: f for f in (math.get("formulas") or []) + (math.get("unmatched") or [])}
+    jobs.use_remembered()
     review = jobs.load_review(job_id)
     before = json.loads(json.dumps(review))
     action, _, row = str(form.get("do", "")).partition(":")
@@ -684,9 +703,11 @@ async def formulas_save(request: Request, job_id: str):
         else:
             latex = " ".join(str(form.get(f"latex_{row}", "")).split())
             if not latex or latex == " ".join(read[fid].split()):
-                edits.pop(fid, None)                 # back to what the model read
+                if edits.pop(fid, None) is not None:  # back to what the model read
+                    remembered.remember_formula(records.get(fid) or {}, None)
             else:
                 edits[fid] = latex
+                remembered.remember_formula(records.get(fid) or {}, latex)   # suggested for look-alikes later
             checked.discard(fid)                     # a new reading is a new formula to look at
     review["math_edits"] = edits
     review["math_keep_text"] = sorted(keep)
@@ -824,7 +845,7 @@ def approve_all_do(request: Request, job_id: str, csrf: str = Form("")):
     for w in will:
         v = review["alts"][w["key"]]
         v["approved"] = True
-        if v.get("source") in ("ai-draft", "icon-text", "divider", "missing", ""):
+        if v.get("source") in ("ai-draft", "icon-text", "divider", "missing", "remembered", ""):
             v["source"] = "reviewer"
     jobs.save_review(job_id, review)
     if will:

@@ -742,3 +742,48 @@ def test_apple_chip_copy_found_by_its_path(monkeypatch):
     assert use_mlx("/hub/models--ibm-granite--granite-docling-258M-mlx/snapshots/0a1b2c")
     monkeypatch.setenv("MATH_MODEL_BACKEND", "torch")
     assert not use_mlx("/x/granite-docling-258M-mlx")
+
+
+@needs_node
+def test_free_reader_upload_again_reuses_arxiv_and_model_readings(tmp_path, monkeypatch):
+    """With the free reader (no Marker), the arXiv lookup and the models' readings are saved by the PDF's
+    fingerprint: an upload of the same file, or a rebuild, asks neither again. A failed lookup isn't saved."""
+    from pdfa11y import arxiv_source, pipeline
+    prog = tmp_path / "model_python"
+    prog.write_text(f"#!{sys.executable}\n" + FAKE_MODEL)
+    prog.chmod(0o755)
+    for k, v in {"MATH_READER": "free", "MATH_RULES": "1", "MATH_MODEL_PYTHON": str(prog), "MATH_ARXIV": "1",
+                 "MATH_MODEL_GRANITE": "granite-docling-258M-mlx", "MATH_CACHE_DIR": str(tmp_path / "cache")}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("MATH_MODEL_CODEFORMULA", raising=False)
+    calls = []
+
+    def busy(front, log):
+        calls.append(1)
+        log.append({"arxiv_lookup": "search failed", "error": "429"})
+        return None
+    monkeypatch.setattr(arxiv_source, "prepare", lambda src: {"id": "", "titles": [], "text": "", "words": [],
+                                                               "word_pages": []})
+    monkeypatch.setattr(arxiv_source, "read", busy)
+    monkeypatch.setattr(mr, "pages_with_math", lambda path: [1])
+    pdf = make_equations_pdf(str(tmp_path / "lines.pdf"))
+    r1 = pipeline.remediate(pdf, str(tmp_path / "a"), name="n", ai=False)
+    assert r1["math"]["counts"]["display"]["used"] == 2 and len(calls) == 1
+
+    def not_there(front, log):
+        calls.append(1)
+        log.append({"arxiv_lookup": "not on arXiv (or not sure)"})
+        return None
+    monkeypatch.setattr(arxiv_source, "read", not_there)
+    pipeline.remediate(pdf, str(tmp_path / "b"), name="n", ai=False)
+    assert len(calls) == 2                       # arXiv was busy the first time: asked again
+    # now both are saved: a third upload asks neither arXiv nor the model
+    monkeypatch.setattr(arxiv_source, "read", lambda front, log: 1 / 0)
+    os.remove(str(prog) + ".granite")
+    prog.write_text("#!/bin/sh\nexit 3\n")
+    r3 = pipeline.remediate(pdf, str(tmp_path / "c"), name="n", ai=False)
+    assert r3["math"]["counts"] == r1["math"]["counts"] and not r3["math"].get("error")
+    got = {f["id"]: f["latex"] for f in json.load(open(tmp_path / "c" / "n_math.json"))["formulas"]}
+    assert got["gd1.2"] == "m = \\frac{a}{b}"
+    assert r3["math"]["arxiv"]["log"][0]["arxiv_lookup"].startswith("reused")
+    assert r3["math"]["models"][-1]["reused"] == 1

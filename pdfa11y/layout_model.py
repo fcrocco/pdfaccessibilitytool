@@ -66,9 +66,16 @@ def _load():
 def find_regions(img, threshold: float = 0.5) -> list[dict]:
     """Regions the model sees on a page image (PIL), in that image's pixels, best first:
     [{"label": "picture" | "table" | "caption" | ..., "score": 0.93, "box": (x0, y0, x1, y1)}].
-    Returns [] when the model is not installed or fails."""
+    Returns [] when the model is not installed or fails. Saved for the same PDF (scan_cache)."""
     if not available():
         return []
+    from . import scan_cache
+    got = scan_cache.memo("layout-regions", img, [threshold, os.path.basename(model_dir().rstrip("/"))],
+                          lambda: _find_regions(img, threshold))
+    return [dict(r, box=tuple(r["box"])) for r in got]
+
+
+def _find_regions(img, threshold: float) -> list[dict]:
     m = _load()
     if not m:
         return []
@@ -163,6 +170,15 @@ def tables(img, threshold: float = 0.6, regions=None) -> list[tuple]:
 
 
 def read_table(img, tokens) -> list[dict] | None:
+    """The table model's cells for a table picture and its words (saved for the same PDF: scan_cache)."""
+    if not tables_available() or not tokens:
+        return None
+    from . import scan_cache
+    return scan_cache.memo("table-cells", img, [tokens, os.path.basename(table_dir().rstrip("/"))],
+                           lambda: _read_table(img, tokens))
+
+
+def _read_table(img, tokens) -> list[dict] | None:
     """Rows and columns of the table filling img (a PIL crop of just the table, at about 144 dots per inch).
     tokens: the OCR words on it, [{"id": 0, "text": "27", "bbox": {"l":, "t":, "r":, "b":}}] in img pixels.
     Returns cells [{"row": 0, "col": 1, "rows": 1, "cols": 2, "header": True, "ids": [token ids]}], or None
