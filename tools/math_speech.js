@@ -36,6 +36,12 @@ const LETTER = /^[A-Za-z\u0370-\u03FF\u{1D400}-\u{1D7FF}]$/u;
 function isLabel(sup) {
   const t = [];
   const flat = leaves(sup, t);
+  // a mark with an accent on it (a dagger with a hat) is still a mark
+  const whole = unwrap(sup);
+  if (!flat && whole && (whole.kind === 'mover' || whole.kind === 'munder')) {
+    const base = unwrap(whole.childNodes[0]);
+    if (base && base.isToken && LABEL_SIGNS.test(base.getText())) return true;
+  }
   if (!t.length || t.every(([, x]) => PRIMES.test(x))) return false;          // primes are spoken well already
   if (t.some(([kind, x]) => kind === 'mo' && x === ',')) return flat;
   if (t.some(([, x]) => LABEL_SIGNS.test(x))) return flat;
@@ -44,6 +50,8 @@ function isLabel(sup) {
       !t.slice(1, -1).some(([, x]) => x === '(' || x === ')')) return true;
   // alone: a zero, an upright letter, or a Greek letter (an index far more often than an exponent)
   if (t.length === 1 && t[0][0] === 'mn') return /^0+$/.test(t[0][1]);
+  // a word in one piece (int, ext, max) names the thing; it is not an exponent
+  if (t.length === 1 && t[0][0] === 'mi' && /^[A-Za-z]{2,}$/.test(t[0][1])) return true;
   if (t.length === 1 && t[0][0] === 'mi') return (t[0][2] === 'normal' && LETTER.test(t[0][1])) || /^[\u0370-\u03FF]$/.test(t[0][1]);
   if (t.length === 1) return false;
   return t.every(([kind, x]) => kind === 'mi' && LETTER.test(x));
