@@ -210,19 +210,69 @@ PACKAGE_MACROS = {"bm": (1, r"\boldsymbol{#1}"), "mathds": (1, r"\mathbb{#1}"), 
                   "mathbbm": (1, r"\mathbb{#1}"), "eqref": (1, r"(\ref{#1})")}
 
 
+# macros of common packages that authors use without defining them, used only when the source loads the package
+# (or, for a sign with one meaning everywhere, always); an author's own definition wins
+LOADED_MACROS = {
+    "braket": {"ket": (1, r"\left|#1\right\rangle"), "bra": (1, r"\left\langle #1\right|")},
+    "physics": {"ket": (1, r"\left|#1\right\rangle"), "bra": (1, r"\left\langle #1\right|"),
+                "abs": (1, r"\left|#1\right|"), "norm": (1, r"\left\|#1\right\|")},
+}
+PACKAGE_MACROS["sumint"] = (0, "\u2a0b")
+
+
+def _braces(tex: str, i: int):
+    """The {...} group at or after tex[i] (spaces skipped): (content, end), or (None, i) when there is none."""
+    while i < len(tex) and tex[i] in " \t\n":
+        i += 1
+    if i < len(tex) and tex[i] == "{":
+        return _grab(tex, i)
+    return None, i
+
+
 def macros_of(tex: str) -> dict:
-    """Author macros: name -> (number of arguments, body). \\DeclareMathOperator becomes \\operatorname."""
+    """Author macros: name -> (number of arguments, body[, default of an optional first argument]).
+    \\newcommand, \\renewcommand, \\providecommand, \\DeclareRobustCommand, \\def (also with #1#2 arguments),
+    \\let, \\DeclareMathOperator (becomes \\operatorname), and \\DeclarePairedDelimiter."""
     macros = dict(PACKAGE_MACROS)
-    for m in re.finditer(r"\\(?:re)?newcommand\*?\s*\{?\\([a-zA-Z]+)\}?\s*(?:\[(\d)\])?\s*\{", tex):
-        b, _ = _grab(tex, m.end() - 1)
-        macros[m.group(1)] = (int(m.group(2) or 0), b)
+    for pkgs in re.findall(r"\\usepackage\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}", tex):
+        for pkg in pkgs.split(","):
+            macros.update(LOADED_MACROS.get(pkg.strip(), {}))
+    for m in re.finditer(r"\\(?:(?:re)?newcommand|providecommand|DeclareRobustCommand)\*?\s*\{?\s*\\([a-zA-Z]+)\s*\}?"
+                         r"\s*(?:\[(\d)\])?\s*(\[)?", tex):
+        j, default = m.end(), None
+        if m.group(3):                                   # [default] of an optional first argument
+            k = tex.find("]", j)
+            if k < 0:
+                continue
+            default, j = tex[j:k], k + 1
+        b, _ = _braces(tex, j)
+        if b is None:
+            continue
+        n = int(m.group(2) or 0)
+        macros[m.group(1)] = (n, b) if default is None else (n, b, default)
     for m in re.finditer(r"\\DeclareMathOperator(\*?)\s*\{\\([a-zA-Z]+)\}\s*\{", tex):
         b, _ = _grab(tex, m.end() - 1)
         macros[m.group(2)] = (0, r"\operatorname" + m.group(1) + "{" + b + "}")
-    for m in re.finditer(r"\\def\s*\\([a-zA-Z]+)\s*\{", tex):
+    for m in re.finditer(r"\\DeclarePairedDelimiter\s*\{?\s*\\([a-zA-Z]+)\s*\}?", tex):
+        left, j = _braces(tex, m.end())
+        right, j = _braces(tex, j) if left is not None else (None, j)
+        if right is not None:
+            macros[m.group(1)] = (1, r"\left" + left.strip() + " #1 " + r"\right" + right.strip())
+    for m in re.finditer(r"\\[gex]?def\s*\\([a-zA-Z]+)\s*((?:#\d)*)\s*\{", tex):
         b, _ = _grab(tex, m.end() - 1)
-        macros[m.group(1)] = (0, b)
+        n = len(m.group(2)) // 2
+        if m.group(2) == "".join("#%d" % (k + 1) for k in range(n)):      # plain #1#2 arguments only
+            macros[m.group(1)] = (n, b)
+    for m in re.finditer(r"\\let\s*\\([a-zA-Z]+)\s*=?\s*\\([a-zA-Z]+)(?![a-zA-Z])", tex):
+        if m.group(1) != m.group(2):
+            macros[m.group(1)] = macros.get(m.group(2), (0, "\\" + m.group(2) + " "))
     return {k: v for k, v in macros.items() if "@" not in k and not k.startswith(("toc", "l@"))}
+
+
+def _open(r: str) -> bool:
+    """Whether a macro's body opens or closes something it doesn't finish (\\left with its \\right elsewhere)."""
+    return len(re.findall(r"\\left(?![a-zA-Z])", r)) != len(re.findall(r"\\right(?![a-zA-Z])", r)) or \
+        len(re.findall(r"\\begin(?![a-zA-Z])", r)) != len(re.findall(r"\\end(?![a-zA-Z])", r))
 
 
 def expand(s: str, macros: dict, depth: int = 0) -> str:
@@ -233,22 +283,34 @@ def expand(s: str, macros: dict, depth: int = 0) -> str:
     for m in pat.finditer(s):
         if m.start() < i:
             continue
-        n, body = macros[m.group(1)]
+        n, body, *default = macros[m.group(1)]
         out.append(s[i:m.start()])
         j = m.end()
         args = []
-        for _ in range(n):
+        for k in range(n):
             while j < len(s) and s[j] == " ":
                 j += 1
-            if j < len(s) and s[j] == "{":
+            if k == 0 and default:
+                if j < len(s) and s[j] == "[" and "]" in s[j:]:
+                    e = s.index("]", j)
+                    a, j = s[j + 1:e], e + 1
+                else:
+                    a = default[0]
+            elif j < len(s) and s[j] == "{":
                 a, j = _grab(s, j)
+            elif j < len(s) and s[j] == "\\":            # a command is one argument: \bm\Omega
+                w = re.match(r"\\(?:[a-zA-Z]+|.)", s[j:])
+                a, j = (w.group(0), j + w.end()) if w else (s[j:j + 1], j + 1)
             else:
                 a, j = s[j:j + 1], j + 1
             args.append(a)
         r = body
         for k, a in enumerate(args):
             r = r.replace("#" + str(k + 1), a)
-        out.append("{" + r + "}" if n == 0 and not r.startswith("\\operatorname") else r)
+        r = "{" + r + "}" if n == 0 and not r.startswith("\\operatorname") and not _open(r) else r
+        if re.search(r"\\[a-zA-Z]+$", r) and s[j:j + 1].isalpha():
+            r += " "                                     # \rangle then a letter: not one command name
+        out.append(r)
         i, changed = j, True
     out.append(s[i:])
     s = "".join(out)
@@ -296,6 +358,13 @@ def _clean(m: str) -> str:
     return re.sub(r"\\label\s*\{[^}]*\}", "", m).strip()
 
 
+def _for_mathjax(lx: str) -> str:
+    """Spacing commands MathJax doesn't know, spelled the way it does."""
+    lx = re.sub(r"\\([hv])space\*", r"\\\1space", lx)
+    lx = re.sub(r"\\vspace\s*\{[^}]*\}|\\(?:allowbreak|nobreak|displaybreak|pagebreak)(?![a-zA-Z])(?:\[\d\])?", " ", lx)
+    return lx
+
+
 def build(tex: str) -> list[tuple]:
     """Every formula in reading order: (kind "inline" | "display", LaTeX with macros expanded, equation number or
     None, the prose just before it). Display numbers follow LaTeX: per section when the source says
@@ -307,6 +376,8 @@ def build(tex: str) -> list[tuple]:
     body = body.split(r"\end{document}")[0]
     by_section = bool(re.search(r"\\numberwithin\s*\{equation\}\s*\{section\}", tex)) or \
         bool(re.search(r"\\renewcommand\s*\{?\\theequation\}?\s*\{\s*\\thesection", tex))
+    # a line break (\\\\) right before $ or [ is not an escaped dollar or the start of a display formula
+    body = re.sub(r"(?<!\\)((?:\\\\)+)(?=[$\[(])", r"\1 ", body)
     body = re.sub(r"\\begin\{(" + SKIP_ENVS + r")(\*?)\}.*?\\end\{\1\2\}", " ", body, flags=re.S)
     tok = re.compile(r"\\(sub)*section\*?\s*(?:\[[^\]]*\])?\s*\{|\\appendix\b|\\begin\{(" + DISPLAY_ENVS +
                      r")(\*?)\}|\$\$|\\\[|\\\(|(?<!\\)\$")
@@ -393,7 +464,7 @@ def build(tex: str) -> list[tuple]:
             items.append(("inline", inner, None, prose))
     out = []
     for kind, latex, num, prose in items:
-        lx = " ".join(expand(latex, macros).split())
+        lx = " ".join(_for_mathjax(expand(latex, macros)).split())
         lx = re.sub(r"(\\(?:begin|end)\{[^}]*\})(?=[A-Za-z\\{])", r"\1 ", lx)   # \begin{cases}d -> \begin{cases} d
         if lx:
             out.append((kind, lx, num, " ".join(prose.split())[-400:]))

@@ -373,6 +373,34 @@ def test_a_second_reading_fills_only_the_gaps():
     assert "\x00MATH:0\x00" in doc.blocks[0].html and "\x00MATH:1\x00" in doc.blocks[0].html
 
 
+def test_arxiv_author_macros_of_every_common_form():
+    from pdfa11y import arxiv_source as ax
+    tex = r"""\documentclass{article}
+\usepackage{bm,braket}
+\newcommand{\la}{\left\langle}
+\newcommand{\ra}{\right\rangle}
+\newcommand{\dbar}{d\hspace*{-0.08em}\bar{}\hspace*{0.1em}}
+\newcommand{\nrm}[2][2]{\|#2\|_{#1}}
+\providecommand{\eps}{\varepsilon}
+\def\pair#1#2{(#1,#2)}
+\let\ph\varphi
+\DeclarePairedDelimiter{\abs}{\lvert}{\rvert}
+\begin{document}
+A $\la x \ra$ b $\dbar Q$ c $\nrm{x}+\nrm[1]{y}$ d $\eps+\ph$ e $\pair{a}{b}$ f $\abs{z}$ g $\bm\Omega$
+h $\ket{m}U$ i $\sumint_m$.
+\begin{tabular}{ll} a & b\\$x^2$ & c\\[2pt] d & $y$ \end{tabular}
+\end{document}"""
+    got = [lx for _, lx, _, _ in ax.build(tex)]
+    assert got[0] == r"\left\langle x \right\rangle"              # an opening macro isn't closed off in braces
+    assert got[1] == r"{d\hspace{-0.08em}\bar{}\hspace{0.1em}} Q"
+    assert got[2] == r"\|x\|_{2}+\|y\|_{1}"                        # an optional argument and its default
+    assert got[3] == r"{\varepsilon}+{\varphi }" and got[4] == "(a,b)"
+    assert got[5] == r"\left\lvert z \right\rvert" and got[6] == r"\boldsymbol{\Omega}"
+    assert got[7] == r"\left|m\right\rangle U"                      # not \rangleU
+    assert got[8] == "{\u2a0b}_m"
+    assert got[9:] == ["x^2", "y"]                                 # a row break before $ or [ starts no formula
+
+
 def test_arxiv_source_is_read_and_numbered_like_latex():
     from pdfa11y import arxiv_source as ax
     tex = r"""\documentclass{amsart}
