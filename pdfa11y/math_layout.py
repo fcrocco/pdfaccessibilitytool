@@ -57,6 +57,10 @@ def local(e): return e.tag.split('}')[-1] if isinstance(e.tag, str) else ''
 def kids(e): return [k for k in e if isinstance(k.tag, str)]
 
 
+class _Enough(Exception):
+    pass
+
+
 class Check:
     def __init__(self, mathml, glyphs, bars=(), display=True):
         self.flags = []; self.display = display
@@ -100,16 +104,18 @@ class Check:
             for k, g in got.items():
                 a, j = back[k]; a.g[j] = g
             n = self.evaluate()
+            if n == 0:
+                best = ((0, -len(got)), back, got)
+                break
             if best is None or (n, -len(got)) < best[0]:
                 best = ((n, -len(got)), back, got)
-            if n == 0:
-                break
         _, back, got = best
-        for a in self.all(self.root):
-            a.g = [None] * len(a.g)
-        used = set()
-        for k, g in got.items():
-            a, j = back[k]; a.g[j] = g; used.add(id(g))
+        if best[0][0]:
+            for a in self.all(self.root):
+                a.g = [None] * len(a.g)
+            for k, g in got.items():
+                a, j = back[k]; a.g[j] = g
+        used = {id(g) for g in got.values()}
         # the line-up keeps the page's order, so a part read in another order than it is printed (a fraction
         # upside down) leaves characters without a place: a letter or digit takes a printed copy nothing else took
         spare = {}
@@ -126,18 +132,26 @@ class Check:
         self.unplaced = [back[k][0].ch for k in range(len(back)) if k not in got]
         self.unused = [g for g in self.glyph_list if id(g) not in used]
         self.back = back
-        self.evaluate()
-        self.refine()
+        if best[0][0] or len(got) < len(back):
+            self.evaluate()
+            self.refine()
         self.count_bars()
 
-    def evaluate(self):
-        self.flags = []; self.who = []; self.gaps = []
-        self.walk(self.root)
-        self.row(self.root)
+    def evaluate(self, stop=None):
+        """How many rules the line-up breaks; with stop, counting ends there (a trial that is no better)."""
+        self.flags = []; self.who = []; self.gaps = []; self.stop = stop
+        try:
+            self.walk(self.root)
+            self.row(self.root)
+        except _Enough:
+            pass
+        self.stop = None
         return len(self.flags)
 
     def flag(self, name, detail='', *atoms):
         self.flags.append((name, detail)); self.who.append(atoms)
+        if self.stop is not None and len(self.flags) >= self.stop:
+            raise _Enough
 
     def refine(self, budget=400):
         """Two printed copies of the same character can't be told apart by the text: when a rule is broken, try
@@ -171,14 +185,14 @@ class Check:
                     if b is a or len(b.g) != 1 or b.g[0] is a.g[0]:
                         continue
                     a.g[0], b.g[0] = b.g[0], a.g[0]
-                    m = self.evaluate(); tried += 1
+                    m = self.evaluate(stop=n); tried += 1
                     a.g[0], b.g[0] = b.g[0], a.g[0]
                     if m < n and (best is None or m < best[0]):
                         best = (m, 'swap', b)
                     if tried >= budget: break
                 for i, g in enumerate(spare.get(c, ())):
                     old = a.g[0]; a.g[0] = g
-                    m = self.evaluate(); tried += 1
+                    m = self.evaluate(stop=n); tried += 1
                     a.g[0] = old
                     if m < n and (best is None or m < best[0]):
                         best = (m, 'spare', i)
@@ -393,7 +407,10 @@ class Check:
                 return True
             if self.display:
                 return bx[0] - 8 <= d[0] and d[2] <= bx[2] + 8 and bx[1] - 4 <= d[1] <= bx[3] + 4
-            # in a line of text: over, under, or between characters of the formula on that text line
+            # in a line of text: over, under, or between characters of the formula on that text line; a line far
+            # longer than the formula is a table rule or an underline of the text around it, not part of the formula
+            if d[2] - d[0] > max(30.0, 3 * (bx[2] - bx[0])):
+                return False
             for g in gs:
                 if ext_font(g.font): continue
                 if g.y0 - 2.0 <= d[1] <= g.oy + 2.8 and d[0] <= g.x1 + 0.5 * g.size and d[2] >= g.x0 - 0.5 * g.size:

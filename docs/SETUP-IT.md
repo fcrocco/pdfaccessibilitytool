@@ -239,7 +239,7 @@ says how they are set. An equation set on lines of its own inside a paragraph is
 checked like a display equation (the same marks, the same number of times). A picture reading must also agree
 with the lines drawn in the picture: as many fractions, roots, overlines, and underlines as lines, and no empty
 part. Pieces of something larger (half a fraction, a column of a matrix) are not sent (`MATH_INLINE_MODEL=0` turns this off; `MATH_INLINE_MAX`, default 400, limits the pictures
-per document; `MATH_RULES_FONTS=0` reads from the text alone, as before). The numbered equations still shown as pictures (fractions,
+per document; `MATH_RULES_FONTS=0` reads from the text alone, as before; `MATH_LAYOUT_CHECK=0` turns off the layout check that leaves a formula as printed when its parts sit somewhere else on the page than its reading says). The numbered equations still shown as pictures (fractions,
 roots, stacked layouts) are then read by two free IBM models (`pdfa11y/formula_model.py`): Granite-Docling-258M
 (Apache 2.0) first, then CodeFormulaV2 (CDLA-Permissive 2.0) for the ones Granite misread. A reading that is one
 mark off (a hat read as a bar, one letter misread) is repaired from the page's own characters, then every reading

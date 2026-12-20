@@ -562,6 +562,12 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
                                  f"with spoken text in the PDF). {counts['not_matched']} didn't match the printed "
                                  "characters exactly and stay as styled text.")
             dsp = counts["display"]
+            off = (counts.get("layout") or 0) + (dsp.get("layout") or 0)
+            if off:
+                doc.notes.append(f"{off} formula{'' if off == 1 else 's'} matched the printed characters, but "
+                                 "the parts sit somewhere else on the page than the reading says (a raised or "
+                                 "lowered part, a fraction, an accent, or a bar). They stay as printed and are "
+                                 "listed first on Check Formulas.")
             if dsp["used"]:
                 doc.notes.append(f"Read {dsp['used']} numbered display equations as math. {dsp['not_matched']} didn't "
                                  "match the printed characters exactly and stay as a picture with spoken text.")

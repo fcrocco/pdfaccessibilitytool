@@ -121,3 +121,9 @@ def test_the_rules_reader_gets_the_same_line_up(tmp_path):
     st = mr.Stream(b.html)
     assert review.stream_glyphs(b, None, st) == review.pm.glyphs(b, [st])[0]
     review.close()
+
+
+def test_a_table_rule_under_a_letter_is_not_a_missing_bar():
+    page = [g("n", 100, 200)]
+    assert rules("<mi>n</mi>", page, [(40, 201.5, 290, 202)], display=False) == set()       # a rule across the table
+    assert "bars+" in rules("<mi>n</mi>", page, [(99, 201.5, 107, 202)], display=False)     # a bar under the letter
