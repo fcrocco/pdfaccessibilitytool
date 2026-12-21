@@ -143,16 +143,25 @@ def _dictionary(lang: str):
 def suspect_words(doc, limit: int = 200):
     """Words OCR produced that are not in the dictionary: a proofreading list for the reviewer. A passage in
     another language (a French letter quoted in an English article) is checked against that language's
-    dictionary, so its correct words aren't listed; with no dictionary for the language, it isn't listed."""
+    dictionary, so its correct words aren't listed; with no dictionary for the language, it isn't listed. Short
+    quotes inside English text ("la fête des fous") are too short to tell apart, so an English passage's unknown
+    words with an accented letter or a typeset apostrophe ("c’est") are also checked against the dictionaries of
+    the other languages found in the same document (a plain word like "connexion" stays an English question)."""
     from .audit import _SPELL
     from . import language
-    seen = {}
+    # an elided word is checked by its parts ("d'août": "d" and "août")
+    def known(w, sp):
+        return all(len(x) < 2 or x in sp for x in re.split(r"['’]", w.lower()))
+    passages, others = [], []
     for b in doc.blocks:
         if getattr(b, "from_scan", True) is False:       # a typed page of a mixed file: its text isn't OCR's
             continue
         txt = " ".join([b.text or ""] + [re.sub("<[^>]+>", " ", x) for x in (b.items or [])] + [b.caption or ""])
         found = []
-        for m in re.finditer(r"[A-Za-z][A-Za-z'’]{1,}", txt):
+        # whole words, accented letters included ("soufflé", "août" are one word each, not "souffl" and "ao")
+        for m in re.finditer(r"[^\W\d_][^\W\d_'’]*(?:['’][^\W\d_]+)*", txt):
+            if len(m.group(0)) < 2:
+                continue
             w = m.group(0).strip("'’")
             lw = w.lower().replace("’", "'")
             if lw in _SPELL or (lw.endswith("'s") and lw[:-2] in _SPELL) or (w[:1].isupper() and len(w) > 3):
@@ -165,13 +174,17 @@ def suspect_words(doc, limit: int = 200):
             sp = _dictionary(lang)
             if sp is None:
                 continue
-            # an elided word is checked by its parts ("d'août": "d" and "août")
-            known = lambda w: all(len(x) < 2 or x in sp for x in re.split(r"['’]", w.lower()))
-            found = [(w, m) for w, m in found if not known(w)]
+            if sp not in others:
+                others.append(sp)
+            found = [(w, m) for w, m in found if not known(w, sp)]
+        passages.append((txt, found, lang and lang != "en"))
+    seen = {}
+    for txt, found, foreign in passages:
         for w, m in found:
+            if not foreign and not w.isascii() and any(known(w, sp) for sp in others):
+                continue
             seen.setdefault(w, txt[max(0, m.start() - 40):m.end() + 40].replace("\n", " "))
     return [{"word": w, "context": c} for w, c in list(seen.items())[:limit]]
-
 
 def _block_text(b) -> str:
     if b.kind in ("para", "heading"):
