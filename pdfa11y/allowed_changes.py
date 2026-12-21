@@ -72,6 +72,7 @@ LAYOUT_DISPOSITIONS = {
     "OCR of a picture’s labels (the picture is kept as an image)",
     "text inside a figure (part of the picture)",
     "drop shadow (the same words printed again behind a title)",
+    "added by the tool to its own copy, and added again (not read twice)",
 }
 SCAN_CORRECTIONS = {
     "OCR cleanup (specks, look-alike characters)",

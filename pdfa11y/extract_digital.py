@@ -1298,7 +1298,10 @@ def build_document(path: str, source_name: str) -> Document:
             allbold = all(is_bold(s) for s in L["spans"] if s["text"].strip())
             bullet = re.match(rf"^\s*([{re.escape(BULLETS)}])\s+", L["text"]) or re.match(r"^\s*(\d{1,2}|[a-z])[.)]\s+", L["text"]) \
                 or re.match(r"^\s*\[\d{1,3}\]\s+", L["text"])
-            numbered_head = False
+            if bullet and bullet.group(0).lstrip().startswith("[") and prev_line is not None and \
+                    re.match(r"[a-z]", L["text"][bullet.end():]) and not re.search(r"[.:;]\s*$", prev_line["text"]):
+                bullet = None                       # "... (see Section 6.7 of | [7] for instance):": a citation wrapped
+            numbered_head = False                   # to the line's start, not a reference list item
             first_sp = next((s_ for s_ in L["spans"] if s_["text"].strip()), None)
             if bullet and bullet.lastindex and bullet.group(1) == "o" and first_sp is not None and "italic" in first_sp["font"].lower():
                 bullet = None                       # an italic letter "o" (a pronunciation table's vowel), not a bullet
@@ -1419,6 +1422,7 @@ def build_document(path: str, source_name: str) -> Document:
     # ---------- post-process: headings, lists
     blocks = _merge_split_tables(blocks)
     blocks = _fix_headerless_tables(blocks)
+    _widen_lone_boxes(blocks)
     blocks = _letterspaced(blocks)
     blocks = _merge_continued(blocks)
     blocks = _classify_headings(blocks, body, mastheads)
@@ -3911,6 +3915,32 @@ def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(),
 
 
 GRADE = re.compile(r"^[A-F][+\-\u2013]?$")
+
+
+def _widen_lone_boxes(blocks):
+    """A form's answer box alone in a table cell, with an empty cell just before it in its row (a dense form grid
+    such as the 1040's dependents: the box sits a column right of its own): the box takes that cell too, so it
+    has the width of both, not that of a column holding nothing else."""
+    for b in blocks:
+        if b.kind != "table" or not getattr(b, "html_cells", False):
+            continue
+        for row in b.rows:
+            # a row holding one box and nothing else (the 1040's account number over a grid of digit columns)
+            only = sum(1 for c in row if c) == 1
+            for i in range(1, len(row)):
+                if not (row[i] and FIELD_TOKEN.fullmatch(row[i].strip())):
+                    continue
+                k = i - 1
+                while k > 0 and row[k] is None:          # (the cell before may span several columns)
+                    k -= 1
+                start = k if row[k] == "" else i
+                end = i
+                if only:                                  # nothing else in its row: the whole row is the box's
+                    start, end = 0, len(row) - 1
+                if (start, end) != (i, i):
+                    row[start] = row[i]
+                    for x in range(start + 1, end + 1):
+                        row[x] = None
 
 
 def _fix_headerless_tables(blocks):

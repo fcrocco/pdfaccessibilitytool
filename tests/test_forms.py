@@ -257,3 +257,16 @@ def test_dynamic_xfa_form_is_recognized(tmp_path):
         pdf.save(path)
     assert form_fields(path)["xfa"] == "dynamic"
     assert form_fields(plain)["xfa"] is None
+
+
+def test_lone_boxes_take_the_empty_cells_beside_them():
+    from pdfa11y.extract_digital import _widen_lone_boxes
+    from pdfa11y.model import Block
+    b = Block("table", rows=[["", "\ue0001\ue001", None, "", "\ue0002\ue001"],     # boxes a column right of their own
+                             ["", "", "", "\ue0003\ue001", ""],                     # one box alone: the whole row
+                             ["Name", "\ue0004\ue001", "", "", ""]], page=1)
+    b.html_cells = True
+    _widen_lone_boxes([b])
+    assert b.rows == [["\ue0001\ue001", None, None, "\ue0002\ue001", None],
+                      ["\ue0003\ue001", None, None, None, None],
+                      ["Name", "\ue0004\ue001", "", "", ""]]

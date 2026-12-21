@@ -483,13 +483,19 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                     rowh = True
             if rowh and any(len(_plain(r[0])) > ROW_HEADER_MAX for r in body_rows if r):
                 rowh = False        # LMS checkers fail header cells over 120 characters: long text is data, not a label
+            # a form's table (it holds answer boxes): a cell printed across the columns after it stays one cell
+            spans = is_html and any("\ue000" in (c or "") for r in rows for c in r)
             for r in rows[b.header_rows:]:
-                cells = []
+                cells = []          # [tag, attributes, content, columns spanned]
                 for j, c in enumerate(keep):
+                    if spans and cells and c < len(r) and r[c] is None:
+                        cells[-1][3] += 1
+                        continue
                     tag = "th" if rowh and j == 0 else "td"
                     sc = ' scope="row"' if tag == "th" else ""
-                    cells.append(f"<{tag}{sc}>{_cell(r, c, is_html, inline)}</{tag}>")
-                t.append("<tr>" + "".join(cells) + "</tr>")
+                    cells.append([tag, sc, _cell(r, c, is_html, inline), 1])
+                t.append("<tr>" + "".join(f'<{tg}{sc}{f" colspan={chr(34)}{n}{chr(34)}" if n > 1 else ""}>{v}</{tg}>'
+                                          for tg, sc, v, n in cells) + "</tr>")
             t.append("</tbody></table></div>")
             out.append("".join(t))
         elif k == "equation":
