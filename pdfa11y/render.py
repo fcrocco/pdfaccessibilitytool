@@ -40,6 +40,7 @@ body { margin: 0; color: var(--ink); background: #fff; font-family: "Segoe UI", 
 :lang(zh) { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif; }
 :lang(ja) { font-family: "Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic", sans-serif; }
 :lang(ko) { font-family: "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+.vec { font-family: "STIX Two Math", "STIX Two Text", "Cambria Math", "Noto Sans Math", "Latin Modern Math", serif; }
 main { max-width: 50rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; position: relative; }
 h1 { font-size: 1.9rem; line-height: 1.2; margin: 0.5rem 0 1rem; }
 h2 { font-size: 1.4rem; margin: 2rem 0 0.6rem; padding-top: .4rem; border-top: 1px solid var(--rule); }
@@ -567,6 +568,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
     # their own lang so screen readers switch voices (WCAG 3.1.2); only markup is added
     from . import language
     body, doc.lang_parts = language.mark_html(body, doc.lang or "en")
+    if "\u20d7" in body:
+        body = _vector_marks(body)
     if "\ue000" in body:
         # a fillable form's boxes, at the marks left next to their printed labels (once each; a copy of the text,
         # such as a Contents entry, gets no box)
@@ -588,6 +591,17 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             f"<title>{html.escape(doc.title)}</title>\n{_meta_tags(doc)}<style>{CSS}</style>\n</head>\n<body>\n<main>\n{body}\n</main>\n"
             f"{footer}\n</body>\n</html>\n")
+
+
+def _vector_marks(body: str) -> str:
+    """A letter with a vector arrow over it (combining U+20D7, as in F⃗ = ma⃗) is set in a math font: the page's
+    own fonts have no such arrow, and browsers draw a box in its place. Only text between tags changes (never an
+    attribute, never MathML); the characters stay as they are."""
+    parts = re.split(r"(<math\b.*?</math>|<[^>]*>)", body, flags=re.S)
+    for i in range(0, len(parts), 2):
+        if "\u20d7" in parts[i]:
+            parts[i] = re.sub("([^\\s\u20d7])(\u20d7+)", r'<span class="vec">\1\2</span>', parts[i])
+    return "".join(parts)
 
 
 def _form_field_html(f: dict, n: int, inline: bool = False) -> str:
