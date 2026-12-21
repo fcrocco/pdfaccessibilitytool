@@ -1543,7 +1543,9 @@ def _find_figures(pages, halves):
     n = 0
 
     def noise(L):
-        if L.get("figure") is not None or L.get("formula"):      # a formula the reader will read stays out
+        # (a "formula" the layout model found just above a "Fig. N" caption may be the drawing itself: its
+        # garbled lines go into the picture, as before formulas were read; Feynman's Fig. 4 was lost otherwise)
+        if L.get("figure") is not None:
             return False
         ws = re.findall(r"[A-Za-z]{2,}", L["text"])
         real = sum(1 for w in ws if w.lower() in _SPELL)
