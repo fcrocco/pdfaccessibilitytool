@@ -1,0 +1,139 @@
+"""Files of typed pages and scanned pages are read page by page (pdfa11y/mixed.py): each whole page by the reader
+that fits it. Files of one kind are never split."""
+import os
+import shutil
+
+import pymupdf
+import pytest
+
+from pdfa11y import audit, mixed
+from pdfa11y.model import Block, Document
+
+from .conftest import make_pdf
+
+COVER = ("This article was downloaded from a digital archive for course use. It names the article, its author, "
+         "the journal, the volume, and the pages, and it explains the terms of use of the archive.")
+BODY = [
+    "The harbor survey measured the tides at three points along the wall every morning during the summer.",
+    "The readings were taken at the same hour by two members of the party, who kept a careful log.",
+    "This report sets down their figures and a brief account of the methods that the party employed.",
+    "Where the connection between wind and tide was doubtful, the party made a second reading at noon.",
+]
+
+
+def _scan_page(doc, lines, invisible=True):
+    """A scanned page: a picture of printed lines filling the page, with (optionally) an invisible OCR layer."""
+    src = pymupdf.open()
+    p = src.new_page()
+    y = 90
+    for t in lines:
+        p.insert_text((72, y), t, fontsize=11)
+        y += 18
+    pix = p.get_pixmap(dpi=150)
+    page = doc.new_page()
+    page.insert_image(page.rect, pixmap=pix)
+    if invisible:
+        y = 90
+        for t in lines:
+            page.insert_text((72, y), t, fontsize=11, render_mode=3)
+            y += 18
+    return page
+
+
+def make_mixed(path, invisible=True):
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 80), "The Harbor Tide Survey", fontsize=16)
+    tw = pymupdf.TextWriter(page.rect)
+    tw.fill_textbox(pymupdf.Rect(72, 110, 540, 300), COVER, fontsize=11)
+    tw.write_text(page)
+    _scan_page(doc, BODY[:2], invisible)
+    _scan_page(doc, BODY[2:], invisible)
+    doc.save(path)
+    return path
+
+
+def _split(path):
+    info = audit.audit_pdf(path)["info"]
+    scan_route = info["scanned_pages"] >= 0.5 * info["pages"]
+    return mixed.split_pages(path, info, scan_route)
+
+
+def test_typed_file_is_not_split(tmp_path):
+    assert _split(make_pdf(str(tmp_path / "typed.pdf"))) is None
+
+
+def test_scan_with_typed_cover_is_split(tmp_path):
+    typed, scans = _split(make_mixed(str(tmp_path / "mixed.pdf")))
+    assert typed == {1} and scans == {2, 3}
+
+
+def test_picture_cover_on_typed_file_stays_typed(tmp_path):
+    """A typed booklet whose cover is a full-page photo with no text: one kind, read as before."""
+    doc = pymupdf.open()
+    cover = doc.new_page()
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 260), 0)
+    pix.clear_with(120)
+    cover.insert_image(cover.rect, pixmap=pix)
+    for _ in range(3):
+        p = doc.new_page()
+        tw = pymupdf.TextWriter(p.rect)
+        tw.fill_textbox(pymupdf.Rect(72, 72, 540, 400), " ".join(BODY), fontsize=11)
+        tw.write_text(p)
+    path = str(tmp_path / "booklet.pdf")
+    doc.save(path)
+    assert _split(path) is None
+
+
+def test_only_pages_blanks_the_others(tmp_path):
+    src = make_mixed(str(tmp_path / "mixed.pdf"))
+    out = mixed.only_pages(src, {1}, str(tmp_path / "typed-pages.pdf"))
+    d = pymupdf.open(out)
+    assert len(d) == 3
+    assert "harbor tide survey" in d[0].get_text().lower()
+    assert not d[1].get_text().strip() and not d[1].get_images()
+    assert d[2].rect == pymupdf.open(src)[2].rect
+    # the same file gives the same copy, so its saved readings are reused
+    again = mixed.only_pages(src, {1}, str(tmp_path / "again.pdf"))
+    assert open(out, "rb").read() == open(again, "rb").read()
+
+
+def test_merge_keeps_page_order_and_joins_a_paragraph_across_the_switch():
+    sdoc = Document(title="Scan title", lang="en", source_name="x", source_kind="scanned",
+                    blocks=[Block("para", text="continues on the scanned page.", page=2),
+                            Block("para", text="A new paragraph.", page=3)])
+    sdoc.corrections = [{"category": "c", "before": "a", "after": "b"}]
+    tdoc = Document(title="Cover title", lang="en", source_name="x", source_kind="born-digital",
+                    blocks=[Block("heading", text="Cover title", level=1, page=1),
+                            Block("para", text="A sentence that", page=1)])
+    tdoc.form_fields = []
+    doc = mixed.merge(sdoc, tdoc, {1}, {2, 3})
+    assert [b.text for b in doc.blocks] == ["Cover title", "A sentence that continues on the scanned page.",
+                                            "A new paragraph."]
+    assert doc.title == "Cover title" and doc.source_kind == "scanned"
+    assert [b.from_scan for b in doc.blocks] == [False, False, True]
+    assert doc.corrections == sdoc.corrections
+
+
+def test_lines_and_page_words():
+    typed = [(1, 0, 10, 792, "cover"), (2, 0, 10, 792, "stamp on a scan")]
+    scan = [(2, 0, 10, 792, "ocr two"), (3, 0, 10, 792, "ocr three"), (1, 0, 10, 792, "ocr of cover")]
+    assert [x[4] for x in mixed.lines_in_page_order(typed, scan, {1})] == ["cover", "ocr two", "ocr three"]
+    assert mixed.page_list({1}) == "page 1"
+    assert mixed.page_list({2, 3, 4}) == "pages 2 to 4"
+    assert mixed.page_list({2, 3}) == "pages 2 and 3"
+    assert mixed.page_list({1, 3, 5, 6, 7}) == "pages 1, 3, and 5 to 7"
+
+
+@pytest.mark.skipif(not shutil.which("tesseract"), reason="needs Tesseract")
+def test_mixed_file_end_to_end(tmp_path):
+    from pdfa11y.pipeline import remediate
+    src = make_mixed(str(tmp_path / "mixed.pdf"))
+    r = remediate(src, str(tmp_path / "out"), ai=False)
+    assert r["page_readers"] == {"typed": [1], "scanned": [2, 3], "scanned_words": "pages 2 and 3"}
+    assert r["kind"] == "scanned"                    # its scanned pages are proofread by a person
+    assert r["content_check"]["identical"], r["content_check"].get("unexplained")
+    html = open(r["outputs"]["html"]).read()
+    assert "explains the terms of use of the archive" in html     # the typed cover, read from its text
+    assert "second reading at noon" in html                        # the scanned pages, read by OCR
+    assert not os.path.exists(str(tmp_path / "out" / "_pages"))

@@ -1110,10 +1110,12 @@ def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = Fals
         if r.is_empty or r.width < 3 or r.height < 3:
             allowed[IMAGE_ALLOWED["tiny"]] += 1
             continue
-        if scanned and abs(r) > 0.4 * abs(page.rect):
+        # scanned: True for a scan, or the scanned pages of a file of typed and scanned pages (pdfa11y/mixed.py)
+        scan_page = scanned is True or (isinstance(scanned, (set, frozenset)) and page.number + 1 in scanned)
+        if scan_page and abs(r) > 0.4 * abs(page.rect):
             allowed[IMAGE_ALLOWED["scan"]] += 1
             continue
-        if scanned:
+        if scan_page:
             # a figure inside a scan is cut from the page picture, not placed as its own image: nothing to compare
             continue
         hit = next(((pymupdf.Rect(c[1]), c[2:]) for c in composites if c[0] == page.number + 1 and

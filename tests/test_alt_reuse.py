@@ -242,3 +242,12 @@ def test_one_per_page_set_takes_in_same_looking_pictures_on_its_pages():
     pages = {"i0": 8, "i1": 9, "i2": 11, "i3": 12, "i9": 10}
     out = resolve(imgs, None, {}, {}, provider=P(), ai_log=[], pages=pages)
     assert all(e["decorative"] for e in out.values())
+
+
+def test_one_letter_icon_name_is_not_used():
+    """A warning triangle read or described as "A" names nothing: a person writes that icon's name."""
+    import pytest
+    from pdfa11y.alt_text import BadReply, parse_reply
+    with pytest.raises(BadReply):
+        parse_reply("A", "icon")
+    assert parse_reply("Warning", "icon")["alt"] == "Warning"

@@ -4434,11 +4434,17 @@ def _toc_headings(blocks, toc):
     key = lambda t: re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", t or "").lower())
     # a broken outline title can carry an escape code for an accent ('on "0362Xt' for 'on X̂t'): dropped
     tk = {key(re.sub(r'"[0-7]{4}', "", t)): lvl for lvl, t, _ in toc if key(t)}
+
+    # LaTeX's bookmarks leave out the section numbers that the page prints ("Why Coastal Weather Changes" for
+    # "1 Why Coastal Weather Changes"): a heading whose own key isn't in the outline is looked up without its number
+    def toc_key(t):
+        k = key(t)
+        return k if k in tk else key(re.sub(r"^\s*\d+(?:\.\d+)*\.?\s+", "", t or "")) or k
     seen_levels = {}
     i = 0
     while i < len(blocks):
         b = blocks[i]
-        if b.kind in ("para", "heading") and key(b.text) not in tk:
+        if b.kind in ("para", "heading") and toc_key(b.text) not in tk:
             run, acc = [b], key(b.text)
             k2 = i + 1
             while k2 < len(blocks) and len(run) < 4 and any(t.startswith(acc) for t in tk) and acc:
@@ -4463,7 +4469,7 @@ def _toc_headings(blocks, toc):
     i = 0
     while i < len(blocks):
         b = blocks[i]
-        if b.kind == "para" and key(b.text) not in tk:
+        if b.kind == "para" and toc_key(b.text) not in tk:
             kb = key(b.text)
             k = next((k for k in numbered if kb.startswith(k) and len(kb) > len(k)), None)
             cut = _cut_after_key(b.text, k, key) if k else None
@@ -4478,7 +4484,7 @@ def _toc_headings(blocks, toc):
         if b.kind not in ("para", "heading", "list"):
             continue
         txt = b.text if b.kind != "list" else re.sub("<[^>]+>", "", b.items[0]) if len(b.items) == 1 else ""
-        k = key(txt)
+        k = toc_key(txt)
         if k in tk:
             b.kind, b.level = "heading", tk[k]
             if not b.text:
@@ -4488,8 +4494,8 @@ def _toc_headings(blocks, toc):
     # the article's own title (the largest heading, before the first section, clearly bigger than the section
     # headings) stays a heading: it is the document's H1 and its title, and the sections move one level down
     heads = [b for b in blocks if b.kind == "heading"]
-    first_sec = next((n for n, b in enumerate(heads) if key(b.text) in tk), None)
-    sec_size = max((getattr(b, "level_size", 0) for b in heads if key(b.text) in tk), default=0)
+    first_sec = next((n for n, b in enumerate(heads) if toc_key(b.text) in tk), None)
+    sec_size = max((getattr(b, "level_size", 0) for b in heads if toc_key(b.text) in tk), default=0)
     title = None
     if first_sec:
         before = [b for b in heads[:first_sec] if getattr(b, "level_size", 0) >= sec_size + 2]
@@ -4497,7 +4503,7 @@ def _toc_headings(blocks, toc):
     if title is not None and title.page == heads[0].page:
         title.level = 1
         for b in heads:
-            if key(b.text) in tk:
+            if toc_key(b.text) in tk:
                 b.level = min(b.level + 1, 6)
     else:
         title = None
@@ -4505,7 +4511,7 @@ def _toc_headings(blocks, toc):
     for b in blocks:
         if b.kind != "heading" or b is title:
             continue
-        k = key(b.text)
+        k = toc_key(b.text)
         if k in tk:
             cur = b.level
             continue
