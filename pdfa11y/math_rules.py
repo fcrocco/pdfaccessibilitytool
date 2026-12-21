@@ -25,6 +25,8 @@ OPERATORS = set("=+<>|∗*′·×÷\\±∓∈∉⊂⊃⊆⊇∩∪≠≈≡≤�
 # punctuation that may sit inside a formula, but not at its edges (unless it is a balanced bracket)
 INNER = set(",.;:()[]{}/!⌊⌋⌈⌉⟨⟩〈〉")
 OPEN, CLOSE = "([{⌊⌈⟨〈", ")]}⌋⌉⟩〉"
+NO_ACCENT = ",.;:!?=+\u2212-()[]{}<>|/\u2261\u2264\u2265\u2248\u223c\u00d7\u00b7\u27e8\u27e9\u3008\u3009"
+SCRIPT_SIGNS = "+\u2212-*\u2217\u2032\u2020"
 ACCENT_CMD = {"˜": "tilde", "~": "tilde", "¯": "bar", "‾": "bar", "ˆ": "hat", "^": "hat", "˙": "dot", "¨": "ddot",
               "ˇ": "check", "̃": "tilde", "̄": "bar", "̂": "hat", "̇": "dot", "\u20d7": "vec"}
 # names of functions and operators set upright inside a formula (log x, max(a, b)): part of the formula when
@@ -251,17 +253,22 @@ def _trim(st: Stream, a: int, b: int) -> tuple[int, int]:
         while b > a and (st.chars[b - 1] in ",.;:!/" or st.chars[b - 1] in OPEN and not st.level[b - 1]):
             b -= 1
             changed = True
-        stack, lone = [], set()
+        stack, lone, bars = [], set(), []
         for k in range(a, b):
             c = st.chars[k]
             if c in OPEN:
                 stack.append(k)
+            elif c in "|\u2223":
+                bars.append(k)
             elif c in CLOSE:
                 if stack and (pair[st.chars[stack[-1]]] == c or (st.chars[stack[-1]] in "([" and c in ")]")):
                     stack.pop()
+                elif c in "\u27e9\u232a\u3009" and bars and not (stack and stack[-1] > bars[-1]):
+                    bars.pop()                  # a quantum state |ψ⟩: the bar opens it
                 else:
                     lone.add(k)
-        lone |= set(stack)
+        # ⟨ψ| : the bar closes it
+        lone |= {k for k in stack if not (st.chars[k] in "\u27e8\u2329\u3008" and any(j > k for j in bars))}
         if b > a and b - 1 in lone:
             b -= 1
             changed = True
@@ -291,6 +298,7 @@ def latex(st: Stream, a: int, b: int, gl=None, bold_names: bool = False, atoms: 
     atoms: {start: (end, LaTeX[, levels])} for pieces already written (structure: a root, a bar, a fraction).
     drop: how many outer raised/lowered levels to leave out (the inside of such a piece)."""
     items = []                          # (latex token, levels, upright name so far)
+    nest = None                         # a part the page sets one level deeper than the text says
     accent = None
 
     def upright(k):
@@ -325,7 +333,10 @@ def latex(st: Stream, a: int, b: int, gl=None, bold_names: bool = False, atoms: 
             if unicodedata.combining(raw) and items and i > a and not items[-1][2] and not st.space_before[i] \
                     and items[-1][1] == list(st.level[i])[drop:] and st.chars[i - 1].isalpha():
                 pg = gl[i - 1] if gl else None
-                over = (pg.x0 - 1 <= (g.x0 + g.x1) / 2 <= pg.x1 + 1) if g is not None and pg is not None \
+                # (a mark with no width of its own has no place to ask: the PDF gives where the pen stood, which
+                # can be a word space away from the letter the mark is printed over; the text's order stands)
+                over = (g.x1 - g.x0 < 0.1 or pg.x0 - 1 <= (g.x0 + g.x1) / 2 <= pg.x1 + 1) \
+                    if g is not None and pg is not None \
                     else not (i + 1 < b and st.chars[i + 1].isalpha() and not st.space_before[i + 1]
                               and st.level[i + 1] == st.level[i])
                 if over:
@@ -336,6 +347,30 @@ def latex(st: Stream, a: int, b: int, gl=None, bold_names: bool = False, atoms: 
         tok = _token(raw)
         if not tok:
             continue
+        lvl = list(st.level[i])[drop:]
+        pg = gl[i - 1] if gl and i > a else None
+        if g is None or pg is None or st.space_before[i] or not st.level[i - 1] or st.level[i - 1][-1] != "sub":
+            nest = None
+        elif nest and abs(g.size - nest[1]) < 0.3 and abs(g.oy - nest[2]) < 0.3 and st.level[i] == nest[3]:
+            lvl = (list(st.level[i - 1]) + [nest[0]])[drop:]       # the next character of the same small part
+        else:
+            # a character set smaller than the lowered part it stands in or follows, and lowered or raised on it
+            # (the "it" and the "+" of θ with ΔT_it(m)⁺ below): the text keeps one level, the page shows two
+            nest = None
+            small = g.size <= 0.8 * pg.size
+            if small and st.level[i] == st.level[i - 1] and raw.isalnum() \
+                    and pg.oy + 0.1 * pg.size < g.oy <= pg.oy + 0.6 * pg.size:
+                nest = ("sub", g.size, g.oy, st.level[i])
+            elif small and raw in SCRIPT_SIGNS and len(st.level[i]) <= len(st.level[i - 1]) \
+                    and pg.oy - 0.6 * pg.size <= g.oy < pg.oy - 0.2 * pg.size:
+                nest = ("sup", g.size, g.oy, st.level[i])
+            if nest:
+                lvl = (list(st.level[i - 1]) + [nest[0]])[drop:]
+        if raw in "\u222b\u222e\u2211\u220f" and lvl and lvl[-1] == "sup" and i + 1 < b \
+                and list(st.level[i + 1]) == list(st.level[i]):
+            # a tall sign the text has raised together with its upper limit ("− ∫x x0" read as −^{∫x}_{x0}):
+            # the sign stands on the line and the limit is raised on it
+            lvl = lvl[:-1]
         style = font_style(g)
         word = upright(i)
         if style:
@@ -344,17 +379,19 @@ def latex(st: Stream, a: int, b: int, gl=None, bold_names: bool = False, atoms: 
               and not (upright(i + 1) and not st.space_before[i + 1])):
             tok, word = "\\mathbf{%s}" % tok, False
         if accent:
+            if raw in NO_ACCENT:
+                return None                  # a mark over a comma or an equals sign: its letter isn't in the text
             tok = "\\%s{%s}" % (accent, tok)
             accent = None
-            items.append((tok, list(st.level[i])[drop:], False))
+            items.append((tok, lvl, False))
             continue
-        if (word and items and items[-1][2] and items[-1][1] == list(st.level[i])[drop:] and not st.space_before[i]):
+        if (word and items and items[-1][2] and items[-1][1] == lvl and not st.space_before[i]):
             # upright letters printed together are one name (log, Diam, Rm), not a product of variables
             items[-1] = (items[-1][0] + tok, items[-1][1], True)
             continue
         if st.space_before[i] and items and tok[0].isalpha() and items[-1][0][-1:].isalpha():
             tok = " " + tok
-        items.append((tok, list(st.level[i])[drop:], word))
+        items.append((tok, lvl, word))
 
     def name(t):
         lead = " " if t[:1] == " " else ""
@@ -704,7 +741,7 @@ def _display_html(page, rect) -> str | None:
     import pymupdf
     R = pymupdf.Rect(rect)
     from .symbols import MAPSTO_FONT, fix_text, name_unknowns, named_sign
-    chars, wide = [], []
+    chars, wide, next_of, waiting = [], [], {}, None
     for b in name_unknowns(page, page.get_text("rawdict", clip=R))["blocks"]:
         for L in b.get("lines", []):
             for sp in L["spans"]:
@@ -723,6 +760,14 @@ def _display_html(page, rect) -> str | None:
                                 return None               # a big sign or bracket: its layout is left to a model
                             wide.append((cb.x0, cb.x1))
                         chars.append((cb.x0, cb.x1, c["origin"][1], sp["size"], ch, bool(sp["flags"] & 2)))
+                        # a mark with no width of its own (a publisher's hat) is stored right before its letter;
+                        # the place the PDF gives for it can be a word space away from where it is printed
+                        if waiting is not None and not (ch in ACCENT_CMD and ch not in "^~"):
+                            next_of[id(waiting)] = chars[-1]
+                        if cb.x1 - cb.x0 < 0.1 and not unicodedata.combining(ch[:1]):
+                            return None                   # a letter printed with no width (a second copy laid
+                                                          # over the first): not a row the rules can trust
+                        waiting = chars[-1] if cb.x1 - cb.x0 < 0.1 else None
     for x0, x1 in wide:                                   # a wide hat or tilde over more than one character
         under = [c for c in chars if c[4] not in ACCENT_CMD and x0 - 0.5 <= (c[0] + c[1]) / 2 <= x1 + 0.5]
         if len(under) != 1:
@@ -753,11 +798,14 @@ def _display_html(page, rect) -> str | None:
     for m in marks:                                       # an accent goes just before the letter under it
         mid = (m[0] + m[1]) / 2
         k = min(range(len(chars)), key=lambda j: abs((chars[j][0] + chars[j][1]) / 2 - mid))
+        t = next_of.get(id(m))
+        if t is not None:
+            k = next(j for j, c in enumerate(chars) if c is t)
         chars.insert(k, m)
-    out, cur, last_x1 = [], None, None
+    out, cur, last_x1, mark = [], None, None, ""
     for x0, x1, oy, size, ch, italic in chars:
         if ch in ACCENT_CMD and ch not in "^~":
-            out.append(ch)
+            mark += ch                                    # (written right before its letter, after any space)
             continue
         if size < 0.85 * main and oy < y - 0.12 * main:
             lv = "sup"
@@ -775,6 +823,8 @@ def _display_html(page, rect) -> str | None:
             cur = lv
         if last_x1 is not None and x0 - last_x1 > 0.25 * main:
             out.append(" ")
+        out.append(mark)
+        mark = ""
         out.append(f"<em>{ch}</em>" if italic and ch.isascii() and ch.isalpha() else _html_escape(ch))
         last_x1 = x1
     if cur:

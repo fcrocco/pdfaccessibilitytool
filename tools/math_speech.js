@@ -150,6 +150,9 @@ function forSpeech(mml) {
     // "normal infinity", "normal d", "bold italic x": the style word adds nothing a listener needs
     .replace(/<mi mathvariant="normal">((?:&#x[0-9A-F]+;)|[^<&])<\/mi>/g, '<mi>$1</mi>')
     .replace(/mathvariant="bold-italic"/g, 'mathvariant="bold"')
+    // an arrow over a letter or a pair of points is a vector: "vector J", not "J right arrow"
+    .replace(/<mover>((?:(?!<mover|<\/mover>)[\s\S])*?)<mo[^>]*>(?:&#x2192;|\u2192|&#x20D7;|\u20D7)<\/mo>\s*<\/mover>/g,
+             '<mrow><mtext>vector</mtext>$1</mrow>')
     // quantum states: <a|b>, |a>, <a|. The engine pairs the bars as an absolute value or says "divides".
     .replace(BRAKET, (m, a, b) => '<mtext>bra</mtext>' + a + '<mtext>ket</mtext>' + b)
     .replace(KET, (m, a) => '<mtext>ket</mtext>' + a)
