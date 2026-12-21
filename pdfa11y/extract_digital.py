@@ -2236,9 +2236,12 @@ _MAP_LABEL = re.compile(r"(?:[A-Z]+ )*(?:OCEAN|SEA|GULF|BAY|RIVER|LAKE|MOUNTAINS
 def _never_heading(t: str) -> bool:
     """Text that is never a heading, whatever its type: a line that carries on a sentence (starts in lower
     case or with a comma), a list item ("•Hohokam"), a line of a quotation (opens or closes with quote marks),
-    or a scrap of a word set letter by letter or along a curve ("NIT", "A,AN", ", AFR")."""
+    a piece of an equation (opens with "=", "+", or "∫"), or a scrap of a word set letter by letter or along a curve ("NIT", "A,AN", ", AFR")."""
     t = t.strip()
     if not t or t[0].islower() or t[0] in ",;:.)]}•▪◦‣–-" or t[0] in "“\"‘'" or t.endswith(("”", "\"", ".’", "’”")):
+        return True
+    # a piece of an equation ("= đq", "+ ∫", "∫"): opens with a sign of relation or operation
+    if t[0] in "=+−×÷±∓<>≤≥≈≠∫∬∮∑∏∂√":
         return True
     words = t.split()
     # letters spread out or set along a curve, read in pieces ("U T U T NI", "TL IG O O")

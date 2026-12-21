@@ -1297,3 +1297,50 @@ def test_form_leader_lines_are_not_a_table():
                           ["22", "Subtract line 21 from line 18", ". . .", ""],
                           ["24a", "Add lines 22 and 23", ". . . .", ""]])
     assert not _leader_lines([["Year", "Sales", "Cost"], ["2024", "10", "4"], ["2025", "12", "5"]])
+
+
+def test_letters_written_apart_are_put_back_in_place():
+    """Quartz (PowerPoint on a Mac) writes narrow letters as separate pieces, out of order, with a space where
+    each goes: the pieces on one baseline become one line again, without those spaces."""
+    from pdfa11y import symbols
+    def ch(c, x, w=3.6):
+        return {"c": c, "origin": (x, 100.0), "bbox": (x, 93.0, x + w, 102.0)}
+    def line(chars):
+        return {"dir": (1.0, 0.0), "bbox": (chars[0]["bbox"][0], 93, chars[-1]["bbox"][2], 102),
+                "spans": [{"font": "ArialMT", "size": 6.5, "color": 0, "flags": 0, "chars": chars,
+                           "origin": chars[0]["origin"], "bbox": (0, 0, 0, 0), "text": ""}]}
+    words, letters, x = [], [], 10.0
+    for word in ("problems", "with", "complicated", "dynamics", "while", "it", "is"):
+        for c in word:
+            if c in "li":
+                words.append(ch(" ", x, 1.44))            # the placeholder the PDF leaves
+                letters.append(line([ch(c, x + 0.02, 1.42)]))
+                x += 1.44
+            else:
+                words.append(ch(c, x))
+                x += 3.6
+        words.append(ch(" ", x, 1.8))
+        x += 1.8
+    d = {"blocks": [{"type": 0, "lines": letters}, {"type": 0, "lines": [line(words)]}]}
+    assert symbols.placeholder_spaces(d) >= symbols.PLACEHOLDERS_MIN
+    out = symbols.regather_scattered(d)
+    lines = [l for b in out["blocks"] for l in b["lines"]]
+    assert len(lines) == 1
+    assert "".join(c["c"] for s in lines[0]["spans"] for c in s["chars"]).strip() == \
+        "problems with complicated dynamics while it is"
+    # a page without such placeholders is left exactly as it is (a subscript beside its letter, two columns)
+    other = {"blocks": [{"type": 0, "lines": [line([ch("x", 10), ch(" ", 13.6, 1.8)]), line([ch("2", 12)])]}]}
+    assert symbols.regather_scattered(other) is other and len(other["blocks"][0]["lines"]) == 2
+
+
+def test_equation_pieces_are_never_headings():
+    from pdfa11y.extract_digital import _never_heading
+    for t in ("∫", "+ ∫", "= đq", "−ΔS"):
+        assert _never_heading(t)
+    assert not _never_heading("Entropy and Disorder")
+
+
+def test_wingdings_bullets_read_as_bullets_only_in_wingdings():
+    from pdfa11y.symbols import fix_text
+    assert fix_text("XEGDHQ+Wingdings", "\uf0dc") == "•"
+    assert fix_text("VBUCHQ+Symbol", "\uf0dc") != "•"      # the same code point is another sign in Symbol

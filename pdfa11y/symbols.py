@@ -289,7 +289,206 @@ def _learn_names(pdf) -> None:
 def name_unknowns(page, d: dict) -> dict:
     """A page's text (page.get_text("rawdict")) with the characters the PDF gives none for (U+FFFD) named from
     their glyphs, where the font's glyph names tell (NAMED): a slanted Δ a publisher's font has no character
-    for. The page is read a second time, for the glyphs' slots, only when it has such a character."""
+    for. The page is read a second time, for the glyphs' slots, only when it has such a character.
+    Lines a PDF wrote in scattered pieces (regather_scattered) are put back together first."""
+    return _name_unknowns(page, regather_scattered(d))
+
+
+PLACEHOLDERS_MIN = 5          # placeholder spaces on a page before its lines are put back together
+
+
+def placeholder_spaces(d: dict, enough: int = PLACEHOLDERS_MIN) -> int:
+    """Spaces covered by a letter of the same size on the same baseline that the PDF wrote as a separate piece of
+    text: Mac OS X Quartz (PowerPoint and Word for Mac, 2005-2008) writes narrow letters (l, i, f, j, /) apart,
+    out of order, and leaves a space where each one goes. Counting stops at enough."""
+    from collections import defaultdict
+    ink, spaces = defaultdict(list), []
+    for b in d.get("blocks", []):
+        for l in b.get("lines", []):
+            if abs(l.get("dir", (1, 0))[1]) > 0.01:
+                continue
+            lid = id(l)
+            for sp in l["spans"]:
+                size = round(sp.get("size", 0) * 4)
+                for c in sp.get("chars", []):
+                    k = (size, round(c.get("origin", c["bbox"][2:])[1] * 2))
+                    if c["c"] == " ":
+                        spaces.append((lid, c, k))
+                    elif c["c"].strip():
+                        ink[k].append((c["bbox"][0], c["bbox"][2], lid))
+    n = 0
+    for lid, c, k in spaces:
+        x0, x1 = c["bbox"][0], c["bbox"][2]
+        if x1 <= x0 or k not in ink:
+            continue
+        over = sum(min(x1, b1) - max(x0, b0) for b0, b1, l2 in ink[k] if l2 != lid and b0 < x1 and b1 > x0)
+        if over > 0.5 * (x1 - x0):
+            n += 1
+            if n >= enough:
+                break
+    return n
+
+
+def regather_scattered(d: dict) -> dict:
+    """On a page whose PDF wrote letters apart (placeholder_spaces), the pieces of text on one baseline that
+    overlap or touch become one line again, characters left to right, without the placeholder spaces: "prob ems"
+    + "l" -> "problems". Every reader of the page's text (the tool's copy and the checks of it) goes through
+    here, so all read the original the same way. Other pages are returned unchanged."""
+    if placeholder_spaces(d) < PLACEHOLDERS_MIN:
+        return d
+    # a piece can run over two baselines ("ial" ending one line, "ci" starting the next): one line per baseline
+    for b in d.get("blocks", []):
+        if b.get("type", 0) != 0:
+            continue
+        split = []
+        for l in b.get("lines", []):
+            parts = []
+            for sp in l["spans"]:
+                for c in sp.get("chars", []):
+                    y = c["origin"][1]
+                    if not parts or abs(parts[-1][0] - y) > 0.8 * sp["size"]:     # a new line, not a script
+                        parts.append((y, []))
+                    parts[-1][1].append((c, sp))
+            if len(parts) < 2 or abs(l.get("dir", (1, 0))[1]) > 0.01:
+                split.append(l)
+                continue
+            for _, cs in parts:
+                spans = []
+                for c, sp in cs:
+                    if spans and spans[-1]["_src"] is sp:
+                        spans[-1]["chars"].append(c)
+                    else:
+                        spans.append({**{k: v for k, v in sp.items() if k != "chars"}, "chars": [c], "_src": sp})
+                for sp in spans:
+                    del sp["_src"]
+                    sp["bbox"] = (min(c["bbox"][0] for c in sp["chars"]), min(c["bbox"][1] for c in sp["chars"]),
+                                  max(c["bbox"][2] for c in sp["chars"]), max(c["bbox"][3] for c in sp["chars"]))
+                    sp["origin"] = sp["chars"][0]["origin"]
+                    sp["text"] = "".join(c["c"] for c in sp["chars"])
+                split.append({**l, "spans": spans,
+                              "bbox": (min(sp["bbox"][0] for sp in spans), min(sp["bbox"][1] for sp in spans),
+                                       max(sp["bbox"][2] for sp in spans), max(sp["bbox"][3] for sp in spans))})
+        b["lines"] = split
+    items = []
+    for bi, b in enumerate(d.get("blocks", [])):
+        if b.get("type", 0) != 0:
+            continue
+        for li, l in enumerate(b.get("lines", [])):
+            chars = [(c, sp["size"]) for sp in l["spans"] for c in sp.get("chars", [])]
+            if abs(l.get("dir", (1, 0))[1]) > 0.01 or not chars:
+                continue
+            size = max(sp["size"] for sp in l["spans"])
+            # the baseline of the line's largest letters (a bullet symbol may sit on another)
+            y = max(((c["origin"][1], sz) for c, sz in chars if c["c"].strip()), key=lambda t: t[1],
+                    default=(chars[0][0]["origin"][1], 0))[0]
+            items.append((bi, li, y, size, min(c["bbox"][0] for c, _ in chars), max(c["bbox"][2] for c, _ in chars)))
+    items.sort(key=lambda t: (round(t[2]), t[4]))
+    rows = []
+    for it in items:
+        for row in rows:
+            if abs(row[0][2] - it[2]) < 0.25 * it[3] and abs(row[0][3] - it[3]) < 0.15 * it[3]:
+                row.append(it)
+                break
+        else:
+            rows.append([it])
+
+    def letters(t):
+        return sum(1 for sp in d["blocks"][t[0]]["lines"][t[1]]["spans"] for c in sp.get("chars", []) if c["c"].strip())
+    # a raised or lowered piece of one or two characters set alone (the "B" of "XB" in "[XAlnXA+XBlnXB]"), lying
+    # under or over a piece of a line, belongs to that line
+    for row in [r for r in rows if len(r) == 1 and letters(r[0]) <= 2]:
+        it = row[0]
+        for other in rows:
+            if other is not row and any(o[4] - 0.1 * o[3] <= it[4] and it[5] <= o[5] + 0.1 * o[3]
+                                        and abs(o[2] - it[2]) < 0.6 * o[3] and it[3] <= o[3] for o in other):
+                other.append(it)
+                row.clear()
+                break
+    rows = [r for r in rows if r]
+
+    def letters(t):
+        return sum(1 for sp in d["blocks"][t[0]]["lines"][t[1]]["spans"] for c in sp.get("chars", []) if c["c"].strip())
+    drop = set()
+    for row in rows:
+        if len(row) < 2:
+            continue
+        # pieces whose letters overlap ("l" inside "prob ems"), or that touch mid-word, letter to letter with no
+        # gap ("Bl" | "ast", "spec" | "ial ci" | "rcumstances"), are one line. Measured on the letters, not on the
+        # spaces after them, so cells of a table, columns of slides, and the signs of an equation stay apart
+        def ink(t):
+            cs = [c for sp in d["blocks"][t[0]]["lines"][t[1]]["spans"] for c in sp.get("chars", []) if c["c"].strip()]
+            if not cs:
+                return None
+            first, last = min(cs, key=lambda c: c["bbox"][0]), max(cs, key=lambda c: c["bbox"][2])
+            return first["bbox"][0], last["bbox"][2], first["c"], last["c"]
+        inked = sorted(((ink(t), t) for t in row if ink(t)), key=lambda e: e[0][0])
+        groups = []
+        for (x0, x1, first, last), t in inked:
+            if groups and (x0 < groups[-1][0] - 0.05 * t[3]                      # inside or over the line
+                           or x0 < groups[-1][0] + (0.3 if groups[-1][2].isalpha() and first.isalpha()
+                                                     else 0.05) * t[3]):  # or touching it, mid-word
+                groups[-1][1].append(t)
+                if x1 > groups[-1][0]:
+                    groups[-1][0], groups[-1][2] = x1, last
+            else:
+                groups.append([x1, [t], last])
+        clusters = {}
+        for _, members, _ in groups:
+            host = max(members, key=lambda t: letters(t))
+            clusters[id(host)] = [host] + [t for t in members if t is not host]
+        for cl in clusters.values():
+            if len(cl) < 2:
+                continue
+            host = cl[0]
+            chars = sorted(((c, sp) for bi, li, *_ in cl for sp in d["blocks"][bi]["lines"][li]["spans"]
+                            for c in sp.get("chars", [])), key=lambda t: t[0]["origin"][0])
+            ink = [c["bbox"] for c, _ in chars if c["c"].strip()]
+
+            def placeholder(c):
+                # a space with letters drawn over it: mostly covered, or a letter starts inside it
+                x0, x1 = c["bbox"][0], c["bbox"][2]
+                w = x1 - x0
+                return w > 0 and (sum(max(0, min(x1, b[2]) - max(x0, b[0])) for b in ink) > 0.5 * w
+                                  or any(x0 - 0.05 * w <= b[0] < x1 - 0.1 * w for b in ink))
+            # a space with another piece's letters drawn over it (not merely its own line's wide letter)
+            own = {id(c): (bi, li) for bi, li, *_ in cl for sp in d["blocks"][bi]["lines"][li]["spans"]
+                   for c in sp.get("chars", [])}
+            held = [c for c, _ in chars if not c["c"].strip() and any(
+                own[id(o)] != own[id(c)] and o["bbox"][0] < c["bbox"][2] and o["bbox"][2] > c["bbox"][0]
+                for o, _ in chars if o["c"].strip())]
+            if not held and sum(letters(t) for t in cl) < 4:
+                continue        # a sign beside a letter ("Δ" over "S", then ">"): a formula's or a cell's pieces
+            spans = []
+            for c, sp in chars:
+                if not c["c"].strip() and placeholder(c):
+                    continue
+                style = (sp["font"], sp["size"], sp.get("color"), sp.get("flags"))
+                if spans and spans[-1][0] == style:
+                    spans[-1][1]["chars"].append(c)
+                else:
+                    spans.append((style, {**{k: v for k, v in sp.items() if k != "chars"}, "chars": [c]}))
+            new = []
+            for _, sp in spans:
+                cs = sp["chars"]
+                sp["bbox"] = (min(c["bbox"][0] for c in cs), min(c["bbox"][1] for c in cs),
+                              max(c["bbox"][2] for c in cs), max(c["bbox"][3] for c in cs))
+                sp["origin"] = cs[0]["origin"]
+                sp["text"] = "".join(c["c"] for c in cs)
+                new.append(sp)
+            line = d["blocks"][host[0]]["lines"][host[1]]
+            line["spans"] = new
+            line["bbox"] = (min(sp["bbox"][0] for sp in new), min(sp["bbox"][1] for sp in new),
+                            max(sp["bbox"][2] for sp in new), max(sp["bbox"][3] for sp in new))
+            drop.update((t[0], t[1]) for t in cl if t is not host)
+    if drop:
+        for bi, b in enumerate(d["blocks"]):
+            if b.get("type", 0) == 0:
+                b["lines"] = [l for li, l in enumerate(b["lines"]) if (bi, li) not in drop]
+        d["blocks"] = [b for b in d["blocks"] if b.get("type", 0) != 0 or b["lines"]]
+    return d
+
+
+def _name_unknowns(page, d: dict) -> dict:
     want = [(sp["font"], c) for b in d.get("blocks", []) for l in b.get("lines", []) for sp in l["spans"]
             if font_named(sp["font"]) for c in sp.get("chars", []) if c["c"] == "\ufffd"]
     if not want:
@@ -354,6 +553,12 @@ def _table_map(base: str):
 # screen reader announces nothing (or "private use character") and list detection can't see it.
 PUA_BULLETS = {"\uf0b7": "•", "\uf0a7": "▪"}
 
+# Wingdings bullets PowerPoint uses (filled circle, square, arrowheads), as the private-use code points they
+# extract as. Only in a Wingdings font: the same code points are other signs in Symbol (0xDC is a double arrow).
+# No font the copy is printed with has them, so they would print as a box; they are list bullets.
+WINGDINGS_BULLETS = {"\uf06c": "•", "\uf06e": "■", "\uf0d8": "•", "\uf0dc": "•"}
+WINGDINGS_FONT = re.compile(r"wingding", re.I)
+
 # Adobe Symbol's private-use pieces of tall brackets, parentheses, and braces (a matrix's big brackets are
 # built from them): the Unicode bracket pieces print the same and every font and reader knows them
 PUA_DELIMS = {
@@ -381,6 +586,8 @@ def fix_text(font: str, text: str) -> str:
         text = "".join(m.get(c, c) for c in text)
     if any(c in PUA_BULLETS for c in text):
         text = "".join(PUA_BULLETS.get(c, c) for c in text)
+    if WINGDINGS_FONT.search(font) and any(c in WINGDINGS_BULLETS for c in text):
+        text = "".join(WINGDINGS_BULLETS.get(c, c) for c in text)
     if any("\uf8eb" <= c <= "\uf8fe" for c in text):
         text = "".join(PUA_DELIMS.get(c, c) for c in text)
     if any(c in LIGATURES for c in text):
