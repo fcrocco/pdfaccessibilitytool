@@ -980,6 +980,11 @@ def download_file(request: Request, job_id: str, label: str):
     if label not in out:
         raise HTTPException(404, "That file isn’t available for this document.")
     base = os.path.splitext(job["original_name"])[0]
+    if label == "html":
+        # the stored copy names its pictures; the download is the whole self-contained page
+        name = DOWNLOAD_NAMES[label].format(n=base)
+        disp = f"attachment; filename*=utf-8''{quote(name)}" if quote(name) != name else f'attachment; filename="{name}"'
+        return Response(jobs.html_bytes(job), media_type=MEDIA[label], headers={"Content-Disposition": disp})
     return FileResponse(out[label], media_type=MEDIA[label], filename=DOWNLOAD_NAMES[label].format(n=base))
 
 
@@ -990,9 +995,7 @@ def preview(request: Request, job_id: str):
     out = jobs.outputs(job)
     if "html" not in out:
         raise HTTPException(404)
-    with open(out["html"], "rb") as f:
-        body = f.read()
-    return Response(body, media_type="text/html", headers={"Content-Security-Policy": "sandbox"})
+    return Response(jobs.html_bytes(job), media_type="text/html", headers={"Content-Security-Policy": "sandbox"})
 
 
 @app.get("/about", response_class=HTMLResponse)

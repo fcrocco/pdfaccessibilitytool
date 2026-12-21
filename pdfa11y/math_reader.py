@@ -758,7 +758,7 @@ SHARP_LIKE_RE = re.compile(r"\\#|\\natural(?![a-zA-Z])")
 
 def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix: str = "",
           more: bool = False, hold: dict | None = None, where: dict | None = None, lines=(),
-          layout=None, layout_ok=()) -> dict:
+          layout=None, layout_ok=(), near: dict | None = None) -> dict:
     """Put proven formulas into the document's paragraphs, list items, and headings.
     pages_md: {page: markdown} from the program (page 0 = unknown page, matched across the whole document).
     edits: {formula id: LaTeX} typed by a reviewer (checked the same way).
@@ -777,6 +777,8 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
     layout: the document's math_layout.Review, when the layout check is on: a formula whose parts don't sit on
     the page as its reading says is found, so later formulas stay in step, but left as styled text (listed with
     "layout": True). layout_ok: formula ids a reviewer chose to use as math all the same.
+    near: {formula id: "words before | words after"} for formulas carried in the tool's own copy (carried.py):
+    the copy prints them in plain letters, so a place is taken only where the same words stand around it.
     Sets doc.math = {id: {...}}. Returns counts for the report."""
     edits = edits or {}
     keep_text = set(keep_text or ())
@@ -851,6 +853,7 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
         return None
 
     where = where or {}
+    near_of = near or {}
     layout_ok = set(layout_ok or ())
     glyph_map = {}                     # slot -> the page glyph of each character of its text as it stands now
     slot_of = {(id(b), k): i for i, (b, k) in enumerate(slots)}
@@ -907,6 +910,15 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
                 st = streams[i]
                 start = pos if i == si and k_try == 0 else 0
                 for chs, poss in readings:
+                    if fid in near_of:
+                        r = find(st, chs, poss, start, drawn=drawn_accents(latex), known_math=True)
+                        tries = 0
+                        while r and not _near_ok(st, r[0], r[1], near_of[fid]) and tries < 50:
+                            r = find(st, chs, poss, r[0] + 1, drawn=drawn_accents(latex), known_math=True)
+                            tries += 1
+                        if r and tries < 50:
+                            return i, r
+                        continue
                     r = find(st, chs, poss, start, drawn=drawn_accents(latex))
                     if r:
                         return i, r
@@ -997,6 +1009,20 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
         mid += 1
     doc.math_unmatched = unmatched
     return counts
+
+
+def _near_ok(st, a: int, b: int, near: str) -> bool:
+    """The words just before or just after printed characters a..b of a stream are the formula's own nearby
+    words ("before | after", as _near writes them)."""
+    from . import remembered
+    def text(rng):
+        return "".join((" " if st.space_before[k] else "") + st.raw[k] for k in rng)
+    got = remembered.near_words(text(range(0, a)) + " ", " " + text(range(b, len(st.chars))))
+    want_b, _, want_a = (near or "").partition("|")
+    got_b, _, got_a = got.partition("|")
+    if not (want_b.strip() or want_a.strip()):
+        return False
+    return (want_b.strip() and got_b.strip() == want_b.strip()) or (want_a.strip() and got_a.strip() == want_a.strip())
 
 
 def _near(html: str, mid: int) -> str:
@@ -1243,7 +1269,9 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
             counts["not_converted"] += 1
             doc.math_unmatched.append(entry | {"why": "could not be read as LaTeX"})
             continue
-        ok = display_matches(latex, c["mathml"], b.text or "")
+        # an equation put back in a reading of the tool's own copy (carried.restore_equations): the copy prints it
+        # only as a picture, and this LaTeX is the one its first reading proved against the original's page
+        ok = bool(getattr(b, "carried", False) and prefix == "k") or display_matches(latex, c["mathml"], b.text or "")
         if not ok and fid not in edits:
             # a look-alike letter misread (v for ν): the page's letter is used when that makes it match
             for v in lookalike_variants(latex):

@@ -93,6 +93,18 @@ def test_full_flow_upload_review_rebuild_download(app_env):
     html = open(webapp.jobs.outputs(job)["html"]).read()
     assert 'alt="Gray placeholder box"' in html
 
+    # storage: the stored web copy names its picture once (the review folder's), the earlier run keeps only its
+    # AI use record, and the unused screenshot is gone; downloads and preview are the whole page again
+    assert "pdfa11y-picture:image/png:" in html and "data:image/png;base64," not in html
+    run1 = webapp.jobs.run_dir(job_id, 1)
+    assert [os.path.relpath(os.path.join(r, f), run1) for r, _, fs in os.walk(run1) for f in fs] == \
+        ["handout_ai_log.json"]
+    assert not os.path.exists(os.path.join(webapp.jobs.run_dir(job_id, 2), "handout_html_view.png"))
+    full = client.get(f"/jobs/{job_id}/files/html")
+    assert "data:image/png;base64," in full.text and "pdfa11y-picture:" not in full.text
+    assert full.headers["content-disposition"] == "attachment; filename*=utf-8''handout%20-%20accessible.html"
+    assert client.get(f"/jobs/{job_id}/preview").content == full.content
+
     # approvals alone don't rebuild
     r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
                     data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "approved_0": "1"})
