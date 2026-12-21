@@ -42,7 +42,10 @@ RAW_OMX: set = set()
 
 
 def learn(pdf) -> None:
-    """Note which extension fonts of this document (an open pymupdf document) keep TeX's slots."""
+    """Note which extension fonts of this document (an open pymupdf document) keep TeX's slots, and name the
+    signs of its old Symbol and MathType fonts by their shapes (glyph_shapes)."""
+    from . import glyph_shapes
+    glyph_shapes.learn(pdf)
     try:
         key = (pdf.name, len(pdf), pdf.xref_length())
     except Exception:                                   # noqa: BLE001  not a file on disk: nothing to remember
@@ -291,7 +294,8 @@ def name_unknowns(page, d: dict) -> dict:
     their glyphs, where the font's glyph names tell (NAMED): a slanted Δ a publisher's font has no character
     for. The page is read a second time, for the glyphs' slots, only when it has such a character.
     Lines a PDF wrote in scattered pieces (regather_scattered) are put back together first."""
-    return _name_unknowns(page, regather_scattered(d))
+    from . import glyph_shapes
+    return _name_unknowns(page, glyph_shapes.name_by_shape(page, regather_scattered(d)))
 
 
 PLACEHOLDERS_MIN = 5          # placeholder spaces on a page before its lines are put back together

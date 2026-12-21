@@ -544,7 +544,7 @@ def read(front: dict, log: list) -> dict | None:
         pages, stats = assign_pages(items, front["words"], front["word_pages"])
         # too few words line up: a different paper (or a very different version); don't use it
         if stats["tex_words"] and stats["matched_words"] < 0.5 * stats["tex_words"]:
-            log.append({"arxiv": aid, "used": False, "why": "its words don't line up with the PDF", **stats})
+            log.append({"arxiv": aid, "used": False, "why": "its words don’t line up with the PDF", **stats})
             return None
         entry = {"arxiv": aid, "used": True, "seconds": round(time.time() - t0, 1), **stats}
         log.append(entry)

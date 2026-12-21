@@ -180,13 +180,13 @@ def password_problem(pw: str, confirm: str | None = None, username: str = "") ->
     if length > MAX_PASSWORD:
         return f"Use no more than {MAX_PASSWORD} characters for the new password."
     if confirm is not None and _nfc(pw) != _nfc(confirm):
-        return "The two new passwords don't match. Type the same password in both boxes."
+        return "The two new passwords don’t match. Type the same password in both boxes."
     sq = _squash(pw)
     if sq in _common_passwords() or _too_simple(sq):
-        return ("That password is on a list of common or leaked passwords, so it's easy to guess. "
+        return ("That password is on a list of common or leaked passwords, so it’s easy to guess. "
                 "Choose a different one, such as a short sentence that means something to you.")
     if _mostly_context(sq, username):
-        return ("That password is mostly your email or words about this tool, so it's easy to guess. "
+        return ("That password is mostly your email or words about this tool, so it’s easy to guess. "
                 "Choose a different one.")
     return None
 

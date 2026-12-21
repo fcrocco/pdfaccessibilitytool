@@ -720,7 +720,7 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
                 info["log"][-1]["waited_seconds"] = round(time.time() - t0, 1)
             if h.get("error"):
                 info["error"] = h["error"]
-                doc.notes.append("Math reading didn't finish, so formulas stay as styled text: " + h["error"][:200])
+                doc.notes.append("Math reading didn’t finish, so formulas stay as styled text: " + h["error"][:200])
     from . import formula_model, math_rules
     if info["pages"] or (info["arxiv"] or {}).get("pages") or math_rules.enabled() or formula_model.readers():
         # the free models' readings of the same pictures are saved with the PDF's entry (and reused on a rebuild)
@@ -745,7 +745,7 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
             info["unmatched"] = doc.math_unmatched
             if counts["used"]:
                 doc.notes.append(f"Read {counts['used']} inline formulas as math (MathML in the HTML, Formula tags "
-                                 f"with spoken text in the PDF). {counts['not_matched']} didn't match the printed "
+                                 f"with spoken text in the PDF). {counts['not_matched']} didn’t match the printed "
                                  "characters exactly and stay as styled text.")
             dsp = counts["display"]
             off = (counts.get("layout") or 0) + (dsp.get("layout") or 0)
@@ -755,7 +755,7 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
                                  "lowered part, a fraction, an accent, or a bar). They stay as printed and are "
                                  "listed first on Check Formulas.")
             if dsp["used"]:
-                doc.notes.append(f"Read {dsp['used']} numbered display equations as math. {dsp['not_matched']} didn't "
+                doc.notes.append(f"Read {dsp['used']} numbered display equations as math. {dsp['not_matched']} didn’t "
                                  "match the printed characters exactly and stay as a picture with spoken text.")
     with open(os.path.join(outdir, f"{name}_math.json"), "w") as f:
         json.dump(info, f, indent=1, ensure_ascii=False)
@@ -810,7 +810,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     # ---- reviewer corrections ("wrong": "right"), applied as whole-text replacements
     applied_fixes = apply_fixes(doc, fixes) if fixes else 0
     if applied_fixes:
-        doc.notes.append(f"Applied {applied_fixes} proofreading corrections from the reviewer's fixes file.")
+        doc.notes.append(f"Applied {applied_fixes} proofreading corrections from the reviewer’s fixes file.")
     suspects = suspect_words(doc) if scanned else []
 
     # ---- attribution: author/subject/keywords from the source, and copyright notices kept in the text
@@ -889,7 +889,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         if ax.get("log"):
             # not AI, but sent outside: the arXiv number or the title (never the PDF or its text) went to arXiv
             log["math_reading"]["arxiv_source"] = {
-                "what": "The article's own LaTeX source, looked up on arXiv (arxiv.org) by its title or arXiv number",
+                "what": "The article’s own LaTeX source, looked up on arXiv (arxiv.org) by its title or arXiv number",
                 "id": ax.get("id"), "steps": ax["log"]}
         with open(p, "w") as f:
             json.dump(log, f, indent=1)
@@ -897,7 +897,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     # ---- render
     html_str = render.render_html(doc, alts, icons)
     from . import language
-    lang_note = f"Marked the document's language as {language.NAMES.get(doc.lang, doc.lang)}"
+    lang_note = f"Marked the document’s language as {language.NAMES.get(doc.lang, doc.lang)}"
     parts = getattr(doc, "lang_parts", {}) or {}
     if parts:
         lang_note += (", and " + ", ".join(f"{n} passage{'s' if n != 1 else ''} in {language.NAMES.get(c, c)}"
@@ -919,7 +919,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     has_math = any(b.kind == "equation" for b in doc.blocks) or bool(getattr(doc, "math", None))
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
     lap("allowed-changes check")
-    render.render_pdf(pdf_html, pdf_path, doc.title)
+    from .scan_cache import fingerprint
+    render.render_pdf(pdf_html, pdf_path, doc.title, fingerprint(src))
     lap("build the PDF")
     pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
     lap("PDF text check")

@@ -141,7 +141,7 @@ def build(results, out_path):
 table{{border-collapse:collapse;width:100%}}th,td{{border:1px solid #999;padding:.4rem .6rem;text-align:left}}
 caption{{text-align:left;font-weight:600;margin-bottom:.4rem}}details{{margin:.3rem 0}}h2{{margin-top:2.5rem;border-top:2px solid #333;padding-top:1rem}}</style></head>
 <body><main><h1>{html.escape(heading)}</h1>
-<p>Rule: a remediated copy carries the original's text unchanged. Text may be added or replaced only where an
+<p>Rule: a remediated copy carries the original’s text unchanged. Text may be added or replaced only where an
 accessibility requirement needs it (alt text, image descriptions, table captions, descriptive link names, navigation),
 and every such change is marked in the HTML so it can be checked. Page headers and footers, page numbers, dot leaders,
 list bullets, and line-break hyphens are page layout, not content. Every other difference fails the check.</p>

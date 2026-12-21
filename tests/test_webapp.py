@@ -121,6 +121,25 @@ def test_full_flow_upload_review_rebuild_download(app_env):
     assert "Nothing from this document was sent" in client.get(f"/jobs/{job_id}/ai-log").text
     assert "Identical" in client.get(f"/jobs/{job_id}/report").text
 
+    # the tool's own accessible copy uploaded again is sent back to its document, not read a second time
+    out_pdf = webapp.jobs.outputs(job)["pdf"]
+    from pdfa11y.render import stamped_source
+    from pdfa11y.scan_cache import fingerprint
+    assert stamped_source(open(out_pdf, "rb").read()) == (fingerprint(webapp.jobs.source_path(job_id)), True)
+    n_jobs = len(webapp.db.all_jobs(job["owner_id"]))
+    r = upload(client, out_pdf)
+    assert r.headers["location"] == f"/jobs/{job_id}?msg=already_accessible"
+    assert "You already made this document accessible" in client.get(r.headers["location"]).text
+    # a copy made before the stamp: recognized by its bytes
+    import pikepdf
+    with pikepdf.open(out_pdf, allow_overwriting_input=True) as p:
+        del p.docinfo["/PDFA11ySource"]
+        p.save(out_pdf)
+    assert stamped_source(open(out_pdf, "rb").read()) == ("", True)
+    assert upload(client, out_pdf).headers["location"] == f"/jobs/{job_id}?msg=already_accessible"
+    assert len(webapp.db.all_jobs(job["owner_id"])) == n_jobs
+    assert webapp.jobs.own_copy_of(job["owner_id"], open(pdf, "rb").read()) is None   # the original is read
+
     # delete needs the confirmation box (WCAG 3.3.4), then removes files and record
     r = client.post(f"/jobs/{job_id}/delete", data={"csrf": tok}, follow_redirects=False)
     assert r.status_code == 400 and 'href="#confirm"' in r.text and os.path.exists(webapp.jobs.job_dir(job_id))
@@ -369,7 +388,7 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     r = do("edit", i, fp, **{f"latex_{i}": "x_1"})
     assert r.status_code == 303 and "/formulas?" in r.headers["location"] and "done=edit" in r.headers["location"]
     assert webapp.jobs.load_review(job_id)["math_edits"] == {"1.0": "x_1"} and webapp.db.get(job_id)["status"] != "queued"
-    assert "aren't in the document yet" in client.get(f"/jobs/{job_id}").text
+    assert "aren’t in the document yet" in client.get(f"/jobs/{job_id}").text
     used = next(f["id"] for f in webapp.jobs.load_math(webapp.db.get(job_id))["formulas"])
     r = do("text", row_of(fp, used), fp)
     fp = client.get(r.headers["location"]).text
@@ -448,9 +467,9 @@ def test_free_formula_reader_switch(app_env, monkeypatch):
     assert ms.free_on() and ms.any_on() and ms.env_for_jobs() == {"MATH_READER": "free", "MATH_ARXIV": "1"}
     page = client.get("/settings").text
     # without the models it still rebuilds formulas from the page's own letters, and says so
-    assert "using arXiv and the free reader" in page and "aren't set up" in page
+    assert "using arXiv and the free reader" in page and "aren’t set up" in page
     monkeypatch.setenv("MATH_MODEL_GRANITE", "/models/granite-docling-258M-mlx")
-    assert "aren't set up" not in client.get("/settings").text
+    assert "aren’t set up" not in client.get("/settings").text
 
 
 def test_check_form_boxes_page(app_env):

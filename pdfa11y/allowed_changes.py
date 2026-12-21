@@ -40,9 +40,9 @@ ALLOWED = {
                     "PDF/UA (link text tagged as a link)"),
     "form_fields": ("Fill-in boxes of a fillable form kept fillable, each named by the text printed beside or above it",
                     "WCAG 4.1.2 Name, Role, Value"),
-    "contents": ("Contents list linking to the document's own headings", "WCAG 2.4.5 Multiple Ways"),
+    "contents": ("Contents list linking to the document’s own headings", "WCAG 2.4.5 Multiple Ways"),
     "contents_links": ("Contents entries: page numbers replaced by links; the original is kept",
-                       "WCAG 2.4.5 Multiple Ways (page numbers don't exist in a reflowed page)"),
+                       "WCAG 2.4.5 Multiple Ways (page numbers don’t exist in a reflowed page)"),
     "table_caption": ("Table caption taken from the sentence or heading that introduces the table",
                       "Table caption rule (also supports WCAG 1.3.1)"),
     "notes_heading": ("“Notes” heading over footnotes gathered from the page bottoms (scans)",
@@ -69,7 +69,7 @@ LAYOUT_DISPOSITIONS = {
     "table header row repeated after a page break",
     "scanner noise or handwriting read as text (not printed text)",
     "scanner specks in the notes",
-    "OCR of a picture's labels (the picture is kept as an image)",
+    "OCR of a picture’s labels (the picture is kept as an image)",
     "text inside a figure (part of the picture)",
     "drop shadow (the same words printed again behind a title)",
 }
@@ -245,7 +245,7 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
                         and paras == [_norm(x) for x in notice]:
                     counts["fair_use_notice"] += 1
                 else:
-                    violation("cover page whose wording is not the approved notice, or that wasn't asked for", el)
+                    violation("cover page whose wording is not the approved notice, or that wasn’t asked for", el)
             elif el.name == "nav" and "contents" in cls:
                 links = [_norm(a.get_text(" ")) for a in el.find_all("a")]
                 h2 = el.find(re.compile(r"^h[1-6]$"))
@@ -268,7 +268,7 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
                 if quote and (quote in body.lower() or is_heading(quote)):
                     counts["table_caption"] += 1
                 else:
-                    violation("table caption that doesn't quote the document", el)
+                    violation("table caption that doesn’t quote the document", el)
             else:
                 violation(f"added {el.name} that is not on the list of allowed changes", el)
 
@@ -306,7 +306,7 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
                 if _math_shows_printed(el.find("math"), el["data-a11y-original"]):
                     counts["inline_math"] += 1
                 else:
-                    violation("inline formula whose math doesn't show the printed characters", el)
+                    violation("inline formula whose math doesn’t show the printed characters", el)
             elif el.find_parent(class_="equation") and (el.find("math") or el.find("img")):
                 counts["equation"] += 1
             else:
@@ -379,14 +379,14 @@ def attribution_check(src: str, doc, html_str: str, pdf_path: str | None, notice
         if not el or not same(key, _norm(el.get("content", "")), want):
             bad.append({"what": f"{key} missing or changed in the HTML", "text": want})
         if pdf_path and not same(key, _norm(pdf_meta.get(key, "")), want):
-            bad.append({"what": f"{key} missing or changed in the PDF's metadata", "text": want})
+            bad.append({"what": f"{key} missing or changed in the PDF’s metadata", "text": want})
     title = _norm(meta.get("title", ""))
     meaningful = meaningful_title(title)
     text = _norm(soup.get_text(" "))
     if meaningful:
         shown = _norm(soup.title.get_text()) if soup.title else ""
         if title.lower() not in shown.lower() and title.lower() not in text.lower():
-            bad.append({"what": "the source's title is neither the copy's title nor in its text", "text": title})
+            bad.append({"what": "the source’s title is neither the copy’s title nor in its text", "text": title})
     squash = lambda t: re.sub(r"\s+", "", t)
     for n in notices:
         if squash(n) not in squash(text):
