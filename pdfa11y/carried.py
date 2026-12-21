@@ -169,14 +169,13 @@ def _equation_rect(page, num: str, near_y=None):
     """Where the copy draws a display equation: the drawing left of its number "(num)" (the copy sets the
     equation's typeset picture as vector paths, with no text), grown up and down while drawings touch."""
     import pymupdf
-    hits = [r for r in page.search_for(f"({num})")]
     lines = []
     for b in page.get_text("dict")["blocks"]:
         for L in b.get("lines", []):
             lines.append((pymupdf.Rect(L["bbox"]), "".join(s["text"] for s in L["spans"]).strip()))
-    # (the copy sets an equation's number at the right edge; a number at the left starts a table row or a line)
-    hits = [r for r in hits if r.x0 > page.rect.width * 0.6
-            and any(t == f"({num})" and lr.intersects(r) for lr, t in lines)]
+    # the number's own line (read from the lines, not searched for: a search can miss it where the copy set it
+    # in pieces). The copy sets an equation's number at the right edge; a number at the left starts a table row
+    hits = [lr for lr, t in lines if re.sub(r"\s+", "", t) == f"({num})" and lr.x0 > page.rect.width * 0.6]
     if not hits:
         return None
     if near_y is not None:
