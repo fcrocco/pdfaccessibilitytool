@@ -422,7 +422,11 @@ def latex(st: Stream, a: int, b: int, gl=None, bold_names: bool = False, atoms: 
             k = j
         return "".join(out)
 
-    return re.sub(r" {2,}", " ", build(items, 0)).strip()
+    res = re.sub(r" {2,}", " ", build(items, 0)).strip()
+    if not drop and res.startswith("{}"):
+        return None      # it starts with a raised or lowered part on nothing: its sign or letter (a ∑ the page
+                         # text doesn't hold, the f of f′) is missing, and a listener would not hear it
+    return res
 
 
 def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False):

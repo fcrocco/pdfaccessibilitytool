@@ -286,3 +286,12 @@ def test_a_part_set_one_level_deeper_on_the_page_is_read_that_way():
     assert latex(st, 0, len(st.chars), gl) == "θ_{ΔT_{it}(m)^{+}}=1"
     # with no page to ask, the text's levels stand
     assert latex(st, 0, len(st.chars)) == "θ_{ΔTit(m)}+=1"
+
+
+def test_a_reading_that_starts_with_a_script_on_nothing_is_left_unread():
+    # "∑_{j∈J} α = 1" where the page text has no ∑: the lowered part would hang on nothing
+    from pdfa11y.math_rules import Stream, latex
+    st = Stream("<sub><em>j</em></sub> <em>α</em> = 1")
+    assert latex(st, 0, len(st.chars)) is None
+    st = Stream("<em>α</em><sub><em>j</em></sub> = 1")
+    assert latex(st, 0, len(st.chars)) == "α_{j}=1"
