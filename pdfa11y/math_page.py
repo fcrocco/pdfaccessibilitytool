@@ -35,6 +35,7 @@ class Glyph:
     flags: int
     ch: str
     turned: bool = False    # set sideways on the page (a table turned to fit): its place is given along its line
+    at: tuple = ()          # (for a sideways one) its box as the page has it
 
     @property
     def rect(self):
@@ -116,7 +117,7 @@ def page_glyphs(page, number: int) -> list[Glyph]:
                         vs = [y * cx - x * cy for x, y in ((x0, y0), (x1, y0), (x0, y1), (x1, y1))]
                         ox, oy_ = c["origin"]
                         out.append(Glyph(number, min(us), min(vs), max(us), max(vs), oy_ * cx - ox * cy, sp["size"],
-                                         font, sp["flags"], ch, True))
+                                         font, sp["flags"], ch, True, (x0, y0, x1, y1)))
                         continue
                     out.append(Glyph(number, x0, y0, x1, y1, c["origin"][1], sp["size"], font, sp["flags"], ch))
     if slots:
