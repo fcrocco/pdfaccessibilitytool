@@ -314,6 +314,89 @@ def outputs(job) -> dict:
     return out
 
 
+# a stored web copy names each picture of the review folder instead of holding a second copy of it; the file
+# a person downloads or previews is put back together, byte for byte (html_bytes)
+STORED_PICTURE = re.compile(r"data:(image/[a-z+.-]+);base64,([A-Za-z0-9+/=]+)")
+PICTURE_REF = re.compile(r"pdfa11y-picture:(image/[a-z+.-]+):([0-9a-f]{16}\.png)")
+
+
+def compact_run(job_id, n, short_name) -> None:
+    """After a run: the web copy keeps one copy of each picture (the review folder's), and the page screenshot
+    of the accessibility check (not shown anywhere in the app) is removed. The files people get are unchanged."""
+    import base64
+    d = run_dir(job_id, n)
+    try:
+        os.remove(os.path.join(d, f"{short_name}_html_view.png"))
+    except OSError:
+        pass
+    html_p = os.path.join(d, f"{short_name}_accessible.html")
+    idx_p = os.path.join(d, "images", "index.json")
+    if not (os.path.exists(html_p) and os.path.exists(idx_p)):
+        return
+    try:
+        with open(idx_p, encoding="utf-8") as f:
+            names = set(json.load(f).values())
+        by_b64 = {}
+        for fn in names:
+            p = os.path.join(d, "images", fn)
+            if re.fullmatch(r"[0-9a-f]{16}\.png", fn) and os.path.exists(p):
+                with open(p, "rb") as f:
+                    by_b64[base64.b64encode(f.read()).decode()] = fn
+        with open(html_p, encoding="utf-8") as f:
+            html_s = f.read()
+        out = STORED_PICTURE.sub(lambda m: f"pdfa11y-picture:{m.group(1)}:{by_b64[m.group(2)]}"
+                                 if m.group(2) in by_b64 else m.group(0), html_s)
+        if out != html_s and expand_html(out, d) == html_s:      # never store what can't be put back exactly
+            tmp = html_p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(out)
+            os.replace(tmp, html_p)
+    except (OSError, ValueError, KeyError):
+        pass
+
+
+def expand_html(html_s: str, d: str) -> str:
+    import base64
+
+    def back(m):
+        with open(os.path.join(d, "images", m.group(2)), "rb") as f:
+            return f"data:{m.group(1)};base64," + base64.b64encode(f.read()).decode()
+    return PICTURE_REF.sub(back, html_s) if "pdfa11y-picture:" in html_s else html_s
+
+
+def html_bytes(job) -> bytes | None:
+    """The accessible web copy as people get it (pictures put back in)."""
+    p = outputs(job).get("html")
+    if not p:
+        return None
+    with open(p, encoding="utf-8") as f:
+        return expand_html(f.read(), os.path.dirname(p)).encode("utf-8")
+
+
+def prune_old_runs(job_id, n) -> None:
+    """Only the latest run's files are used (downloads, review, reports); an earlier run keeps only its AI use
+    record, which the AI use page lists for every run."""
+    for d in glob.glob(os.path.join(job_dir(job_id), "runs", "*")):
+        try:
+            if not os.path.basename(d).isdigit() or int(os.path.basename(d)) >= n:
+                continue
+        except ValueError:
+            continue
+        for root, dirs, files in os.walk(d, topdown=False):
+            for fn in files:
+                if root == d and fn.endswith("_ai_log.json"):
+                    continue
+                try:
+                    os.remove(os.path.join(root, fn))
+                except OSError:
+                    pass
+            for dn in dirs:
+                try:
+                    os.rmdir(os.path.join(root, dn))
+                except OSError:
+                    pass
+
+
 def own_copy_of(owner_id, data: bytes):
     """The account's document that an uploaded PDF is the tool's own accessible copy of, or None.
     A copy made since the stamp was added carries its original's fingerprint (render.stamped_source); an older
