@@ -1052,8 +1052,8 @@ def picture_rect(pm, st: Stream, gl: list, a: int, b: int):
     with no known place, a run that goes on to the next line, or a line that runs on past the formula (it is a
     part of something larger)."""
     idx = [i for i in range(a, b) if i == a or st.tok[i] != st.tok[i - 1]]
-    if not idx or any(gl[i] is None for i in idx) or len({gl[i].page for i in idx}) != 1:
-        return None
+    if not idx or any(gl[i] is None or gl[i].turned for i in idx) or len({gl[i].page for i in idx}) != 1:
+        return None                      # (set sideways: no upright picture of it to cut)
     gs = [gl[i] for i in idx]
     page, main = gs[0].page, max(g.size for g in gs)
     mine = {id(g) for g in gs}
@@ -1309,7 +1309,8 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
                         found.append((pa, pe, p_atoms, p_why))
                 else:
                     found.append((a, e, atoms, why))
-            plain_cell = isinstance(key, tuple) and not getattr(doc.blocks[bi], "html_cells", False)
+            plain_cell = isinstance(key, tuple) and (not getattr(doc.blocks[bi], "html_cells", False)
+                                                     or getattr(doc.blocks[bi], "script_cells", False))
             placed = []                      # (start, end, key, reason) of this text's formulas
             for a, e, atoms, why in found:
                 if plain_cell and not any(st.raw[i].isalpha() for i in range(a, e)):

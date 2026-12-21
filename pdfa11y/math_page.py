@@ -34,6 +34,7 @@ class Glyph:
     font: str
     flags: int
     ch: str
+    turned: bool = False    # set sideways on the page (a table turned to fit): its place is given along its line
 
     @property
     def rect(self):
@@ -81,6 +82,10 @@ def page_glyphs(page, number: int) -> list[Glyph]:
     out, slots = [], []
     for b in page.get_text("rawdict", flags=0)["blocks"]:
         for line in b.get("lines", []):
+            # a line set sideways (a table turned to fit the page): each character's place is given in the
+            # line's own direction, so raised and lowered parts read as they do in upright text
+            cx, cy = line.get("dir", (1, 0))
+            turned = abs(cx - 1) > 1e-3 or abs(cy) > 1e-3
             for sp in line["spans"]:
                 skip = False              # TeX's \mapsto is two pieces: a short bar, then the arrow
                 for k, c in enumerate(sp["chars"]):
@@ -96,7 +101,8 @@ def page_glyphs(page, number: int) -> list[Glyph]:
                             (ch == "7" or (ch == "\ufffd" and x1 - x0 < 0.5)):
                         ch, skip, x1 = "\u21a6", True, nxt["bbox"][2]
                     elif ch == "\ufffd" and not ext_font(font) and font_named(font):
-                        slots.append(len(out))    # no character is given for it: its glyph's name may tell
+                        # no character is given for it: its glyph's name may tell (found by its place on the page)
+                        slots.append((len(out), round(x0, 1), round(c["origin"][1], 1)))
                     else:
                         fixed = fix_text(sp["font"], ch) or ch
                         if fixed != ch and fixed in WIDE_ACCENTS and ext_font(font):
@@ -105,6 +111,13 @@ def page_glyphs(page, number: int) -> list[Glyph]:
                             ch, font = fixed, font + WIDE_MARK
                         else:
                             ch = fixed
+                    if turned:
+                        us = [x * cx + y * cy for x, y in ((x0, y0), (x1, y0), (x0, y1), (x1, y1))]
+                        vs = [y * cx - x * cy for x, y in ((x0, y0), (x1, y0), (x0, y1), (x1, y1))]
+                        ox, oy_ = c["origin"]
+                        out.append(Glyph(number, min(us), min(vs), max(us), max(vs), oy_ * cx - ox * cy, sp["size"],
+                                         font, sp["flags"], ch, True))
+                        continue
                     out.append(Glyph(number, x0, y0, x1, y1, c["origin"][1], sp["size"], font, sp["flags"], ch))
     if slots:
         # the same page once more, with each such glyph's slot in place of the missing character
@@ -115,9 +128,9 @@ def page_glyphs(page, number: int) -> list[Glyph]:
                 for sp in line["spans"]:
                     for c in sp["chars"]:
                         at[(round(c["bbox"][0], 1), round(c["origin"][1], 1), sp["font"])] = c["c"]
-        for i in slots:
+        for i, px, py in slots:
             g = out[i]
-            sign = named_sign(g.font, at.get((round(g.x0, 1), round(g.oy, 1), g.font), ""))
+            sign = named_sign(g.font, at.get((px, py, g.font), ""))
             if sign and sign.isalnum():
                 g.ch = sign                       # a letter, like any other of its font
             elif sign and sign in WIDE_ACCENTS:
