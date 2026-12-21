@@ -2,7 +2,7 @@
 {% from "_macros.html" import csrf_field, text_field, show_passwords %}
 {% block content %}
 <h1>Sign In</h1>
-<p>Sign in with your email and the password the tool's administrator gave you. The first time, you'll be asked to choose your own password.</p>
+<p>Sign in with your email and the password the tool’s administrator gave you. The first time, you’ll be asked to choose your own password.</p>
 {% set form = form or {} %}
 <form method="post" action="/login" class="stack" novalidate>
   {{ csrf_field(csrf) }}
@@ -12,5 +12,5 @@
   {{ show_passwords() }}
   <button type="submit" class="button">Sign in</button>
 </form>
-<p class="hint">Forgot your password? Ask the tool's administrator for a new temporary one.</p>
+<p class="hint">Forgot your password? Ask the tool’s administrator for a new temporary one.</p>
 {% endblock %}

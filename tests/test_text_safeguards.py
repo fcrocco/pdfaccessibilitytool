@@ -203,7 +203,7 @@ def test_change_outside_the_list_cannot_be_confirmed(app_env):
     st = webapp.jobs.review_status(job, webapp.jobs.load_result(job), webapp.jobs.load_review(job_id))
     assert not st["content_ok"] and not st["allowed_ok"] and st["content_pending"]
     page = client.get(f"/jobs/{job_id}/report").text
-    assert "can&#39;t be confirmed away" in page or "can't be confirmed away" in page
+    assert "can’t be confirmed away" in page
     assert "added p that is not on the list" in page
     r = client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": csrf(client), "confirmed": "1"})
     assert r.status_code == 409

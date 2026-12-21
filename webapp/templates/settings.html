@@ -4,12 +4,12 @@
 {% macro invalid(name) -%}{% if (errors | selectattr(0, 'equalto', name) | list) %}aria-invalid="true"{% endif %}{%- endmacro %}
 {% block content %}
 <h1>AI Settings</h1>
-<p>The alt-text step can use an AI service, chosen here. Math reading, at the end of this page, uses its own model on this computer. Here you choose which AI service drafts alt text. Choosing one doesn't turn AI on for every document: each upload still has its own switch, and it starts off.</p>
+<p>The alt-text step can use an AI service, chosen here. Math reading, at the end of this page, uses its own model on this computer. Here you choose which AI service drafts alt text. Choosing one doesn’t turn AI on for every document: each upload still has its own switch, and it starts off.</p>
 
 <div class="panel">
   <h2>Right Now</h2>
   <p>{% if ai_available %}AI alt text is <strong>available</strong>, using {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}{% if ai.base_url %} at {{ ai.base_url }}{% endif %}.{% else %}AI alt text is <strong>not available</strong>: no AI service is set up.{% endif %}
-  {% if using_env and ai_available %}This comes from the server's settings file (.env).{% endif %}</p>
+  {% if using_env and ai_available %}This comes from the server’s settings file (.env).{% endif %}</p>
 </div>
 
 {% if test %}
@@ -17,9 +17,9 @@
 {% endif %}
 
 {% if not allow_ai %}
-<p>Your IT administrator has turned AI off on this server (ALLOW_AI=0), so these settings can't be changed here.</p>
+<p>Your IT administrator has turned AI off on this server (ALLOW_AI=0), so these settings can’t be changed here.</p>
 {% elif locked %}
-<p>Your IT administrator manages these settings in the server's settings file, so they can't be changed here.</p>
+<p>Your IT administrator manages these settings in the server’s settings file, so they can’t be changed here.</p>
 {% else %}
 <form method="post" action="/settings" class="stack" novalidate autocomplete="off">
   {{ csrf_field(csrf) }}
@@ -72,11 +72,11 @@
 {% endif %}
 
 <h2>Math Equations</h2>
-<p>These settings read the formulas in a document (such as X<sub>t</sub> or k/2π) as math, so screen readers say "X sub t" instead of "X t". The HTML gets MathML, and the PDF gets Formula tags with spoken text. A formula is used only when it matches the printed characters exactly; the rest stay as they are. They run only for documents whose AI switch is on, and each run is listed in the document's AI use log.</p>
+<p>These settings read the formulas in a document (such as X<sub>t</sub> or k/2π) as math, so screen readers say "X sub t" instead of "X t". The HTML gets MathML, and the PDF gets Formula tags with spoken text. A formula is used only when it matches the printed characters exactly; the rest stay as they are. They run only for documents whose AI switch is on, and each run is listed in the document’s AI use log.</p>
 {% set use_marker = math.on and math.installed %}{% set use_free = math.free and not use_marker %}
 <div class="panel"><p>Math reading is <strong>{{ 'on' if use_marker or use_free or math.arxiv else 'off' }}</strong>{% if math.arxiv and use_marker %}, using arXiv and Marker{% elif math.arxiv and use_free %}, using arXiv and the free reader{% elif math.arxiv %}, using arXiv only{% elif use_marker %}, using Marker only{% elif use_free %}, using the free reader only{% endif %}.
-{% if math.free and not math.models %}The free models aren't set up on this computer, so formulas are rebuilt from the page's own letters only. Setup steps are in docs/SETUP-IT.md.{% endif %}
-{% if math.on and not math.installed %}The Marker program isn't installed on this computer{% if math.program %} (nothing found at {{ math.program }}){% endif %}, so its tick box has no effect.{% endif %}</p></div>
+{% if math.free and not math.models %}The free models aren’t set up on this computer, so formulas are rebuilt from the page’s own letters only. Setup steps are in docs/SETUP-IT.md.{% endif %}
+{% if math.on and not math.installed %}The Marker program isn’t installed on this computer{% if math.program %} (nothing found at {{ math.program }}){% endif %}, so its tick box has no effect.{% endif %}</p></div>
 <form method="post" action="/settings/math" class="stack" novalidate>
   {{ csrf_field(csrf) }}
   <div class="checkbox">
@@ -86,14 +86,14 @@
   <p class="hint" id="math_free_hint">The tool rebuilds formulas from the letters the PDF already holds, then reads the remaining equations with a free model from IBM (Granite-Docling) on this computer, so no document leaves it. Free for any use, including courses (Apache 2.0).</p>
   <div class="checkbox">
     <input type="checkbox" id="math_arxiv" name="math_arxiv" value="on" aria-describedby="math_arxiv_hint" {% if math.arxiv %}checked{% endif %}>
-    <label for="math_arxiv">Also use the article's LaTeX from arXiv</label>
+    <label for="math_arxiv">Also use the article’s LaTeX from arXiv</label>
   </div>
-  <p class="hint" id="math_arxiv_hint">Many math and science articles are also posted on arXiv (arxiv.org) with the authors' LaTeX. The tool looks the article up by its title (or the arXiv number printed in it) and uses that LaTeX first, which is fast and accurate. Only the title or number is sent to arXiv, never the document.</p>
+  <p class="hint" id="math_arxiv_hint">Many math and science articles are also posted on arXiv (arxiv.org) with the authors’ LaTeX. The tool looks the article up by its title (or the arXiv number printed in it) and uses that LaTeX first, which is fast and accurate. Only the title or number is sent to arXiv, never the document.</p>
 {% if math.on %}  <div class="checkbox">
     <input type="checkbox" id="math_marker" name="math_marker" value="on" aria-describedby="math_marker_hint" checked>
     <label for="math_marker">Use the Marker model on this computer</label>
   </div>
-  <p class="hint" id="math_marker_hint">Marker reads formulas instead of the free model while this is ticked. Its model is free only for research and personal use, so it isn't covered for courses. Once unticked, this choice is hidden.</p>
+  <p class="hint" id="math_marker_hint">Marker reads formulas instead of the free model while this is ticked. Its model is free only for research and personal use, so it isn’t covered for courses. Once unticked, this choice is hidden.</p>
 {% endif %}  <div class="actions-inline"><button type="submit" class="button">Save</button></div>
 </form>
 {% endblock %}

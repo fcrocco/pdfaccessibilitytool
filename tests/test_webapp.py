@@ -369,7 +369,7 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     r = do("edit", i, fp, **{f"latex_{i}": "x_1"})
     assert r.status_code == 303 and "/formulas?" in r.headers["location"] and "done=edit" in r.headers["location"]
     assert webapp.jobs.load_review(job_id)["math_edits"] == {"1.0": "x_1"} and webapp.db.get(job_id)["status"] != "queued"
-    assert "aren't in the document yet" in client.get(f"/jobs/{job_id}").text
+    assert "aren’t in the document yet" in client.get(f"/jobs/{job_id}").text
     used = next(f["id"] for f in webapp.jobs.load_math(webapp.db.get(job_id))["formulas"])
     r = do("text", row_of(fp, used), fp)
     fp = client.get(r.headers["location"]).text
@@ -448,9 +448,9 @@ def test_free_formula_reader_switch(app_env, monkeypatch):
     assert ms.free_on() and ms.any_on() and ms.env_for_jobs() == {"MATH_READER": "free", "MATH_ARXIV": "1"}
     page = client.get("/settings").text
     # without the models it still rebuilds formulas from the page's own letters, and says so
-    assert "using arXiv and the free reader" in page and "aren't set up" in page
+    assert "using arXiv and the free reader" in page and "aren’t set up" in page
     monkeypatch.setenv("MATH_MODEL_GRANITE", "/models/granite-docling-258M-mlx")
-    assert "aren't set up" not in client.get("/settings").text
+    assert "aren’t set up" not in client.get("/settings").text
 
 
 def test_check_form_boxes_page(app_env):

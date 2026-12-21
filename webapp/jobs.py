@@ -108,7 +108,7 @@ def review_changes(before: dict, after: dict) -> list:
     la, lb = before.get("field_labels") or {}, after.get("field_labels") or {}
     for k in sorted(set(la) | set(lb)):
         if la.get(k) != lb.get(k):
-            out.append(f"Form box {k}: named “{lb[k]}”" if k in lb else f"Form box {k}: back to the tool's name")
+            out.append(f"Form box {k}: named “{lb[k]}”" if k in lb else f"Form box {k}: back to the tool’s name")
     fa_, fb_ = set(before.get("fields_checked") or []), set(after.get("fields_checked") or [])
     for k in sorted(fa_ ^ fb_):
         out.append(f"Form box {k}: name approved" if k in fb_ else f"Form box {k}: approval withdrawn")

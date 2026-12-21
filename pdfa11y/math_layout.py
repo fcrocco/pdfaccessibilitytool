@@ -469,8 +469,8 @@ WHY = {
     "rows": "its rows are printed in another order",
     "cells": "the parts of a row are printed in another order",
     "bars+": "the page draws a line (a fraction bar, a root, or a bar over or under a character) that the reading "
-             "doesn't have",
-    "bars-": "the reading has a fraction bar, a root, or a bar over or under a character that the page doesn't draw",
+             "doesn’t have",
+    "bars-": "the reading has a fraction bar, a root, or a bar over or under a character that the page doesn’t draw",
 }
 
 

@@ -40,7 +40,7 @@ def test_labels_inside_a_picture_are_left_out_and_logged(monkeypatch):
     assert lines[1]["figure"] and lines[1]["model_picture"]
     gone = [d["text"] for d in extract_scan.DISPOSITIONS]
     assert gone == ["ALEXANDRIA", "a®@ ~"]
-    assert all(d["category"] == "OCR of a picture's labels (the picture is kept as an image)"
+    assert all(d["category"] == "OCR of a picture’s labels (the picture is kept as an image)"
                for d in extract_scan.DISPOSITIONS)
 
 

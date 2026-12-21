@@ -2,6 +2,6 @@
 {% block content %}
 <h1>AI Use: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/ai-log" download>Download the AI use log</a></p>
-<p>Two steps can use AI, and only when the document's AI switch is on: drafting alt text, and math reading (when your administrator has turned it on). This page lists every alt-text request this document sent, with the exact text that went with each image, and each math reading.</p>
+<p>Two steps can use AI, and only when the document’s AI switch is on: drafting alt text, and math reading (when your administrator has turned it on). This page lists every alt-text request this document sent, with the exact text that went with each image, and each math reading.</p>
 {% include "_ai_log_entries.html" %}
 {% endblock %}
