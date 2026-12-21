@@ -739,7 +739,8 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         t2 = re.sub(r"(?:\s*\.\s*){5,}|(?:\s*\.\s*){4}(?=\s*(?:\d|$))", " ", t)
         if t2 != t:
             cats["dot leaders (layout)"] += 1
-        t3 = re.sub(r"^\s*[" + re.escape(BULLETS) + r"]\s+", "", t2)    # bullets -> <ul>
+        t3 = re.sub(r"^\s*[" + re.escape(BULLETS) + r"](?:\s+|$)", "", t2)    # bullets -> <ul> (a bullet
+        # may stand on its own line, apart from its item's words)
         m_o = re.match(r"^\s*o\s+(\S.*)", t2)
         if t3 == t2 and m_o and re.sub(r"\s+", "", m_o.group(1))[:12] in _li_starts:
             t3 = m_o.group(1)

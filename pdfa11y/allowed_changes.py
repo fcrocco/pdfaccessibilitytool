@@ -119,6 +119,15 @@ def _heading_texts(soups) -> set:
         for h in s.find_all(re.compile(r"^h[1-6]$")):
             out.add(_norm(h.get_text(" ")))
             out.add(_norm(h.get_text()))     # as a contents link shows it: "i3", not "i 3" (subscripts)
+            if h.select("[data-a11y-original]"):
+                # a formula read as math inside the heading: the contents entry shows the printed characters
+                # ("U =", where the math reads "U=")
+                import copy
+                c = copy.copy(h)
+                for m in c.select("[data-a11y-original]"):
+                    m.replace_with(m["data-a11y-original"])
+                out.add(_norm(c.get_text()))
+                out.add(_norm(c.get_text(" ")))
     return out
 
 

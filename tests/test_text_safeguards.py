@@ -1338,3 +1338,9 @@ def test_equation_pieces_are_never_headings():
     for t in ("∫", "+ ∫", "= đq", "−ΔS"):
         assert _never_heading(t)
     assert not _never_heading("Entropy and Disorder")
+
+
+def test_wingdings_bullets_read_as_bullets_only_in_wingdings():
+    from pdfa11y.symbols import fix_text
+    assert fix_text("XEGDHQ+Wingdings", "\uf0dc") == "•"
+    assert fix_text("VBUCHQ+Symbol", "\uf0dc") != "•"      # the same code point is another sign in Symbol

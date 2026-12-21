@@ -295,6 +295,7 @@ def name_unknowns(page, d: dict) -> dict:
 
 
 PLACEHOLDERS_MIN = 5          # placeholder spaces on a page before its lines are put back together
+CLOSERS = ")]}.,;:!?\u2019\u201d\x27\""     # closing marks that touch the word before them
 
 
 def placeholder_spaces(d: dict, enough: int = PLACEHOLDERS_MIN) -> int:
@@ -391,6 +392,21 @@ def regather_scattered(d: dict) -> dict:
                 break
         else:
             rows.append([it])
+
+    def letters(t):
+        return sum(1 for sp in d["blocks"][t[0]]["lines"][t[1]]["spans"] for c in sp.get("chars", []) if c["c"].strip())
+    # a raised or lowered piece of one or two characters set alone (the "B" of "XB" in "[XAlnXA+XBlnXB]"), lying
+    # under or over a piece of a line, belongs to that line
+    for row in [r for r in rows if len(r) == 1 and letters(r[0]) <= 2]:
+        it = row[0]
+        for other in rows:
+            if other is not row and any(o[4] - 0.1 * o[3] <= it[4] and it[5] <= o[5] + 0.1 * o[3]
+                                        and abs(o[2] - it[2]) < 0.6 * o[3] and it[3] <= o[3] for o in other):
+                other.append(it)
+                row.clear()
+                break
+    rows = [r for r in rows if r]
+
     def letters(t):
         return sum(1 for sp in d["blocks"][t[0]]["lines"][t[1]]["spans"] for c in sp.get("chars", []) if c["c"].strip())
     drop = set()
@@ -411,7 +427,9 @@ def regather_scattered(d: dict) -> dict:
         for (x0, x1, first, last), t in inked:
             if groups and (x0 < groups[-1][0] - 0.05 * t[3]                      # inside or over the line
                            or x0 < groups[-1][0] + (0.3 if groups[-1][2].isalpha() and first.isalpha()
-                                                     else 0.05) * t[3]):  # or touching it, mid-word
+                                                     else 0.05 if first in CLOSERS
+                                                     else -0.05) * t[3]):  # or touching it, mid-word
+                # (a sign set just after a letter, "ΔS" | ">", is a cell or a formula piece of its own)
                 groups[-1][1].append(t)
                 if x1 > groups[-1][0]:
                     groups[-1][0], groups[-1][2] = x1, last
@@ -435,6 +453,14 @@ def regather_scattered(d: dict) -> dict:
                 w = x1 - x0
                 return w > 0 and (sum(max(0, min(x1, b[2]) - max(x0, b[0])) for b in ink) > 0.5 * w
                                   or any(x0 - 0.05 * w <= b[0] < x1 - 0.1 * w for b in ink))
+            # a space with another piece's letters drawn over it (not merely its own line's wide letter)
+            own = {id(c): (bi, li) for bi, li, *_ in cl for sp in d["blocks"][bi]["lines"][li]["spans"]
+                   for c in sp.get("chars", [])}
+            held = [c for c, _ in chars if not c["c"].strip() and any(
+                own[id(o)] != own[id(c)] and o["bbox"][0] < c["bbox"][2] and o["bbox"][2] > c["bbox"][0]
+                for o, _ in chars if o["c"].strip())]
+            if not held and sum(letters(t) for t in cl) < 4:
+                continue        # a sign beside a letter ("Δ" over "S", then ">"): a formula's or a cell's pieces
             spans = []
             for c, sp in chars:
                 if not c["c"].strip() and placeholder(c):
@@ -530,6 +556,12 @@ def _table_map(base: str):
 # screen reader announces nothing (or "private use character") and list detection can't see it.
 PUA_BULLETS = {"\uf0b7": "•", "\uf0a7": "▪"}
 
+# Wingdings bullets PowerPoint uses (filled circle, square, arrowheads), as the private-use code points they
+# extract as. Only in a Wingdings font: the same code points are other signs in Symbol (0xDC is a double arrow).
+# No font the copy is printed with has them, so they would print as a box; they are list bullets.
+WINGDINGS_BULLETS = {"\uf06c": "•", "\uf06e": "■", "\uf0d8": "•", "\uf0dc": "•"}
+WINGDINGS_FONT = re.compile(r"wingding", re.I)
+
 # Adobe Symbol's private-use pieces of tall brackets, parentheses, and braces (a matrix's big brackets are
 # built from them): the Unicode bracket pieces print the same and every font and reader knows them
 PUA_DELIMS = {
@@ -557,6 +589,8 @@ def fix_text(font: str, text: str) -> str:
         text = "".join(m.get(c, c) for c in text)
     if any(c in PUA_BULLETS for c in text):
         text = "".join(PUA_BULLETS.get(c, c) for c in text)
+    if WINGDINGS_FONT.search(font) and any(c in WINGDINGS_BULLETS for c in text):
+        text = "".join(WINGDINGS_BULLETS.get(c, c) for c in text)
     if any("\uf8eb" <= c <= "\uf8fe" for c in text):
         text = "".join(PUA_DELIMS.get(c, c) for c in text)
     if any(c in LIGATURES for c in text):
