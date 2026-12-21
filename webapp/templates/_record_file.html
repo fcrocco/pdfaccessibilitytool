@@ -22,7 +22,7 @@ th, td { border: 1px solid #767676; padding: .35rem .5rem; text-align: left; ver
 <h1>{{ heading }}: {{ job.original_name }}</h1>
 <div class="about">
 {% block about %}{% endblock %}
-<p>Saved from {{ settings.site_name }} on {{ now | when }}.{% if delete_on %} The server's copy is deleted on {{ delete_on | day }}; this file is your record.{% endif %}</p>
+<p>Saved from {{ settings.site_name }} on {{ now | when }}.{% if delete_on %} The server’s copy is deleted on {{ delete_on | day }}; this file is your record.{% endif %}</p>
 </div>
 {% block entries %}{% endblock %}
 </main>

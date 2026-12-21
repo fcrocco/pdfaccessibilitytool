@@ -394,7 +394,7 @@ def audit_pdf(path: str, own_output: bool = False) -> dict:
                 if "/Annots" in p.obj and len(p.obj.Annots) and str(p.obj.get("/Tabs", "")) != "/S"]
     if bad_tabs:
         issues.append(Issue("tab-order", "2.4.3 Focus Order (A)", "minor",
-                            "Pages with links don't specify structure-based tab order.", len(bad_tabs), bad_tabs))
+                            "Pages with links don’t specify structure-based tab order.", len(bad_tabs), bad_tabs))
 
     # --- Fonts without Unicode mapping (1.3.1 / 4.1.1)
     # every font object in the file, read once (page.get_fonts() lists a font again for every drawing that

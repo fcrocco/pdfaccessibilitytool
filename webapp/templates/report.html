@@ -72,15 +72,15 @@
 <div class="panel panel-warn">
   <h3>Check These Differences Before Using the Files</h3>
   {% if not status.allowed_ok %}
-  <p>The tool made a change that is not on the list of allowed accessibility changes. That is a problem in the tool, not in your document, so it can't be confirmed away: these files stay drafts. Please report it with this page so it can be fixed.</p>
+  <p>The tool made a change that is not on the list of allowed accessibility changes. That is a problem in the tool, not in your document, so it can’t be confirmed away: these files stay drafts. Please report it with this page so it can be fixed.</p>
   {% elif status.diffs_confirmed %}
-  <p>You confirmed that you compared each difference above with the original and the author's words are unchanged. The confirmation applies to this version only; a rebuild is checked again.</p>
+  <p>You confirmed that you compared each difference above with the original and the author’s words are unchanged. The confirmation applies to this version only; a rebuild is checked again.</p>
   <form method="post" action="/jobs/{{ job.id }}/report/confirm">{{ csrf_field(csrf) }}<button class="button button-plain" type="submit">Withdraw my confirmation</button></form>
   {% else %}
-  <p>The files stay drafts until a person looks at each difference. {% if result.kind == 'scanned' %}For a scan, most differences are OCR misreads: fix them on the <a href="/jobs/{{ job.id }}/review">review page</a> and the document is checked again. {% endif %}If a difference is only a quirk of the comparison and the author's words are unchanged, confirm it here.</p>
+  <p>The files stay drafts until a person looks at each difference. {% if result.kind == 'scanned' %}For a scan, most differences are OCR misreads: fix them on the <a href="/jobs/{{ job.id }}/review">review page</a> and the document is checked again. {% endif %}If a difference is only a quirk of the comparison and the author’s words are unchanged, confirm it here.</p>
   <form method="post" action="/jobs/{{ job.id }}/report/confirm" class="stack">{{ csrf_field(csrf) }}
     <div class="checkbox"><input type="checkbox" id="confirmed" name="confirmed" value="1" required>
-      <label for="confirmed">I compared each difference with the original document, and the author's words are unchanged</label></div>
+      <label for="confirmed">I compared each difference with the original document, and the author’s words are unchanged</label></div>
     <div class="actions"><button class="button" type="submit">Confirm</button></div>
   </form>
   {% endif %}
@@ -136,8 +136,8 @@
       <td>{% if not at.ok %}Failed: see the changes that are not on the list{% elif not at.title and not at.author and not at.notices %}Passed: the original has none to keep{% else %}Passed: kept unchanged.{% if at.title %} Title: “{{ at.title }}”.{% endif %}{% if at.author %} Author: {{ at.author }}.{% endif %}{% if at.notices %} Notices: {% for n in at.notices %}“{{ n }}”{{ '' if loop.last else '; ' }}{% endfor %}.{% endif %}{% endif %}</td></tr>
     {% endif %}
     {{ lms_row("table-caption", "Every table has a caption", "LMS checkers (Panorama, Ally)") }}
-    {{ lms_row("link-text-url", "Link text isn't a raw web address", "WCAG 2.4.4") }}
-    {{ lms_row("link-text-vague", "Link text isn't vague (“click here”, “more”)", "WCAG 2.4.4") }}
+    {{ lms_row("link-text-url", "Link text isn’t a raw web address", "WCAG 2.4.4") }}
+    {{ lms_row("link-text-vague", "Link text isn’t vague (“click here”, “more”)", "WCAG 2.4.4") }}
     {{ lms_row("link-empty", "Every link has text", "WCAG 2.4.4 and 4.1.2") }}
     {{ lms_row("adjacent-same-url", "No two links in a row to the same address", "LMS checkers (Panorama, Ally)") }}
     {{ lms_row("invalid-mailto", "Email links have a valid address", "LMS checkers (Panorama, Ally)") }}
@@ -153,12 +153,12 @@
 
 <h2>Manual Review Required</h2>
 <ul>
-  {% if status.alts_total %}<li>Whether each image's alt text is accurate: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>{% endif %}
-  {% if not status.content_ok %}<li>Whether the differences the Document Integrity Check found change the author's text or images: {{ 'confirmed unchanged' if status.diffs_confirmed else 'not yet checked' }}.</li>{% endif %}
+  {% if status.alts_total %}<li>Whether each image’s alt text is accurate: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>{% endif %}
+  {% if not status.content_ok %}<li>Whether the differences the Document Integrity Check found change the author’s text or images: {{ 'confirmed unchanged' if status.diffs_confirmed else 'not yet checked' }}.</li>{% endif %}
   {% if status.scanned %}<li>Whether the scanned text matches the printed page (text recognition can misread words): {{ 'proofread' if not status.ocr_pending else 'not yet proofread' }}.</li>{% endif %}
   {% if result.form_fields and result.form_fields.xfa == 'dynamic' %}<li>This PDF is a dynamic Adobe form, which only Adobe Acrobat or Reader can draw: the copies hold only its "Please wait" page. Save it as a standard PDF in Adobe Acrobat and upload that instead.</li>{% endif %}
-  {% if result.form_fields and result.form_fields.count %}<li>{% if result.form_fields.kept %}Whether each fill-in box of the form sits under the right question and is named by it: {{ result.form_fields.kept }} of {{ result.form_fields.count }} boxes kept fillable.{% if result.form_fields.count >= 40 %} On a dense form like a tax form, the boxes may sit apart from their printed labels, so students should get the original form as well.{% endif %}{% else %}This PDF is a fillable form with {{ result.form_fields.count }} fill-in box{{ '' if result.form_fields.count == 1 else 'es' }}. The accessible copies can't keep them, so students need the original form as well, or a version made in a form tool.{% endif %}</li>{% endif %}
-  {% if result.table_suspects %}<li>Whether the numbers in scanned tables match the printed page: {{ result.table_suspects|length }} number{{ '' if result.table_suspects|length == 1 else 's' }} may be misread (listed on the document's page).</li>{% endif %}
+  {% if result.form_fields and result.form_fields.count %}<li>{% if result.form_fields.kept %}Whether each fill-in box of the form sits under the right question and is named by it: {{ result.form_fields.kept }} of {{ result.form_fields.count }} boxes kept fillable.{% if result.form_fields.count >= 40 %} On a dense form like a tax form, the boxes may sit apart from their printed labels, so students should get the original form as well.{% endif %}{% else %}This PDF is a fillable form with {{ result.form_fields.count }} fill-in box{{ '' if result.form_fields.count == 1 else 'es' }}. The accessible copies can’t keep them, so students need the original form as well, or a version made in a form tool.{% endif %}</li>{% endif %}
+  {% if result.table_suspects %}<li>Whether the numbers in scanned tables match the printed page: {{ result.table_suspects|length }} number{{ '' if result.table_suspects|length == 1 else 's' }} may be misread (listed on the document’s page).</li>{% endif %}
   <li>Whether the reading order and headings make sense. Open the <a href="/jobs/{{ job.id }}/preview">HTML preview</a> and skim it.</li>
   <li>A second opinion on the PDF from PAC or veraPDF, and Panorama after you upload to Moodle.</li>
 </ul>

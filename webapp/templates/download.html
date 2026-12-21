@@ -6,13 +6,13 @@
 {% if not status.complete %}
 <div class="panel panel-warn">
   <h2>These Are Drafts</h2>
-  <p>The review isn't finished: {{ review_left(status) | lower_first }}. Don't post these files for students until the <a href="/jobs/{{ job.id }}/review">review</a> is done.</p>
+  <p>The review isn’t finished: {{ review_left(status) | lower_first }}. Don’t post these files for students until the <a href="/jobs/{{ job.id }}/review">review</a> is done.</p>
 </div>
 {% else %}
 <div class="notice"><p>The review is complete. These are the final files.</p></div>
 {% endif %}
-{% if notice %}<p>These files start with the fair use cover page. To leave it out, <a href="/jobs/{{ job.id }}">remove it on the document's page</a>, or delete the first page of the PDF and the boxed note at the top of the HTML.</p>{% endif %}
-{% if delete_on %}<p>The files on this server, and the document's change log, are deleted automatically on {{ delete_on | day }}. Keep your downloaded copies.</p>{% endif %}
+{% if notice %}<p>These files start with the fair use cover page. To leave it out, <a href="/jobs/{{ job.id }}">remove it on the document’s page</a>, or delete the first page of the PDF and the boxed note at the top of the HTML.</p>{% endif %}
+{% if delete_on %}<p>The files on this server, and the document’s change log, are deleted automatically on {{ delete_on | day }}. Keep your downloaded copies.</p>{% endif %}
 <h2>Accessible Files</h2>
 <ul class="downloads file-cards for-students">
   {% if outputs.html %}<li class="file-html"><a href="/jobs/{{ job.id }}/files/html" download>Accessible HTML page</a>
@@ -24,7 +24,7 @@
 <p>These three files are not for students. The check report shows the final text matches the original, the change log is the history of every change along the way, and the AI use log lists what was sent to an AI model.</p>
 <ul class="downloads file-cards">
   {% if outputs.report %}<li class="file-report"><a href="/jobs/{{ job.id }}/files/report" download>Content check report</a>
-    <span class="hint">A snapshot of the latest version: the tool's comparison of its text and images with the original PDF, and the list of accessibility changes it was allowed to make. <a href="/jobs/{{ job.id }}/report">Read it in the browser<span class="visually-hidden">: content check report</span></a>.</span></li>{% endif %}
+    <span class="hint">A snapshot of the latest version: the tool’s comparison of its text and images with the original PDF, and the list of accessibility changes it was allowed to make. <a href="/jobs/{{ job.id }}/report">Read it in the browser<span class="visually-hidden">: content check report</span></a>.</span></li>{% endif %}
   <li class="file-report"><a href="/jobs/{{ job.id }}/files/changelog" download>Change log</a>
     <span class="hint">A dated history of everything that happened to this document: the upload, each run of the tool, AI drafts, and every edit and approval in the review, with who made it. <a href="/jobs/{{ job.id }}/changes">Read it in the browser<span class="visually-hidden">: change log</span></a>.</span></li>
   <li class="file-report"><a href="/jobs/{{ job.id }}/files/ai-log" download>AI use log</a>

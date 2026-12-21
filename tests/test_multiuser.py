@@ -171,7 +171,7 @@ def test_documents_are_private(local_env):
     home = bob.get("/").text
     assert 'href="/settings"' not in home
     if "Not available yet" in home:
-        assert "The tool's administrators can set one up." in home
+        assert "The tool’s administrators can set one up." in home
     assert bob.get("/settings").status_code == 403
     assert bob.post("/settings", data={"csrf": tok(bob), "provider": "none"}).status_code == 403
     assert bob.get("/admin").status_code == 404 and 'href="/admin"' not in bob.get("/").text
@@ -324,7 +324,7 @@ def test_password_rules_follow_nist(local_env):
     assert "at least 15" in p("short pass 123")                                   # 14 characters
     assert p("my cat likes jazz", "my cat likes jazz") is None                     # spaces, all lower case: fine
     assert p("the quick brown fox " * 3 + "jumps") is None and p("y" * 300) and "no more than" in p("y" * 300)
-    assert "don't match" in p("my cat likes jazz", "my cat likes jaz")
+    assert "don’t match" in p("my cat likes jazz", "my cat likes jaz")
     assert "common or leaked" in p("123456789012345")                              # run of digits
     assert "common or leaked" in p("aaaaaaaaaaaaaaaa")                             # one character repeated
     assert "common or leaked" in p("passwordpassword")                             # on the leaked list

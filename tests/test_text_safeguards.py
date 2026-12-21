@@ -203,7 +203,7 @@ def test_change_outside_the_list_cannot_be_confirmed(app_env):
     st = webapp.jobs.review_status(job, webapp.jobs.load_result(job), webapp.jobs.load_review(job_id))
     assert not st["content_ok"] and not st["allowed_ok"] and st["content_pending"]
     page = client.get(f"/jobs/{job_id}/report").text
-    assert "can&#39;t be confirmed away" in page or "can't be confirmed away" in page
+    assert "can’t be confirmed away" in page
     assert "added p that is not on the list" in page
     r = client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": csrf(client), "confirmed": "1"})
     assert r.status_code == 409
@@ -1344,3 +1344,39 @@ def test_wingdings_bullets_read_as_bullets_only_in_wingdings():
     from pdfa11y.symbols import fix_text
     assert fix_text("XEGDHQ+Wingdings", "\uf0dc") == "•"
     assert fix_text("VBUCHQ+Symbol", "\uf0dc") != "•"      # the same code point is another sign in Symbol
+
+
+def test_signs_named_by_shape():
+    import numpy as np
+    from pdfa11y import glyph_shapes
+    tri = np.zeros((60, 60), dtype=bool)
+    for y in range(60):
+        half = y // 2
+        tri[y, 30 - half:30 + half + 1] = True
+    hole = np.zeros_like(tri)
+    for y in range(20, 54):
+        half = (y - 20) // 2
+        hole[y, 30 - half:30 + half + 1] = True
+    assert glyph_shapes.classify(glyph_shapes._square(tri & ~hole)) == "Δ"
+    bar = np.ones((6, 60), dtype=bool)
+    assert glyph_shapes.classify(glyph_shapes._square(bar)) == "−"
+    ell = np.zeros((60, 40), dtype=bool)
+    ell[:, :6] = True
+    ell[54:, :] = True
+    assert glyph_shapes.classify(glyph_shapes._square(ell)) is None       # no clear match: left as given
+
+
+def test_sub_bullets_become_nested_lists():
+    from pdfa11y.extract_digital import _group_lists
+    from pdfa11y.model import Block
+    from pdfa11y.render import _nested
+
+    def item(t, x, y):
+        b = Block("listitem", text=t, page=1)
+        b.bullet_x, b.bullet_size, b.y = x, 10, y
+        return b
+    lst = _group_lists([item("Only applies:", 70, 100), item("Gravity", 85, 112), item("Springs", 85, 124),
+                        item("Total work", 70, 136), item("Other column", 300, 100)])[0]
+    assert lst.levels == [0, 1, 1, 0, 0]          # a column far to the right is not a sub-list
+    html = _nested([f"<li>{t}</li>" for t in lst.items], lst.levels, "ul")
+    assert html.startswith("<li>Only applies:<ul><li>Gravity</li><li>Springs</li></ul></li><li>Total work</li>")

@@ -89,7 +89,7 @@ def _bad_values(js) -> bool:
 def _json_obj(txt: str) -> dict:
     t = _unfence(txt)
     if "{" not in t or "}" not in t:
-        raise BadReply("the reply wasn't the JSON that was asked for")
+        raise BadReply("the reply wasn’t the JSON that was asked for")
     raw = t[t.index("{"):t.rindex("}") + 1]
     js = None
     try:
@@ -100,12 +100,12 @@ def _json_obj(txt: str) -> dict:
         try:
             js = json.loads(_repair_backslashes(raw))
         except ValueError:
-            raise BadReply("the reply's JSON couldn't be read")
+            raise BadReply("the reply’s JSON couldn’t be read")
         if isinstance(js, dict):    # outside LaTeX, "\nThe" was a line break, not \nu
             js = {k: re.sub(r"\\n(?=[A-Z\s]|$)", "\n", v) if isinstance(v, str) and k != "latex" else v
                   for k, v in js.items()}
     if not isinstance(js, dict):
-        raise BadReply("the reply's JSON wasn't an object")
+        raise BadReply("the reply’s JSON wasn’t an object")
     return js
 
 
@@ -164,13 +164,13 @@ def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
             raise BadReply("the reply was cut off before the equation was complete")
         js = _json_obj(t)
         if not js.get("speech") or not js.get("latex"):
-            raise BadReply("the reply was missing the equation's spoken form or LaTeX")
+            raise BadReply("the reply was missing the equation’s spoken form or LaTeX")
         return {"alt": _plain_speech(str(js["speech"]).strip()), "latex": str(js["latex"]).strip(), "decorative": False}
     if t.upper().startswith("DECORATIVE"):
         return {"alt": "", "decorative": True}
     if kind == "icon":
         if truncated or "{" in t or "\n" in t or len(t) > 80:
-            raise BadReply("the reply wasn't a short name for the icon")
+            raise BadReply("the reply wasn’t a short name for the icon")
         return {"alt": t.strip(' "\''), "decorative": False}
     looks_json = t.startswith("{") or '"alt"' in t
     if truncated:
@@ -191,7 +191,7 @@ def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
             out["description"] = str(js["description"]).strip()
         return out
     if "```" in t or len(t) > 600:
-        raise BadReply("the reply wasn't in the expected form")
+        raise BadReply("the reply wasn’t in the expected form")
     if _says_decorative(t):
         return {"alt": "", "decorative": True}
     return {"alt": t, "decorative": False}

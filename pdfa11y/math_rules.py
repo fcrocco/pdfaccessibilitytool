@@ -1040,12 +1040,12 @@ def picture_rect(pm, st: Stream, gl: list, a: int, b: int):
 # the held formulas a picture shows whole (an extension font's stray letters are in the picture too, but the page
 # check can't compare them)
 PICTURE_WHY = ("root", "bar", "stacked")
-HOLD_WHY = {"root": "it has a root sign, which the characters alone can't place",
+HOLD_WHY = {"root": "it has a root sign, which the characters alone can’t place",
             "bar": "it has a line drawn over, under, or between its characters (a root, an overline, or a fraction)",
             "stacked": "it has characters set one above another",
             "ext": "it has a large sign or a wide accent that the text stores as a stray letter",
-            "place": "its place on the page couldn't be found, so its drawn parts can't be checked",
-            "missing": "the page shows a sign among its characters that the text doesn't hold"}
+            "place": "its place on the page couldn’t be found, so its drawn parts can’t be checked",
+            "missing": "the page shows a sign among its characters that the text doesn’t hold"}
 
 
 # ---------------------------------------------------------------- runs that are not math

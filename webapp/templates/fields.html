@@ -23,8 +23,8 @@
 <p>This document has no fill-in boxes that the accessible copies keep.</p>
 {% else %}
 {% if notice %}<p class="panel" role="status">{{ notice }}</p>{% endif %}
-<p>When a student reaches a fill-in box, a screen reader speaks the box's name. The tool named each box by the words printed beside or above it. Each picture shows the printed form around one box, with the box outlined in red.</p>
-<p>{% if doubtful %}The tool couldn't name {{ 'the first box' if doubtful | length == 1 else 'the first ' ~ (doubtful | length) ~ ' boxes' }} for sure. {{ 'Type' if doubtful | length == 1 else 'For each one, type' }} a better name, or tick <strong>This name is right</strong>. The files stay drafts until {{ 'it is' if doubtful | length == 1 else 'they are' }} done. {% endif %}Looking at the other boxes is optional. A good name says what goes in the box, such as “Date of birth (MM/DD/YYYY)”.</p>
+<p>When a student reaches a fill-in box, a screen reader speaks the box’s name. The tool named each box by the words printed beside or above it. Each picture shows the printed form around one box, with the box outlined in red.</p>
+<p>{% if doubtful %}The tool couldn’t name {{ 'the first box' if doubtful | length == 1 else 'the first ' ~ (doubtful | length) ~ ' boxes' }} for sure. {{ 'Type' if doubtful | length == 1 else 'For each one, type' }} a better name, or tick <strong>This name is right</strong>. The files stay drafts until {{ 'it is' if doubtful | length == 1 else 'they are' }} done. {% endif %}Looking at the other boxes is optional. A good name says what goes in the box, such as “Date of birth (MM/DD/YYYY)”.</p>
 
 <form method="post" action="/jobs/{{ job.id }}/fields" novalidate>
   {{ csrf_field(csrf) }}

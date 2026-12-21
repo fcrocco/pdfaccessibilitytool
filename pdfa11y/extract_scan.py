@@ -695,7 +695,7 @@ def _place_model_pictures(keys, pages):
             (gone if inside(L, box) and not keep_text(L, whole_page, box) or title_above(L, box)
              else kept).append(L)
         for L in gone:
-            DISPOSITIONS.append({"category": "OCR of a picture's labels (the picture is kept as an image)",
+            DISPOSITIONS.append({"category": "OCR of a picture’s labels (the picture is kept as an image)",
                                  "text": L["text"], "page": L.get("page")})
         return kept
 
@@ -1010,7 +1010,7 @@ def build_document(path: str, source_name: str) -> Document:
     ntab = getattr(_place_model_pictures, "tables", [0])[0]
     if ntab:
         notes.append(f"Read {ntab} scanned table(s) into rows and columns with the table model (the words are "
-                     "OCR's own, none changed); numbers that may be misread are listed for checking.")
+                     "OCR’s own, none changed); numbers that may be misread are listed for checking.")
         nconf = getattr(_place_table, "confirmed", [0])[0]
         if nconf:
             notes.append(f"Read {nconf} doubtful table number(s) a second time on their own; the second reading "
@@ -1020,7 +1020,7 @@ def build_document(path: str, source_name: str) -> Document:
                      "were left out of the text and logged); alt text needs review.")
     nfig = _find_figures(pages, getattr(ocr_document, "halves", {}))
     if nfig:
-        notes.append(f"Kept {nfig} figure(s) as images (their labels had been OCR'd as garbled text); alt text needs review.")
+        notes.append(f"Kept {nfig} figure(s) as images (their labels had been OCR’d as garbled text); alt text needs review.")
 
     # --- running heads & page numbers: top/bottom lines that repeat or are bare numbers
     tops = {}
@@ -1620,7 +1620,7 @@ def _find_figures(pages, halves):
                 if mid > bot_px:
                     below.append(M)
                     continue
-                DISPOSITIONS.append({"category": "OCR of a picture's labels (the picture is kept as an image)",
+                DISPOSITIONS.append({"category": "OCR of a picture’s labels (the picture is kept as an image)",
                                      "text": M["text"], "page": M.get("page")})
             fig = {"text": "", "words": [], "conf": [100], "x0": min(xs), "x1": max(xs), "y0": top + 1, "y1": bottom - 1,
                    "h": L["h"], "page": L["page"], "half": L["half"], "W": L["W"], "H": L["H"], "figure": buf.getvalue()}

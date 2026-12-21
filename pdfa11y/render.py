@@ -10,6 +10,23 @@ from .model import Block, Document
 ROW_HEADER_MAX = 120     # LMS checkers flag table header cells longer than this
 
 
+
+def _nested(items: list, levels: list, tag: str) -> str:
+    """List items ("<li>...</li>") with their levels as nested lists: a sub-item's list sits inside the item
+    above it, as a screen reader announces it ("list of 3 items, nesting level 2")."""
+    out, depth = [], 0
+    for it, lv in zip(items, levels):
+        lv = min(lv, depth + 1) if out else 0
+        if lv > depth:
+            out[-1] = out[-1][:-len("</li>")]           # the sub-list goes inside the item above
+            out.append(f"<{tag}>" * (lv - depth))
+        elif lv < depth:
+            out.append(f"</{tag}></li>" * (depth - lv))
+        depth = lv
+        out.append(it)
+    out.append(f"</{tag}></li>" * depth)
+    return "".join(out)
+
 def _plain(h):
     return html.unescape(re.sub(r"<[^>]+>", "", h or "")).strip()
 
@@ -23,6 +40,7 @@ body { margin: 0; color: var(--ink); background: #fff; font-family: "Segoe UI", 
 :lang(zh) { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif; }
 :lang(ja) { font-family: "Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic", sans-serif; }
 :lang(ko) { font-family: "Noto Sans CJK KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+.vec { font-family: "STIX Two Math", "STIX Two Text", "Cambria Math", "Noto Sans Math", "Latin Modern Math", serif; }
 main { max-width: 50rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; position: relative; }
 h1 { font-size: 1.9rem; line-height: 1.2; margin: 0.5rem 0 1rem; }
 h2 { font-size: 1.4rem; margin: 2rem 0 0.6rem; padding-top: .4rem; border-top: 1px solid var(--rule); }
@@ -357,7 +375,11 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 out.append("<p>" + " ".join(html.escape(it) if _from_scan(doc, b) else inline(it)
                                             for it in b.items) + "</p>")
                 continue
-            out.append(f"<{tag}{cls}{st_attr}>" + "".join(items) + f"</{tag}>")
+            levels = getattr(b, "levels", None)
+            if levels and len(levels) == len(items) and not refs:
+                out.append(f"<{tag}{cls}{st_attr}>" + _nested(items, levels, tag) + f"</{tag}>")
+            else:
+                out.append(f"<{tag}{cls}{st_attr}>" + "".join(items) + f"</{tag}>")
         elif k == "dl":
             parts = []
             for term, vals in b.items:
@@ -551,6 +573,8 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
     # their own lang so screen readers switch voices (WCAG 3.1.2); only markup is added
     from . import language
     body, doc.lang_parts = language.mark_html(body, doc.lang or "en")
+    if "\u20d7" in body:
+        body = _vector_marks(body)
     if "\ue000" in body:
         # a fillable form's boxes, at the marks left next to their printed labels (once each; a copy of the text,
         # such as a Contents entry, gets no box)
@@ -572,6 +596,17 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             f'<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             f"<title>{html.escape(doc.title)}</title>\n{_meta_tags(doc)}<style>{CSS}</style>\n</head>\n<body>\n<main>\n{body}\n</main>\n"
             f"{footer}\n</body>\n</html>\n")
+
+
+def _vector_marks(body: str) -> str:
+    """A letter with a vector arrow over it (combining U+20D7, as in F⃗ = ma⃗) is set in a math font: the page's
+    own fonts have no such arrow, and browsers draw a box in its place. Only text between tags changes (never an
+    attribute, never MathML); the characters stay as they are."""
+    parts = re.split(r"(<math\b.*?</math>|<[^>]*>)", body, flags=re.S)
+    for i in range(0, len(parts), 2):
+        if "\u20d7" in parts[i]:
+            parts[i] = re.sub("([^\\s\u20d7])(\u20d7+)", r'<span class="vec">\1\2</span>', parts[i])
+    return "".join(parts)
 
 
 def _form_field_html(f: dict, n: int, inline: bool = False) -> str:
@@ -706,7 +741,26 @@ def _svg_as_one_drawing():
     images.SVGImage._pdfa11y_group = True
 
 
-def render_pdf(html_str: str, out_path: str, title: str):
+# the fingerprint of the original PDF, kept in the copy's document details: an upload of the tool's own copy is
+# recognized and sent back to the document it was made from (webapp/jobs.own_copy_of)
+SOURCE_KEY = "/PDFA11ySource"
+
+
+def stamped_source(data: bytes) -> tuple[str, bool]:
+    """(the original's fingerprint stamped in a PDF this tool made, or "";
+    whether the PDF could be the tool's own: WeasyPrint, the tool's PDF maker, named as its producer)."""
+    import io
+    import pikepdf
+    try:
+        with pikepdf.open(io.BytesIO(data)) as pdf:
+            v = str(pdf.docinfo.get(SOURCE_KEY, ""))
+            ours = str(pdf.docinfo.get("/Producer", "")).startswith("WeasyPrint")
+    except Exception:
+        return "", False
+    return (v, True) if re.fullmatch(r"[0-9a-f]{64}", v) else ("", ours)
+
+
+def render_pdf(html_str: str, out_path: str, title: str, source_fp: str = ""):
     import weasyprint
     if "data-formula-alt" in html_str:
         _tag_inline_formulas()
@@ -721,7 +775,7 @@ def render_pdf(html_str: str, out_path: str, title: str):
         html_str = _mark_wide_tables(html_str, wide)
         doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1", pdf_forms=forms)
     doc.write_pdf(out_path, pdf_variant="pdf/ua-1", pdf_forms=forms)
-    _fix_tags(out_path)
+    _fix_tags(out_path, source_fp)
 
 
 def _overflowing_tables(doc) -> set:
@@ -811,7 +865,7 @@ def _drop_empty_marked_content(pdf, apply=True):
     return dropped
 
 
-def _fix_tags(path):
+def _fix_tags(path, source_fp=""):
     """Tidy WeasyPrint's tag tree:
     - PDF/UA: equations belong in <Formula> elements (with Alt), not <Figure>.
     - Empty tags go: WeasyPrint leaves tags with no content where an inline element (an <em> word, a <sup>)
@@ -820,11 +874,16 @@ def _fix_tags(path):
       empty group. Nothing on the page refers to them."""
     import pikepdf
     pdf = pikepdf.open(path, allow_overwriting_input=True)
+    if source_fp:
+        pdf.docinfo[SOURCE_KEY] = source_fp      # saved with the tidied tags below (one save)
     root = pdf.Root.get("/StructTreeRoot")
     if root is None:
+        if source_fp:
+            pdf.save(path)
+        pdf.close()
         return
     empty_mc = _drop_empty_marked_content(pdf)
-    changed = len(empty_mc)
+    changed = len(empty_mc) + bool(source_fp)
     seen = set()
 
     def has_content(e, pg=None):

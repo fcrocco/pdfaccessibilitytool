@@ -33,6 +33,10 @@ ALT_MAX = 120
 
 MESSAGES = {
     "uploaded": "Your PDF was uploaded and is waiting in line to be remediated.",
+    "already_accessible": ("You already made this document accessible: the file you uploaded is this tool’s "
+                           "accessible copy of it, so it wasn’t read again. To fix anything a checker such as "
+                           "Panorama or Ally flagged, use this document’s review pages below; the tool rebuilds "
+                           "the files from the original with your changes."),
     "saved": "Your review was saved.",
     "rebuilding": "Your review was saved. The document is being rebuilt with your changes; this page updates when it is done.",
     "retry": "The document was put back in line.",
@@ -121,21 +125,21 @@ def _resolve_user(request):
         if path == "/healthz" or path.startswith("/static/"):
             return None, None
         if not settings.sso_proxy_secret:
-            return None, _plain_error(request, 500, "Single sign-on is turned on but not finished: the server's "
+            return None, _plain_error(request, 500, "Single sign-on is turned on but not finished: the server’s "
                                       "SSO_PROXY_SECRET setting is empty. Ask IT to complete the setup "
-                                      "(docs/SETUP-IT.md, Sign-in).", "Sign-in isn't set up yet")
+                                      "(docs/SETUP-IT.md, Sign-in).", "Sign-in isn’t set up yet")
         if not hmac.compare_digest(request.headers.get("x-proxy-secret", ""), settings.sso_proxy_secret):
-            return None, _plain_error(request, 401, "Sign in through the university's sign-on page to use this "
-                                      "tool. If you reached this page from a bookmark, open the tool's main address.")
+            return None, _plain_error(request, 401, "Sign in through the university’s sign-on page to use this "
+                                      "tool. If you reached this page from a bookmark, open the tool’s main address.")
         u, why = users.sso_user(request.headers.get(settings.sso_user_header, ""),
                                 request.headers.get(settings.sso_name_header, "").strip(),
                                 request.headers.get(settings.sso_email_header, "").strip())
         if not u:
-            detail = {"blocked": "Your account on this tool has been turned off. Contact the tool's administrator.",
-                      "no_account": "You don't have an account on this tool yet. Ask the tool's administrator to "
-                                    "add you."}.get(why, "The university's sign-on didn't say who you are. Close the "
+            detail = {"blocked": "Your account on this tool has been turned off. Contact the tool’s administrator.",
+                      "no_account": "You don’t have an account on this tool yet. Ask the tool’s administrator to "
+                                    "add you."}.get(why, "The university’s sign-on didn’t say who you are. Close the "
                                                          "browser, open the tool again, and sign in.")
-            return None, _plain_error(request, 403, detail, "Can't sign you in")
+            return None, _plain_error(request, 403, detail, "Can’t sign you in")
         return u, None
     # local accounts
     u = users.session_user(request.cookies.get(SESSION_COOKIE))
@@ -284,7 +288,7 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
     elif len(data) > settings.max_upload_mb * 1024 * 1024:
         errors.append(("file", f"That file is larger than the {settings.max_upload_mb} MB limit."))
     elif not data[:1024].lstrip().startswith(b"%PDF"):
-        errors.append(("file", "That file isn't a PDF. Choose a file that ends in .pdf."))
+        errors.append(("file", "That file isn’t a PDF. Choose a file that ends in .pdf."))
     elif settings.max_queued_per_user and db.waiting_count(u["id"]) >= settings.max_queued_per_user:
         errors.append(("file", f"You already have {settings.max_queued_per_user} documents waiting or being "
                                "remediated. Upload this one when some of them have finished."))
@@ -294,6 +298,13 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
                     folders=db.courses(u["id"])[0],
                     form={"folder": folder, "folder_choice": folder_choice if not folder.strip() else NEW_FOLDER,
                           "ai_allowed": ai_allowed, "notice": notice})
+    # the tool's own accessible copy, uploaded again (for example after a checker such as Panorama or Ally flagged
+    # something): reading it a second time would add a second cover page and lose what the first reading knew
+    # (form boxes, picture descriptions, formulas). Its document is still here: fixes are made there and rebuilt
+    # from the original.
+    earlier = jobs.own_copy_of(u["id"], data)
+    if earlier:
+        return RedirectResponse(f"/jobs/{earlier['id']}?msg=already_accessible", status_code=303)
     job_id = uuid.uuid4().hex
     os.makedirs(jobs.job_dir(job_id))
     with open(jobs.source_path(job_id), "wb") as f:
@@ -562,9 +573,9 @@ def _approve_all_plan(review):
 
 
 FORMULAS_PER_PAGE = 100
-FORMULA_CHECK_WORDS = {"style": "The letter style (script, double-struck, bold, or fraktur) isn't compared with the page.",
-                       "layout": "Where its accents, fraction parts, or roots sit isn't compared with the page.",
-                       "scripts": "The page's text doesn't mark which characters are raised or lowered, so that isn't compared.",
+FORMULA_CHECK_WORDS = {"style": "The letter style (script, double-struck, bold, or fraktur) isn’t compared with the page.",
+                       "layout": "Where its accents, fraction parts, or roots sit isn’t compared with the page.",
+                       "scripts": "The page’s text doesn’t mark which characters are raised or lowered, so that isn’t compared.",
                        "scanned": "Read from a picture of a scanned page, which has no printed characters to compare it with."}
 
 
@@ -727,7 +738,7 @@ FIELD_KINDS = {"text": "Text box", "checkbox": "Tick box", "radio": "Option butt
 FIELD_WHY = {"none": "No printed words were found next to this box.",
              "form": "No printed words were found next to this box, so the name comes from the form program.",
              "number": "The name is only a number or a code.",
-             "same": "Another box on this page has the same name, so a student can't tell them apart."}
+             "same": "Another box on this page has the same name, so a student can’t tell them apart."}
 
 
 def _field_rows(result, review):
@@ -894,11 +905,11 @@ def report_confirm(request: Request, job_id: str, csrf: str = Form(""), confirme
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     review = jobs.load_review(job_id)
     if not jobs.review_status(job, result, review)["allowed_ok"]:
-        raise HTTPException(409, "A change outside the list of allowed accessibility changes can't be confirmed.")
+        raise HTTPException(409, "A change outside the list of allowed accessibility changes can’t be confirmed.")
     review["differences_confirmed_run"] = job["run_no"] if confirmed else None
     jobs.save_review(job_id, review)
     jobs.log_change(job_id, "review", by=who(request), changes=[
-        f"Content check differences in run {job['run_no']} confirmed as not changing the author's words"
+        f"Content check differences in run {job['run_no']} confirmed as not changing the author’s words"
         if confirmed else f"Confirmation of the content check differences in run {job['run_no']} withdrawn"])
     st = jobs.review_status(job, result, review)
     db.update(job_id, status="ready" if st["complete"] else "review")
@@ -967,7 +978,7 @@ def download_file(request: Request, job_id: str, label: str):
     job = get_job(request, job_id)
     out = jobs.outputs(job)
     if label not in out:
-        raise HTTPException(404, "That file isn't available for this document.")
+        raise HTTPException(404, "That file isn’t available for this document.")
     base = os.path.splitext(job["original_name"])[0]
     return FileResponse(out[label], media_type=MEDIA[label], filename=DOWNLOAD_NAMES[label].format(n=base))
 
@@ -1028,7 +1039,7 @@ def _settings_page(request, status_code=200, errors=None, form=None, test=None):
 def require_ai_admin(request):
     """AI settings apply to everyone, so in multi-user mode only administrators can open or change them."""
     if settings.multi_user and not current_user(request)["is_admin"]:
-        raise HTTPException(403, "AI settings are managed by the tool's administrators.")
+        raise HTTPException(403, "AI settings are managed by the tool’s administrators.")
 
 
 @app.get("/settings", response_class=HTMLResponse)
@@ -1061,12 +1072,12 @@ async def settings_save(request: Request):
         cfg = {"provider": "openai-compatible", "where": "online" if online else "local",
                "base_url": base_url, "model": model, "api_key": new_key or keep_key}
         if not base_url.startswith(("http://", "https://")):
-            errors.append(("base_url", "Enter the service's API address, starting with https://."
-                           if online else "Enter the model server's address, starting with http:// or https://."))
+            errors.append(("base_url", "Enter the service’s API address, starting with https://."
+                           if online else "Enter the model server’s address, starting with http:// or https://."))
         if not model:
-            errors.append(("model", "Enter the model's name, exactly as the service lists it."))
+            errors.append(("model", "Enter the model’s name, exactly as the service lists it."))
         if online and not cfg["api_key"]:
-            errors.append(("api_key", "Enter the API key from your AI service's account."))
+            errors.append(("api_key", "Enter the API key from your AI service’s account."))
     if errors:
         return _settings_page(request, 400, errors, {"provider": choice, "model": model, "base_url": base_url})
     ai_settings.save(cfg)
@@ -1128,8 +1139,8 @@ def login(request: Request, username: str = Form(""), password: str = Form(""), 
             errors.append(("username", {
                 "throttled": "Too many attempts. Wait 15 minutes, then try again, or ask the administrator to "
                              "reset your password.",
-                "blocked": "Your account has been turned off. Contact the tool's administrator."}.get(
-                why, "That email and password don't match. Check them and try again.")))
+                "blocked": "Your account has been turned off. Contact the tool’s administrator."}.get(
+                why, "That email and password don’t match. Check them and try again.")))
     if errors:
         return page(request, "login.html", status_code=400, title="Sign In (Error)", errors=errors,
                     form={"username": username, "next": _safe_next(next)})
@@ -1189,7 +1200,7 @@ def password_change(request: Request, current: str = Form(""), new: str = Form("
         errors.append(("current", "Too many wrong passwords. Wait 15 minutes, then try again."))
     elif not users.check_password(current, u["password_hash"]):
         users.record_failure(key)
-        errors.append(("current", "Your current password isn't right. " + (
+        errors.append(("current", "Your current password isn’t right. " + (
             "Use the temporary password you were given." if u["must_change"] else "Type it again.")))
     problem = users.password_problem(new, confirm, username=u["username"])
     if problem:
@@ -1230,7 +1241,7 @@ def admin_add_user(request: Request, username: str = Form(""), display_name: str
             errors.append(("username", problem))
         email = name
     elif not name:
-        errors.append(("username", "Enter a sign-in name, such as the person's university user name."))
+        errors.append(("username", "Enter a sign-in name, such as the person’s university user name."))
     elif not users.valid_username(name):
         errors.append(("username", "A sign-in name can use letters, numbers, and . _ @ + - only, with no spaces."))
     elif users.by_name(name):
@@ -1274,7 +1285,7 @@ def admin_user_action(request: Request, user_id: int, action: str = Form(""), co
     if action in ("remove", "block", "revoke_admin") and last_admin:
         errors.append(("action", "This is the only admin account. Make someone else an admin first."))
     elif action in ("remove", "block") and u["id"] == me["id"]:
-        errors.append(("action", "You can't remove or turn off your own account. Ask another admin."))
+        errors.append(("action", "You can’t remove or turn off your own account. Ask another admin."))
     elif action == "remove" and not confirm:
         errors.append(("confirm", "Tick the box to confirm that the account and its documents should be deleted."))
     elif action == "remove":
@@ -1324,6 +1335,6 @@ async def http_error(request: Request, exc: StarletteHTTPException):
         return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
     if not hasattr(request.state, "csrf"):
         request.state.csrf = ""
-    detail = "That page doesn't exist." if exc.status_code == 404 and exc.detail == "Not Found" else exc.detail
+    detail = "That page doesn’t exist." if exc.status_code == 404 and exc.detail == "Not Found" else exc.detail
     return page(request, "error.html", status_code=exc.status_code, title="Something Went Wrong",
                 detail=detail, code=exc.status_code)

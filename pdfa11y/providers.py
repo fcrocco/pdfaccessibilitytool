@@ -221,5 +221,5 @@ def test_provider(p) -> tuple[bool, str]:
         reply = t.text
     except Exception as e:
         msg = str(e).strip().splitlines()[0][:300] if str(e).strip() else type(e).__name__
-        return False, f"The AI service didn't answer: {msg}"
+        return False, f"The AI service didn’t answer: {msg}"
     return True, f"Connected. The model answered: “{(reply or '').strip()[:60]}”"
