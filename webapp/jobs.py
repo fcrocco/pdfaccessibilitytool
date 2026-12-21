@@ -313,6 +313,36 @@ def outputs(job) -> dict:
     return out
 
 
+def own_copy_of(owner_id, data: bytes):
+    """The account's document that an uploaded PDF is the tool's own accessible copy of, or None.
+    A copy made since the stamp was added carries its original's fingerprint (render.stamped_source); an older
+    copy is recognized by its bytes, when they equal the PDF of one of the account's runs."""
+    from pdfa11y.render import stamped_source
+    from . import db
+    fp, ours = stamped_source(data)
+    if not ours:
+        return None                                  # not made by the tool
+    mine = db.all_jobs(owner_id, limit=100000)
+    if fp:
+        for j in mine:
+            if fp in _scan_fingerprints(job_dir(j["id"])):
+                return j
+        return None
+    h = hashlib.sha256(data).hexdigest()
+    size = len(data)
+    for j in mine:
+        for p in glob.glob(os.path.join(job_dir(j["id"]), "runs", "*", "*_accessible.pdf")):
+            try:
+                if os.path.getsize(p) != size:
+                    continue
+                with open(p, "rb") as f:
+                    if hashlib.sha256(f.read()).hexdigest() == h:
+                        return j
+            except OSError:
+                continue
+    return None
+
+
 def math_cache_dir() -> str:
     """Saved formula readings by PDF fingerprint, so an upload of the same PDF doesn't read it again."""
     return os.path.join(settings.data_dir, "math_cache")

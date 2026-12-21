@@ -33,6 +33,10 @@ ALT_MAX = 120
 
 MESSAGES = {
     "uploaded": "Your PDF was uploaded and is waiting in line to be remediated.",
+    "already_accessible": ("You already made this document accessible: the file you uploaded is this tool’s "
+                           "accessible copy of it, so it wasn’t read again. To fix anything a checker such as "
+                           "Panorama or Ally flagged, use this document’s review pages below; the tool rebuilds "
+                           "the files from the original with your changes."),
     "saved": "Your review was saved.",
     "rebuilding": "Your review was saved. The document is being rebuilt with your changes; this page updates when it is done.",
     "retry": "The document was put back in line.",
@@ -294,6 +298,13 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
                     folders=db.courses(u["id"])[0],
                     form={"folder": folder, "folder_choice": folder_choice if not folder.strip() else NEW_FOLDER,
                           "ai_allowed": ai_allowed, "notice": notice})
+    # the tool's own accessible copy, uploaded again (for example after a checker such as Panorama or Ally flagged
+    # something): reading it a second time would add a second cover page and lose what the first reading knew
+    # (form boxes, picture descriptions, formulas). Its document is still here: fixes are made there and rebuilt
+    # from the original.
+    earlier = jobs.own_copy_of(u["id"], data)
+    if earlier:
+        return RedirectResponse(f"/jobs/{earlier['id']}?msg=already_accessible", status_code=303)
     job_id = uuid.uuid4().hex
     os.makedirs(jobs.job_dir(job_id))
     with open(jobs.source_path(job_id), "wb") as f:

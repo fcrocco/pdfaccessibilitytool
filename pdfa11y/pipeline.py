@@ -919,7 +919,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     has_math = any(b.kind == "equation" for b in doc.blocks) or bool(getattr(doc, "math", None))
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
     lap("allowed-changes check")
-    render.render_pdf(pdf_html, pdf_path, doc.title)
+    from .scan_cache import fingerprint
+    render.render_pdf(pdf_html, pdf_path, doc.title, fingerprint(src))
     lap("build the PDF")
     pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
     lap("PDF text check")

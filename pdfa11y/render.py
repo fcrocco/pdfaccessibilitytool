@@ -722,7 +722,26 @@ def _svg_as_one_drawing():
     images.SVGImage._pdfa11y_group = True
 
 
-def render_pdf(html_str: str, out_path: str, title: str):
+# the fingerprint of the original PDF, kept in the copy's document details: an upload of the tool's own copy is
+# recognized and sent back to the document it was made from (webapp/jobs.own_copy_of)
+SOURCE_KEY = "/PDFA11ySource"
+
+
+def stamped_source(data: bytes) -> tuple[str, bool]:
+    """(the original's fingerprint stamped in a PDF this tool made, or "";
+    whether the PDF could be the tool's own: WeasyPrint, the tool's PDF maker, named as its producer)."""
+    import io
+    import pikepdf
+    try:
+        with pikepdf.open(io.BytesIO(data)) as pdf:
+            v = str(pdf.docinfo.get(SOURCE_KEY, ""))
+            ours = str(pdf.docinfo.get("/Producer", "")).startswith("WeasyPrint")
+    except Exception:
+        return "", False
+    return (v, True) if re.fullmatch(r"[0-9a-f]{64}", v) else ("", ours)
+
+
+def render_pdf(html_str: str, out_path: str, title: str, source_fp: str = ""):
     import weasyprint
     if "data-formula-alt" in html_str:
         _tag_inline_formulas()
@@ -737,7 +756,7 @@ def render_pdf(html_str: str, out_path: str, title: str):
         html_str = _mark_wide_tables(html_str, wide)
         doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1", pdf_forms=forms)
     doc.write_pdf(out_path, pdf_variant="pdf/ua-1", pdf_forms=forms)
-    _fix_tags(out_path)
+    _fix_tags(out_path, source_fp)
 
 
 def _overflowing_tables(doc) -> set:
@@ -827,7 +846,7 @@ def _drop_empty_marked_content(pdf, apply=True):
     return dropped
 
 
-def _fix_tags(path):
+def _fix_tags(path, source_fp=""):
     """Tidy WeasyPrint's tag tree:
     - PDF/UA: equations belong in <Formula> elements (with Alt), not <Figure>.
     - Empty tags go: WeasyPrint leaves tags with no content where an inline element (an <em> word, a <sup>)
@@ -836,11 +855,16 @@ def _fix_tags(path):
       empty group. Nothing on the page refers to them."""
     import pikepdf
     pdf = pikepdf.open(path, allow_overwriting_input=True)
+    if source_fp:
+        pdf.docinfo[SOURCE_KEY] = source_fp      # saved with the tidied tags below (one save)
     root = pdf.Root.get("/StructTreeRoot")
     if root is None:
+        if source_fp:
+            pdf.save(path)
+        pdf.close()
         return
     empty_mc = _drop_empty_marked_content(pdf)
-    changed = len(empty_mc)
+    changed = len(empty_mc) + bool(source_fp)
     seen = set()
 
     def has_content(e, pg=None):
