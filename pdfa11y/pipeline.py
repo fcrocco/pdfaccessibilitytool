@@ -973,6 +973,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         extract_digital.FIELD_LABELS = dict(field_labels) if isinstance(field_labels, dict) else {}
         doc = extract_digital.build_document(src, os.path.basename(src))
         icons = dict(extract_digital.ICON_STORE)
+    if ours:
+        carried.drop_added(doc)          # its contents list and table names: added again, not read twice
     lap("read the original")
 
     # ---- reviewer corrections ("wrong": "right"), applied as whole-text replacements

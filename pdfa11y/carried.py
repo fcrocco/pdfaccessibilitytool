@@ -206,6 +206,64 @@ def _equation_rect(page, num: str, near_y=None):
     return box
 
 
+def _words(t: str) -> list[str]:
+    return re.findall(r"\w+", re.sub(r"<[^>]+>", " ", t or "").lower())
+
+
+# (allowed_changes.LAYOUT_DISPOSITIONS lists it)
+CAT_ADDED = "added by the tool to its own copy, and added again (not read twice)"
+
+
+def drop_added(doc) -> int:
+    """In a reading of the tool's own copy: what the tool itself made of that copy, and makes again in the new
+    one, is not read in twice: its contents list becomes a contents list again (and gets no second one), and a
+    table's name taken from the heading above it or from its title row is left out. Returns how many blocks."""
+    blocks, out, gone, i = doc.blocks, [], 0, 0
+    while i < len(blocks):
+        b = blocks[i]
+        if b.kind == "heading" and _words(b.text) in (["contents"], ["table", "of", "contents"]):
+            # the copy's contents list (its own, or the printed one it linked), read back as paragraphs of the
+            # document's headings one after another: a contents list again, not a second one beside a new one
+            later = [h for h in blocks if h.kind == "heading" and _words(h.text) and h is not b]
+            j, text, end = i + 1, "", None
+            # (its first entry can be read as a heading of its own)
+            while end is None and j < len(blocks) and blocks[j].kind in ("para", "list", "heading") and j - i <= 3:
+                b2 = blocks[j]
+                text += " " + (b2.text if b2.kind != "list" else " ".join(re.sub(r"<[^>]+>", " ", str(x))
+                                                                         for x in b2.items))
+                j += 1
+                items, at = [], 0
+                for h in later:
+                    m = re.compile(r"\W*" + r"\W+".join(map(re.escape, _words(h.text))) + r"\b\W*?",
+                                   re.I).match(text, at)
+                    if m:
+                        items.append(m.group(0).strip())
+                        at = m.end()
+                if len(items) >= 3 and not text[at:].strip():
+                    end = j
+            if end is not None:
+                from .model import Block
+                out += [b, Block("toc", items=items, page=blocks[i + 1].page)]
+                gone += end - i - 1
+                i = end
+                continue
+        if b.kind in ("heading", "para") and i + 1 < len(blocks) and blocks[i + 1].kind == "table":
+            # a table's name the copy took from the last heading before it ("Grading and assignments"),
+            # or from the table's own title row ("Armor")
+            prev = next((h for h in reversed(out) if h.kind == "heading"), None)
+            first = [c for c in (blocks[i + 1].rows or [[]])[0] if _words(c)]
+            if _words(b.text) and (prev is not None and _words(b.text) == _words(prev.text) or
+                                   len(first) == 1 and _words(b.text) == _words(first[0])):
+                doc.dispositions.append({"category": CAT_ADDED, "text": b.text})
+                gone += 1
+                i += 1
+                continue
+        out.append(b)
+        i += 1
+    doc.blocks[:] = out
+    return gone
+
+
 def restore_equations(doc, reading: dict | None, path: str) -> int:
     """In a reading of the tool’s own copy: each paragraph that is a display equation’s number, "(18)" (alone, or
     followed by the words after the equation, "(18) where ..."),
