@@ -798,6 +798,10 @@ def build_document(path: str, source_name: str) -> Document:
     orig_path = path
     path, turned = _upright_copy(path)
     doc = pymupdf.open(path)
+    global PLACED_OBJECTS
+    # slides and notes that Mac OS X (Quartz) printed from PowerPoint or Word: their formulas are separate
+    # objects set beside the words (big operators with their limits as pieces of their own)
+    PLACED_OBJECTS = "quartz" in ((doc.metadata or {}).get("producer") or "").lower()
     symbols.learn(doc)
     plum = pdfplumber.open(path)
     notes = []
@@ -1565,7 +1569,17 @@ def _icon_glyphs(page):
 def _line_html(L, links, hl_rects):
     parts = []
     big = [s for s in L["spans"] if s["text"].strip() and "origin" in s]
-    main = max(big, key=lambda s: (s["size"], len(s["text"]))) if big else None
+    # (a big operator, ∫ or ∑, is set larger than the formula around it: never the line's main text)
+    ops = [s for s in big if PLACED_OBJECTS and re.fullmatch(r"\s*[∫∑∏∮]\s*", s["text"])]
+    main = max([s for s in big if s not in ops] or big, key=lambda s: (s["size"], len(s["text"]))) if big else None
+    if main is not None and PLACED_OBJECTS:
+        # a formula set larger than the words of its line ("F⃗ = ma⃗ is your friend" on a slide): the words,
+        # far more of them, are the line's main text, not raised pieces of the formula
+        small = [s for s in big if s["size"] <= 0.86 * main["size"]]
+        n_small = sum(len(s["text"].strip()) for s in small)
+        if n_small >= 3 * sum(len(s["text"].strip()) for s in big if s not in small) \
+                and any(re.search(r"[A-Za-z]{4,}", s["text"]) for s in small):
+            main = max(small, key=lambda s: (len(s["text"].strip()), s["size"]))
     inline = sorted(L.get("inline", []), key=lambda t: t[0].x0)
     used = set()
     out = []
@@ -3664,6 +3678,9 @@ def _merge_split_tables(blocks):
     return out
 
 
+PLACED_OBJECTS = False
+
+
 def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(), cuts=()):
     """Join line pieces that share a baseline and are separated by a small gap (e.g. around an inline icon)."""
     def in_table(L):
@@ -3791,6 +3808,58 @@ def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(),
         xkey[id(L)] = max(xkey[id(L)], xkey[id(A)] + 0.01)
         row_x1[id(L)] = max(ax1, L["bbox"].x1)
         row_x1.setdefault(id(A), ax1)
+    # A big operator stored on its own with its limits as tiny lines above and below it (a slide's
+    # "ΔPE = −∫_A^B F⃗⋅ds⃗"): the operator, its lower then upper limit, and the pieces just left and right of it
+    # are one row, in that order
+    for O in [L for L in free if PLACED_OBJECTS and re.fullmatch(r"\s*[∫∑∏∮]\s*", L["text"]) and id(L) not in glued]:
+        ob = O["bbox"]
+        h = ob.height
+        lims = [L for L in free if L is not O and len(_clean(L["text"])) <= 4 and L["bbox"].height <= 0.6 * h
+                and L["bbox"].x0 >= ob.x0 - 0.5 * h and L["bbox"].x1 <= ob.x1 + 0.5 * h
+                and (-0.3 * h <= ob.y0 - L["bbox"].y1 <= 0.3 * h or -0.3 * h <= L["bbox"].y0 - ob.y1 <= 0.3 * h)]
+        lower = [L for L in lims if L["bbox"].y0 > (ob.y0 + ob.y1) / 2]
+        upper = [L for L in lims if L["bbox"].y1 < (ob.y0 + ob.y1) / 2]
+        if len(lower) > 1 or len(upper) > 1 or not lims:
+            continue
+        x1 = max([ob.x1] + [L["bbox"].x1 for L in lims])
+        near = lambda L: L is not O and L not in lims and L["bbox"].y0 < ob.y1 and L["bbox"].y1 > ob.y0 \
+            and ob.y0 - 2 <= (L["bbox"].y0 + L["bbox"].y1) / 2 <= ob.y1 + 2
+        left = [L for L in free if near(L) and ob.x0 - h <= L["bbox"].x1 <= ob.x0 + 1]
+        right = [L for L in free if near(L) and x1 - 1 <= L["bbox"].x0 <= x1 + h]
+        if not left and not right:
+            continue
+        A = max(left, key=lambda L: L["bbox"].x1) if left else None
+        row = mid[id(A)] if A else mid[id(O)]
+        base = xkey[id(A)] if A else xkey[id(O)]
+        seq = [O] + lower + upper + ([min(right, key=lambda L: L["bbox"].x0)] if right else [])
+        for t, L in enumerate(seq, 1):
+            mid[id(L)] = row
+            xkey[id(L)] = base + 0.01 * t
+            glued.add(id(L))
+    # A formula set as one taller object inside a text line (a slide's "F⃗ = ma⃗" opening a bullet, "∫ F⃗⋅ds⃗" in
+    # the middle of one): its middle sits a little above or below the line's, enough to sort it out of the line.
+    # When a line of text ends right before it, on a row inside its height, it takes that line's row, and so
+    # does a line that starts right after it
+    def formula_object(L):
+        t = _clean(L["text"])
+        return bool(t) and not re.search(r"[A-Za-z]{4,}", t) and re.search(r"[\u20d7\u2192∫∑=⋅·±×]", t) is not None
+    by_x = sorted(free, key=lambda L: L["bbox"].x0)
+    for F in [L for L in free if PLACED_OBJECTS and formula_object(L) and id(L) not in glued]:
+        fb = F["bbox"]
+        inside = lambda L: fb.y0 - 1 <= mid[id(L)] <= fb.y1 + 1 and fb.height >= 1.2 * L["bbox"].height
+        size = lambda L: max((s_["size"] for s_ in L["spans"] if s_["text"].strip()), default=body)
+        left = [A for A in by_x if A is not F and inside(A) and fb.x0 - 1.5 * size(A) <= A["bbox"].x1 <= fb.x0 + 2]
+        if not left:
+            continue
+        A = max(left, key=lambda A: A["bbox"].x1)
+        mid[id(F)] = mid[id(A)]
+        xkey[id(F)] = max(xkey[id(F)], xkey[id(A)] + 0.01)
+        right = [B for B in by_x if B is not F and inside(B) and fb.x1 - 2 <= B["bbox"].x0 <= fb.x1 + 1.5 * size(B)]
+        if right:
+            B = min(right, key=lambda B: B["bbox"].x0)
+            mid[id(B)] = mid[id(A)]
+            glued.add(id(B))
+        glued.add(id(F))
     free.sort(key=lambda L: (round(mid[id(L)]), xkey[id(L)]))
     out = []
     for L in free:
@@ -4252,6 +4321,8 @@ def _find_equations(page, lines, body):
     one_col = crossing >= 3 and crossing > in_half      # a two-column page with a wide table or caption is not
     bands = _one_column_bands(lines, nums, body) if one_col else {}
     for N in nums:
+        if OWN_COPY and N["bbox"].x0 < W / 2:
+            continue        # the tool's own copy sets equation numbers at the right: one at the left numbers a row
         if one_col:
             band = bands.get(id(N))
             # the end of a sentence set beside the formula's first line is prose, not part of it

@@ -82,6 +82,8 @@ div.form-field { margin: .25rem 0 .75rem; }
 span.form-field { display: inline-block; margin: .1rem .4rem; vertical-align: middle; }
 td span.form-field { display: block; margin: 0; }
 td .form-field input[type=text], td .form-field textarea { width: 100% !important; }
+/* (a box inside a shrink-to-fit cell or line keeps a usable width: WeasyPrint gave such boxes none) */
+.form-field input[type=text] { min-width: 4em; }
 .form-field input[type=text], .form-field textarea, .form-field select { font: inherit; border: 1px solid #555; padding: .15rem .3rem; max-width: 100%; box-sizing: border-box; }
 ul.notes { list-style: none; padding-left: 0; font-size: .95rem; }
 .imath { white-space: nowrap; }
