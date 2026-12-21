@@ -634,17 +634,21 @@ def _words_lost(latex: str, ocr: str) -> bool:
     return False
 
 
-def read_scan_math(doc, outdir, name, prev) -> dict | None:
+def read_scan_math(doc, outdir, name, prev, adding=False) -> dict | None:
     """Scanned pages: the formulas the layout model found (each a paragraph of its own, extract_scan) are read
     from their pictures by the free formula model, and placed as math with the OCR'd text kept as the original.
     There are no printed characters to prove a reading against, so each one is marked for a person to look at
     on Check Formulas ("scanned"), and plainly wrong readings stay as text (scan_reading_ok). A rebuild reuses the
-    saved readings, with the reviewer's edits and "leave as text" choices."""
+    saved readings, with the reviewer's edits and "leave as text" choices.
+    adding=True (a file of typed and scanned pages): the typed pages' formulas are already placed; these are added
+    to them, and the reading is returned under "_info" for read_mixed_math to save with the typed one."""
     import html as _html
     from . import extract_scan, formula_model, math_reader
     blocks = [b for b in doc.blocks if b.kind == "para" and getattr(b, "scan_formula", None)
               and b.scan_formula in extract_scan.FORMULA_PNG]
-    doc.math, doc.math_unmatched = {}, []
+    if not adding:
+        doc.math, doc.math_unmatched = {}, []
+    first_unmatched = len(doc.math_unmatched)
     info = {"engine": "scan", "scan_readings": dict(prev.get("scan_readings") or {}),
             "edits": prev.get("edits") or {}, "keep_text": prev.get("keep_text") or [], "log": []}
     counts = {"used": 0, "not_matched": 0, "not_converted": 0, "kept_as_text": 0, "held": 0,
@@ -702,7 +706,7 @@ def read_scan_math(doc, outdir, name, prev) -> dict | None:
             counts["not_converted"] += 1
             doc.math_unmatched.append(entry | {"why": "could not be read as LaTeX"})
             continue
-        mid = len(doc.math)
+        mid = max((k for k in doc.math if isinstance(k, int)), default=-1) + 1
         doc.math[mid] = entry | {"block": True, "scanned": True, "mathml": math_reader._compact(c["mathml"]),
                                  "speech": c.get("speech", ""), "orig_html": _html.escape(b.text or ""),
                                  "edited": entry["id"] in edits,
@@ -728,16 +732,69 @@ def read_scan_math(doc, outdir, name, prev) -> dict | None:
         info["log"][-1]["used"] = counts["used"]
     info["counts"] = counts
     info["formulas"] = [{k: f.get(k) for k in ("id", "page", "latex", "read_latex", "speech", "orig_text",
-                                               "mathml", "edited", "check", "display")} for f in doc.math.values()]
-    info["unmatched"] = doc.math_unmatched
+                                               "mathml", "edited", "check", "display")} for f in doc.math.values()
+                        if f.get("scanned")]
+    info["unmatched"] = doc.math_unmatched[first_unmatched:]
     if blocks:
         doc.notes.append(f"Read {counts['used']} of {len(blocks)} formulas on the scanned pages as math, from their "
                          "pictures. A scan has no printed characters to compare them with, so each is listed on "
                          "Check Formulas for a person to look at; the rest stay as the scanned text.")
+    out = {"counts": counts if blocks else None, "error": info.get("error"),
+           "reading": {"this_run": bool(todo)}, "models": info["log"][-1:], "arxiv": {"id": None, "log": []}}
+    if adding:
+        return out | {"_info": info}
     with open(os.path.join(outdir, f"{name}_math.json"), "w") as f:
         json.dump(info, f, indent=1, ensure_ascii=False)
-    return {"counts": counts if blocks else None, "error": info.get("error"),
-            "reading": {"this_run": bool(todo)}, "models": info["log"][-1:], "arxiv": {"id": None, "log": []}}
+    return out
+
+
+def read_mixed_math(src, doc, outdir, name, math_json, started=None, carried_pages=None, carried_near=None):
+    """A file of typed and scanned pages: the typed pages' formulas are read from their printed characters (src is
+    the copy with only the typed pages), then the formulas the layout model found on the scanned pages are read
+    from their pictures, and both are saved in one <name>_math.json (a rebuild reuses each part)."""
+    from . import extract_scan, formula_model, math_reader
+    typed = read_math(src, doc, outdir, name, math_json, False, started=started, carried_pages=carried_pages,
+                      carried_near=carried_near)
+    if not any(b.kind == "para" and getattr(b, "scan_formula", None) in extract_scan.FORMULA_PNG
+               for b in doc.blocks) or not (math_reader.enabled() and formula_model.readers()):
+        return typed
+    prev = json.load(open(math_json)) if math_json and os.path.exists(math_json) else {}
+    if not hasattr(doc, "math"):
+        doc.math, doc.math_unmatched = {}, []
+    scan = read_scan_math(doc, outdir, name, prev, adding=True)
+    sinfo = scan.pop("_info")
+    path = os.path.join(outdir, f"{name}_math.json")
+    info = json.load(open(path)) if os.path.exists(path) else {"fingerprint": "", "engine": "marker", "pages": {},
+                                                               "edits": sinfo["edits"], "keep_text": sinfo["keep_text"],
+                                                               "log": []}
+    info["scan_readings"] = sinfo["scan_readings"]
+    info["log"] = (info.get("log") or []) + sinfo["log"]
+    info["formulas"] = (info.get("formulas") or []) + sinfo["formulas"]
+    info["unmatched"] = (info.get("unmatched") or []) + sinfo["unmatched"]
+    if sinfo.get("error"):
+        info["error"] = info.get("error") or sinfo["error"]
+    sc = sinfo["counts"]
+    if (typed or {}).get("counts"):
+        c = info["counts"]
+        for k in ("used", "not_matched", "not_converted"):
+            c[k] = c.get(k, 0) + sc.get(k, 0)
+        c["kept_as_text"] = c.get("kept_as_text", 0) + sc["kept_as_text"]
+        for k in ("used", "not_matched", "kept_as_text", "unnumbered"):
+            c["display"][k] = c["display"].get(k, 0) + sc["display"].get(k, 0)
+        for r, v in sc["by_reading"].items():
+            got = c.setdefault("by_reading", {}).setdefault(r, {"inline_used": 0, "display_used": 0})
+            got["display_used"] = got.get("display_used", 0) + v["display_used"]
+    else:
+        info["counts"] = sc
+    with open(path, "w") as f:
+        json.dump(info, f, indent=1, ensure_ascii=False)
+    out = dict(typed or {"reading": {"this_run": False}, "models": [], "arxiv": {"id": None, "log": []}})
+    out["counts"] = info["counts"]
+    out["error"] = out.get("error") or scan.get("error")
+    out["models"] = (out.get("models") or []) + scan["models"]
+    out["reading"] = dict(out.get("reading") or {}) | {"this_run": (out.get("reading") or {}).get("this_run")
+                                                        or scan["reading"]["this_run"]}
+    return out
 
 
 def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_pages=None,
@@ -878,9 +935,9 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     if split:
         typed_pages, scan_pages = split
         typed_copy = mixed.only_pages(src, typed_pages, os.path.join(mixed.scratch(outdir), "typed-pages.pdf"))
-        # formulas are read the way most of the pages are: on the scanned pages, or on the typed ones
-        math_scanned = len(scan_pages) >= len(typed_pages)
-        math_src = src if math_scanned else typed_copy
+        # formulas are read on both kinds of pages: the typed pages' from their printed characters (on the copy
+        # with only those pages), then the scanned pages' from their pictures (read_mixed_math)
+        math_scanned, math_src = False, typed_copy
 
     # the math-reading program takes minutes: start it now, alongside everything else
     math_started = start_math_reading(math_src, outdir, math_json, math_scanned)
@@ -966,8 +1023,9 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     # It runs beside extraction; the AI waits for it, because the owner's Mac can't hold the math reader and the
     # picture model in memory at once (pictures sent while it ran failed, 12-17). Then only the display equations
     # math reading couldn't read go to the AI: one read as math is spoken from its own math (owner's choice).
-    math_info = read_math(math_src, doc, outdir, name, math_json, math_scanned, started=math_started,
-                          carried_pages=carried.math_pages(own), carried_near=carried.math_near(own))
+    math_info = (read_mixed_math if split else read_math)(
+        math_src, doc, outdir, name, math_json, **({} if split else {"scanned": math_scanned}),
+        started=math_started, carried_pages=carried.math_pages(own), carried_near=carried.math_near(own))
     lap("formulas")
 
     # ---- alt text

@@ -239,3 +239,59 @@ def test_a_list_number_after_the_full_stop_is_not_part_of_the_formula():
     assert "".join(st.chars[a:b]) == "H"
     st = Stream("<em>f</em>(2)")
     assert _trim(st, 0, len(st.chars)) == (0, len(st.chars))
+
+
+def test_a_quantum_state_keeps_its_closing_bracket():
+    from pdfa11y.math_rules import Stream, _trim
+    def cut(h):
+        st = Stream(h)
+        a, b = _trim(st, 0, len(st.chars))
+        return "".join(st.raw[a:b])
+    assert cut("|<em>ψ</em>⟩") == "|ψ⟩"
+    assert cut("|<em>ψ</em>⟩. (5)") == "|ψ⟩"
+    assert cut("⟨<em>ψ</em>|") == "⟨ψ|"
+    assert cut("<em>x</em>⟩") == "x"                      # no bar opens it: a stray bracket is still dropped
+
+
+def _glyphs(st, places):
+    """One Glyph per character of the stream: (x0, x1, baseline, size)."""
+    from pdfa11y.math_page import Glyph
+    return [Glyph(1, x0, oy - 0.7 * size, x1, oy + 0.2 * size, oy, size, "F", 0, st.raw[i])
+            for i, (x0, x1, oy, size) in enumerate(places)]
+
+
+def test_a_mark_with_no_width_belongs_to_the_letter_the_text_puts_it_on():
+    # a publisher's hat: the PDF gives the place of the pen (a word space left of the letter), not of the ink
+    from pdfa11y.math_rules import Stream, latex
+    st = Stream("= <em>u</em>\u0302<sub>2</sub>")
+    gl = _glyphs(st, [(447, 453, 120, 8), (455.4, 460, 120, 8), (453.1, 453.1, 120, 8), (460, 463, 122, 6)])
+    assert latex(st, 0, len(st.chars), gl) == "=\\hat{u}_{2}"
+
+
+def test_no_accent_is_put_on_a_comma_or_a_relation_sign():
+    # the hat's own letter is not in the text (a glyph with no character): the formula is left unread
+    from pdfa11y.math_rules import Stream, latex
+    st = Stream("<em>U</em>(0) =\u0302 , <em>I</em>")
+    assert latex(st, 0, len(st.chars)) is None
+
+
+def test_a_part_set_one_level_deeper_on_the_page_is_read_that_way():
+    # θ with "ΔT it (m) +" below: "it" is smaller and lower than the lowered part, "+" smaller and raised on it
+    from pdfa11y.math_rules import Stream, latex
+    st = Stream("<em>θ</em><sub>Δ<em>T</em><em>it</em>(<em>m</em>)</sub>+ = 1")
+    gl = _glyphs(st, [(360, 364, 738.6, 7.8), (364, 368, 740.9, 5.5), (368.6, 371.8, 740.9, 5.5),
+                      (371.8, 372.9, 742.1, 4.0), (372.9, 374.8, 742.1, 4.0), (374.8, 376.9, 740.9, 5.5),
+                      (376.9, 381.5, 740.9, 5.5), (381.5, 383.6, 740.9, 5.5), (383.6, 386.7, 738.8, 4.0),
+                      (390, 396, 738.6, 7.8), (399, 403, 738.6, 7.8)])
+    assert latex(st, 0, len(st.chars), gl) == "θ_{ΔT_{it}(m)^{+}}=1"
+    # with no page to ask, the text's levels stand
+    assert latex(st, 0, len(st.chars)) == "θ_{ΔTit(m)}+=1"
+
+
+def test_a_reading_that_starts_with_a_script_on_nothing_is_left_unread():
+    # "∑_{j∈J} α = 1" where the page text has no ∑: the lowered part would hang on nothing
+    from pdfa11y.math_rules import Stream, latex
+    st = Stream("<sub><em>j</em></sub> <em>α</em> = 1")
+    assert latex(st, 0, len(st.chars)) is None
+    st = Stream("<em>α</em><sub><em>j</em></sub> = 1")
+    assert latex(st, 0, len(st.chars)) == "α_{j}=1"
