@@ -48,7 +48,9 @@ class Atom:                       # a printed character of the formula (or a fra
     def yc(self):
         if self.box: return (self.box[1] + self.box[3]) / 2
         return statistics.mean((g.y0 + g.y1) / 2 for g in self.glyphs())
-    def ext(self): return self.box is None and all(ext_font(g.font) for g in self.glyphs())
+    # a big sign (sum, product, integral) is drawn tall from fonts whose glyph origin is anywhere: like the TeX
+    # extension fonts, it is never compared by baseline
+    def ext(self): return self.box is None and (self.ch in BIGOPS or all(ext_font(g.font) for g in self.glyphs()))
     def base(self): return self.box[4] if self.box else statistics.median(g.oy for g in self.glyphs())
     def size(self): return self.box[5] if self.box else max(g.size for g in self.glyphs())
 
