@@ -366,6 +366,16 @@ def _letter_width(X) -> float:
     return (X["x1"] - X["x0"]) / n if n else 0
 
 
+def _title_shape(t: str) -> bool:
+    """Written like a title: every word of four letters or more (but small words such as "from") starts with a
+    capital ("A Letter from the Port Captain"), with no comma and no full stop inside it. (A reference, a
+    masthead's run-together lines, or OCR of a figure's labels is not a title.)"""
+    small = {"from", "with", "into", "onto", "upon", "over", "than", "that", "this", "about", "after", "under",
+             "without", "within", "between", "through", "toward", "towards"}
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z'’-]*", t) if len(w) >= 4 and w not in small]
+    return bool(words) and all(w[0].isupper() for w in words) and "," not in t and ". " not in t.strip()
+
+
 def _set_larger(L, page_lines, body_width=None) -> bool:
     """The line is set in clearly larger type than the running text: a title or a section heading, not a one-off
     running head (those are small). Type size is judged by the width of a letter, since a line's height depends on
@@ -1168,7 +1178,8 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             margin, right = lmargin(L["y0"]), rmargin(L["y0"])
             width = max(right - margin, 1)
-            big = L["h"] > body_h * 1.18 or (len(L["text"]) < 100 and _set_larger(L, p, body_w))
+            big = L["h"] > body_h * 1.18 or (len(L["text"]) < 100 and _title_shape(L["text"])
+                                             and _set_larger(L, p, body_w))
             gap_above = (L["y0"] - prev["y1"]) if prev else 999
             nxt = p[idx + 1] if idx + 1 < len(p) else None
             gap_below = (nxt["y0"] - L["y1"]) if nxt else 999
