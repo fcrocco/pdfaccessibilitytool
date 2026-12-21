@@ -1593,21 +1593,34 @@ def _find_figures(pages, halves):
                         runs.append((start, end)); start, gap = None, 0
             if start is not None:
                 runs.append((start, end))
+            top_px, bot_px = box[1], box[3]                 # the rows of the page that the saved picture shows
             if runs:
                 r0, r1 = max(runs, key=lambda r: r[1] - r[0])
                 dark = dark[r0:r1 + 1]; crop = crop.crop((0, r0, crop.width, r1 + 1))
+                top_px, bot_px = box[1] + r0, box[1] + r1 + 1
             rows, cols = np.where(dark.sum(axis=1) > 2)[0], np.where(dark.sum(axis=0) > 2)[0]
             if len(rows) and len(cols):
                 pad = 6
-                crop = crop.crop((max(0, cols[0] - pad), max(0, rows[0] - pad),
-                                  min(crop.width, cols[-1] + pad), min(crop.height, rows[-1] + pad)))
+                y_a, y_b = max(0, rows[0] - pad), min(crop.height, rows[-1] + pad)
+                crop = crop.crop((max(0, cols[0] - pad), y_a, min(crop.width, cols[-1] + pad), y_b))
+                top_px, bot_px = top_px + y_a, top_px + y_b
             buf = io.BytesIO(); crop.save(buf, "PNG")
+            # a line is one of the picture's labels only if the saved picture shows it; a line above or below the
+            # drawing (an equation printed just above it) stays text (Feynman p10 lost one otherwise)
+            above, below = [], []
             for M in p[k:j]:
+                mid = (M["y0"] + M["y1"]) / 2 * sc
+                if mid < top_px:
+                    above.append(M)
+                    continue
+                if mid > bot_px:
+                    below.append(M)
+                    continue
                 DISPOSITIONS.append({"category": "OCR of a picture's labels (the picture is kept as an image)",
                                      "text": M["text"], "page": M.get("page")})
             fig = {"text": "", "words": [], "conf": [100], "x0": min(xs), "x1": max(xs), "y0": top + 1, "y1": bottom - 1,
                    "h": L["h"], "page": L["page"], "half": L["half"], "W": L["W"], "H": L["H"], "figure": buf.getvalue()}
-            p[k:j] = [fig]
+            p[k:j] = above + [fig] + below
             n += 1
     return n
 
