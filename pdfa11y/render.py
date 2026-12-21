@@ -10,6 +10,23 @@ from .model import Block, Document
 ROW_HEADER_MAX = 120     # LMS checkers flag table header cells longer than this
 
 
+
+def _nested(items: list, levels: list, tag: str) -> str:
+    """List items ("<li>...</li>") with their levels as nested lists: a sub-item's list sits inside the item
+    above it, as a screen reader announces it ("list of 3 items, nesting level 2")."""
+    out, depth = [], 0
+    for it, lv in zip(items, levels):
+        lv = min(lv, depth + 1) if out else 0
+        if lv > depth:
+            out[-1] = out[-1][:-len("</li>")]           # the sub-list goes inside the item above
+            out.append(f"<{tag}>" * (lv - depth))
+        elif lv < depth:
+            out.append(f"</{tag}></li>" * (depth - lv))
+        depth = lv
+        out.append(it)
+    out.append(f"</{tag}></li>" * depth)
+    return "".join(out)
+
 def _plain(h):
     return html.unescape(re.sub(r"<[^>]+>", "", h or "")).strip()
 
@@ -352,7 +369,11 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
                 out.append("<p>" + " ".join(html.escape(it) if doc.source_kind == "scanned" else inline(it)
                                             for it in b.items) + "</p>")
                 continue
-            out.append(f"<{tag}{cls}{st_attr}>" + "".join(items) + f"</{tag}>")
+            levels = getattr(b, "levels", None)
+            if levels and len(levels) == len(items) and not refs:
+                out.append(f"<{tag}{cls}{st_attr}>" + _nested(items, levels, tag) + f"</{tag}>")
+            else:
+                out.append(f"<{tag}{cls}{st_attr}>" + "".join(items) + f"</{tag}>")
         elif k == "dl":
             parts = []
             for term, vals in b.items:

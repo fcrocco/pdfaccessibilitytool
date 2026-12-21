@@ -22,6 +22,8 @@ from . import symbols
 from .symbols import PUA_BULLETS, fix_text, span_text_with_spaces
 
 BULLETS = "•▪●◦–‣⁃■o-"
+# bullets that are never part of a word: a line may start with one with no space after it ("•Gravity")
+TIGHT_BULLET = re.compile(r"^\s*([•▪●■])(?=[^\s•▪●■])")
 ICON_FONTS = re.compile(r"emoji|wingding|webding|symbol(?!mt)|zapf", re.I)
 
 
@@ -1307,11 +1309,15 @@ def build_document(path: str, source_name: str) -> Document:
             bullet_only = re.fullmatch(rf"\s*[{re.escape(BULLETS)}]\s*", L["text"]) is not None \
                 and not (L["text"].strip() == "o" and first_sp is not None and "italic" in first_sp["font"].lower())
             if bullet_only:
-                pending_bullet = True
+                pending_bullet = L["bbox"].x0         # (where the bullet is printed: its indent sets its level)
                 prev_line = L
                 continue
-            if pending_bullet:
+            bullet_x = L["bbox"].x0
+            if not bullet and TIGHT_BULLET.match(L["text"]):
                 bullet = True
+            if pending_bullet is not False:
+                bullet = True
+                bullet_x = pending_bullet
                 pending_bullet = False
             if (not same_block and para is not None and para.kind == "listitem" and prev_line is not None
                     and gap < size * 0.8 and 0 < L["bbox"].x0 - para.first_x < 5 * size):
@@ -1360,8 +1366,11 @@ def build_document(path: str, source_name: str) -> Document:
                 flush()
                 if bullet:
                     t = re.sub(rf"^\s*[{re.escape(BULLETS)}]\s+", "", lt)
+                    if TIGHT_BULLET.match(t):
+                        t = TIGHT_BULLET.sub("", t)
                     h = re.sub(rf"^\s*(?:<[^>]+>)*\s*[{re.escape(BULLETS)}]\s*(?:</[^>]+>)*\s*", "", lhtml)
                     para = Block("listitem", text=t, html=h, page=pno + 1, ordered=bool(re.match(r"^\s*\d", L["text"])))
+                    para.bullet_x, para.bullet_size = bullet_x, size
                 else:
                     para = Block("para", text=lt, html=lhtml, page=pno + 1)
                     if page_specs:
@@ -2236,12 +2245,16 @@ _MAP_LABEL = re.compile(r"(?:[A-Z]+ )*(?:OCEAN|SEA|GULF|BAY|RIVER|LAKE|MOUNTAINS
 def _never_heading(t: str) -> bool:
     """Text that is never a heading, whatever its type: a line that carries on a sentence (starts in lower
     case or with a comma), a list item ("•Hohokam"), a line of a quotation (opens or closes with quote marks),
-    a piece of an equation (opens with "=", "+", or "∫"), or a scrap of a word set letter by letter or along a curve ("NIT", "A,AN", ", AFR")."""
+    a piece of an equation (opens with "=", "+", or "∫") or an equation, or a scrap of a word set letter by letter or along a curve ("NIT", "A,AN", ", AFR")."""
     t = t.strip()
     if not t or t[0].islower() or t[0] in ",;:.)]}•▪◦‣–-" or t[0] in "“\"‘'" or t.endswith(("”", "\"", ".’", "’”")):
         return True
     # a piece of an equation ("= đq", "+ ∫", "∫"): opens with a sign of relation or operation
     if t[0] in "=+−×÷±∓<>≤≥≈≠∫∬∮∑∏∂√":
+        return True
+    # an equation set large on a slide ("F⃗ = ma⃗", "ΔU = ΔPE = ...", "F⃗⋅ds⃗"): a vector arrow or a dot of a
+    # product, or "=" beside math signs
+    if "\u20d7" in t or "\u22c5" in t or ("=" in t and any(c in "Δ∫−∑√⋅" for c in t)):
         return True
     words = t.split()
     # letters spread out or set along a curve, read in pieces ("U T U T NI", "TL IG O O")
@@ -2317,7 +2330,8 @@ def _line_of_paragraph(b, others) -> bool:
         if -2 <= q.y0 - r.y1 < 0.6 * h and abs(q.x0 - r.x0) < 4 and o.text.strip()[:1].islower() \
                 and not r.y1 - r.y0 > 2 * h:
             return True
-        if -2 <= r.y0 - q.y1 < 0.6 * h and o.text.strip().startswith(("•", "\u2022")) and len(b.text.split()) <= 3:
+        if -2 <= r.y0 - q.y1 < 0.6 * h and (o.kind == "listitem" or o.text.strip().startswith(("•", "\u2022"))) \
+                and len(b.text.split()) <= 3:
             return True
     return False
 
@@ -2450,15 +2464,46 @@ def _classify_headings(blocks, body, mastheads=()):
 
 
 def _group_lists(blocks):
+    """Runs of list items become lists. An item whose bullet is printed further right than the item before it
+    is a sub-item of that item (levels, one per item: 0 for the list's own items)."""
     out = []
     for b in blocks:
         if b.kind == "listitem":
+            bx, sz = getattr(b, "bullet_x", None), getattr(b, "bullet_size", 0) or 10
             if out and out[-1].kind == "list" and out[-1].page in (b.page, b.page - 1) and out[-1].ordered == b.ordered:
-                out[-1].items.append(b.html or html.escape(b.text))
+                lst = out[-1]
+                stack = lst._indents
+                if bx is None or not stack or lst._lastpage != b.page or b.ordered:
+                    # (numbered lists stay flat: their printed numbers are kept as printed)
+                    lst._indents = [bx] if bx is not None else []
+                    level = 0
+                elif stack[-1] + 0.8 * sz < bx < stack[-1] + 4 * sz and len(stack) < 3 \
+                        and getattr(b, "y", 0) > lst._lasty:
+                    stack.append(bx)                     # a little further in than the item above: its sub-item
+                    # (far further in is another column, not a sub-item)
+                    level = len(stack) - 1
+                else:
+                    while len(stack) > 1 and bx < stack[-1] - 0.8 * sz:
+                        stack.pop()                      # back out to the level its bullet lines up with
+                    if abs(bx - stack[-1]) > 0.8 * sz:
+                        lst._indents = stack = [bx]      # neither: another column, the list's own level
+                    level = len(stack) - 1
+                lst._lastpage, lst._lasty = b.page, getattr(b, "y", 0)
+                lst.items.append(b.html or html.escape(b.text))
+                lst.levels.append(level)
             else:
-                out.append(Block("list", items=[b.html or html.escape(b.text)], ordered=b.ordered, page=b.page))
+                lst = Block("list", items=[b.html or html.escape(b.text)], ordered=b.ordered, page=b.page)
+                lst.levels = [0]
+                lst._indents = [bx] if bx is not None else []
+                lst._lastpage, lst._lasty = b.page, getattr(b, "y", 0)
+                out.append(lst)
         else:
             out.append(b)
+    for b in out:
+        if b.kind == "list" and hasattr(b, "_indents"):
+            del b._indents, b._lastpage, b._lasty
+            if not any(b.levels):
+                del b.levels
     return out
 
 
