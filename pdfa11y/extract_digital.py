@@ -1988,6 +1988,12 @@ def _aligned_tables(lines, body, hrules=()):
             if not (-body * 1.6 <= top - r["rect"].y1 < body * 1.6):
                 break
             c0 = r["cells"]
+            # (a line set larger than the text is the section heading above the table, "5 Station Readings")
+            # (one or two pieces, a number and a title, starting left of the table; a scan's column heads can
+            # read large too)
+            if len(c0) <= 2 and c0[0][0] < cols[0][0] - 3 and max((s_["size"] for L in r["lines"] for s_ in L["spans"] if s_["text"].strip()),
+                                    default=0) > body * 1.15:
+                break
             # (a one-piece line that starts left of the table's first column is its caption, set flush left)
             if (len(c0) == 1 and (c0[0][2] - c0[0][0]) > 0.5 * rect.width) or re.match(r"^\s*table\s+\d+", c0[0][1], re.I) \
                     or (prose(r) and not all(sum(1 for a, b in cols if _ov(c[0], c[2], a, b) > 0) == 1 for c in c0)) \

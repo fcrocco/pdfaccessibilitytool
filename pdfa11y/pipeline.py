@@ -901,6 +901,15 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     alts = alt_text.resolve(images, alt_json, contexts, kinds, provider=provider, ai_log=ai_log, reuse=reuse,
                             icon_text=icon_text, doc_codes=doc_codes,
                             pages={b.img_id: b.page for b in doc.blocks if b.kind == "figure" and getattr(b, "img_id", None)})
+    for b in doc.blocks:
+        e = getattr(b, "carried_eq", None) if b.kind == "equation" else None
+        a = alts.get(b.img_id) if e else None
+        if a is not None and e.get("speech") and not a.get("alt"):
+            # an equation put back from the tool's own copy: the spoken text it had there (approval carries over)
+            alts[b.img_id] = {"alt": e["speech"], "decorative": False, "source": "carried",
+                              "needs_review": not e.get("approved")}
+            if e.get("approved"):
+                alts[b.img_id]["approved"] = True
     if on:
         alt_cache_put(fp, reuse)
     with open(os.path.join(outdir, f"{name}_ai_log.json"), "w") as f:

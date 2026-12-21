@@ -793,16 +793,22 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         e = k
         while e < len(kept) and alone.fullmatch(kept[e]):
             e += 1
-        nums = [int(alone.fullmatch(kept[x]).group(1)) for x in range(k, e)]
-        if len(nums) >= 2 and nums == list(range(nums[0], nums[0] + len(nums))):
-            for j in range(len(li_nums) - len(nums) + 1):
-                if li_nums[j:j + len(nums)] == nums:
-                    del li_nums[j:j + len(nums)]
-                    del li_keys[j:j + len(nums)]
-                    for x in range(k, e):
-                        kept[x] = ""
-                    cats["list number → <ol> numbering"] += len(nums)
-                    break
+        # (two lists one after the other read as one run, "1. 2. 1. 2.": each counting-up part on its own)
+        while k < e:
+            s_ = k + 1
+            while s_ < e and int(alone.fullmatch(kept[s_]).group(1)) == int(alone.fullmatch(kept[s_ - 1]).group(1)) + 1:
+                s_ += 1
+            nums = [int(alone.fullmatch(kept[x]).group(1)) for x in range(k, s_)]
+            if len(nums) >= 2:
+                for j in range(len(li_nums) - len(nums) + 1):
+                    if li_nums[j:j + len(nums)] == nums:
+                        del li_nums[j:j + len(nums)]
+                        del li_keys[j:j + len(nums)]
+                        for x in range(k, s_):
+                            kept[x] = ""
+                        cats["list number → <ol> numbering"] += len(nums)
+                        break
+            k = s_
         k = max(e, k + 1)
     for k, t in enumerate(kept):
         m = re.match(r"^\s*\d{1,2}[.)](?:\s+|(?=[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]))", t) \
@@ -821,6 +827,12 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         # (the item that carries the same number first: two lists can start alike, "2. 艾美是中国人")
         # (a short start, "3. 艾美" in a table, may only take an item with its own number)
         hit = next((j for j in cands if li_nums[j] == num), cands[0] if cands and len(lk) >= 12 else None)
+        if hit is None and m and not t[m.end():].strip():
+            # the number set alone after its item's words (the tool's own copy: the browser-drawn number is read
+            # after the page's text): an item with that number whose words start one of the lines just before
+            near = {key(kept[x]) for x in range(max(0, k - 40), k) if len(key(kept[x])) >= 6}
+            hit = next((j for j, x in enumerate(li_keys) if li_nums[j] == num and len(x) >= 6
+                        and any(x.startswith(y) or y.startswith(x) for y in near)), None)
         if hit is not None:
             li_keys.pop(hit)
             li_nums.pop(hit)

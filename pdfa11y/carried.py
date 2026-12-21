@@ -68,6 +68,14 @@ def build(doc, alts: dict, images: dict, notice: bool) -> dict:
                 e["hash"] = f"{h:016x}"
             if isinstance(bm, dict) and bm.get("latex"):
                 e["latex"] = bm["latex"]
+            # what a screen reader said for it when it was not read as math (its spoken text), and whether a
+            # person approved that
+            a = (alts or {}).get(b.img_id) or {}
+            speech = a.get("alt") or b.text or ""
+            if speech and not e.get("latex"):
+                e["speech"] = speech
+                if a.get("approved") or a.get("source") in ("reviewer", "carried") and not a.get("needs_review"):
+                    e["approved"] = True
             formulas.append(e)
             continue
         if isinstance(bm, dict) and bm.get("latex"):
@@ -196,7 +204,8 @@ def _equation_rect(page, num: str, near_y=None):
 
 
 def restore_equations(doc, reading: dict | None, path: str) -> int:
-    """In a reading of the tool's own copy: each paragraph that is only a display equation's number, "(18)",
+    """In a reading of the tool’s own copy: each paragraph that is a display equation’s number, "(18)" (alone, or
+    followed by the words after the equation, "(18) where ..."),
     where the copy had that numbered equation, becomes that equation again, with its picture cut from the copy
     (the carried reading's LaTeX is placed by the math step). Returns how many."""
     import pymupdf
@@ -205,14 +214,23 @@ def restore_equations(doc, reading: dict | None, path: str) -> int:
     eqs = [f for f in (reading or {}).get("formulas") or [] if f.get("display") and f.get("num")]
     if not eqs:
         return 0
-    k, n = 0, 0
+    k, n, out = 0, 0, {}
     with pymupdf.open(path) as pdf:
         for i, b in enumerate(doc.blocks):
             if b.kind != "para" or k >= len(eqs) or not b.page:
                 continue
-            m = EQ_NUM.fullmatch((b.text or "").strip())
+            text = (b.text or "").strip()
+            m = EQ_NUM.fullmatch(text)
+            rest = None
             if not m:
-                continue
+                # the number read together with the words after the equation, "(13) where E_t denotes ..."
+                m = EQ_NUM.match(text)
+                if not m or not text[m.end():m.end() + 1].isspace():
+                    continue
+                h = re.match(r"(\s*(?:<[^>]+>\s*)*)\(\s*" + re.escape(m.group(1)) + r"\s*\)\s+", b.html or "")
+                if not h:
+                    continue
+                rest = (text[m.end():].strip(), h.group(1) + (b.html or "")[h.end():])
             j = next((j for j in range(k, len(eqs)) if eqs[j]["num"] == m.group(1)), None)
             if j is None:
                 continue
@@ -226,8 +244,15 @@ def restore_equations(doc, reading: dict | None, path: str) -> int:
             nb.preview_png = _light_png(page, rect, ())
             nb.y = getattr(b, "y", rect.y0)
             nb.carried = True
-            doc.blocks[i] = nb
+            nb.carried_eq = eqs[j]
+            if rest is None:
+                out[i] = [nb]
+            else:
+                b.text, b.html = rest
+                out[i] = [nb, b]
             n += 1
+    if out:
+        doc.blocks[:] = [x for i, b in enumerate(doc.blocks) for x in out.get(i, [b])]
     return n
 
 
