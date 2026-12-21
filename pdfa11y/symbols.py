@@ -125,6 +125,9 @@ GLYPH_STEMS = {
     "nequal": "\u2260", "nabla": "\u2207", "vector": "\u20d7", "vec": "\u20d7",
     "dotacc": "\u0307", "ddotacc": "\u0308", "negationslash": "\u0338", "latticetop": "\u22a4",
     "epsilon1": "\u03b5", "prime": "\u2032",
+    # capital Greek under a numbered name (MathTime's slanted "Delta1", "Sigma1")
+    "Gamma": "\u0393", "Delta": "\u0394", "Theta": "\u0398", "Lambda": "\u039b", "Xi": "\u039e", "Pi": "\u03a0",
+    "Sigma": "\u03a3", "Upsilon": "\u03a5", "Phi": "\u03a6", "Psi": "\u03a8", "Omega": "\u03a9",
 }
 _GLYPH_SUFFIX = re.compile(r"(?:[.]?(?:bigg|Bigg|big|Big|BBig|bbig)x?\d?|display|text|[.]disp|[.]dsp|[.]alt|[.]var"
                            r"|[.]s\d|[.]size\d|[.]sup|[.]tex|[.]x|[.]\d|\d)+$")
@@ -283,6 +286,29 @@ def _learn_names(pdf) -> None:
             NAMED[base] = m
 
 
+def name_unknowns(page, d: dict) -> dict:
+    """A page's text (page.get_text("rawdict")) with the characters the PDF gives none for (U+FFFD) named from
+    their glyphs, where the font's glyph names tell (NAMED): a slanted Δ a publisher's font has no character
+    for. The page is read a second time, for the glyphs' slots, only when it has such a character."""
+    want = [(sp["font"], c) for b in d.get("blocks", []) for l in b.get("lines", []) for sp in l["spans"]
+            if font_named(sp["font"]) for c in sp.get("chars", []) if c["c"] == "\ufffd"]
+    if not want:
+        return d
+    import pymupdf
+    at = {}
+    for b in page.get_text("rawdict", flags=pymupdf.TEXT_CID_FOR_UNKNOWN_UNICODE)["blocks"]:
+        for l in b.get("lines", []):
+            for sp in l["spans"]:
+                if font_named(sp["font"]):
+                    for c in sp["chars"]:
+                        at[(round(c["bbox"][0], 1), round(c["origin"][1], 1), sp["font"])] = c["c"]
+    for font, c in want:
+        sign = named_sign(font, at.get((round(c["bbox"][0], 1), round(c["origin"][1], 1), font), ""))
+        if sign:
+            c["c"] = sign
+    return d
+
+
 TXEX_ALL = dict(OMX_ALL, **{"\u00cd": "\u2211"})
 # TX/PX symbol fonts set an arrow, a dot, or two dots over the next letter with these slots (\vec, \dot, \ddot);
 # as combining marks they join that letter (extract_digital._accents_onto_letters)
@@ -342,8 +368,13 @@ PUA_DELIMS = {
 LIGATURES = {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st"}
 
 
+# TeX symbol fonts (Computer Modern, Latin Modern): they hold no digits, and their slot "7" is the short bar that
+# starts \mapsto
+MAPSTO_FONT = re.compile(r"CMSY|CMBSY|LMMathSymbols|lmsy", re.I)
+
+
 def fix_text(font: str, text: str) -> str:
-    if "CMSY" in font and "7\u2192" in text:
+    if "7\u2192" in text and MAPSTO_FONT.search(font):
         text = text.replace("7\u2192", "\u21a6")      # TeX's \mapsto: a short bar (stored as "7") before an arrow
     m = font_map(font)
     if m:

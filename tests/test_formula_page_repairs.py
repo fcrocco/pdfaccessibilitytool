@@ -181,3 +181,61 @@ def test_a_hat_before_a_math_letter_is_no_lost_space():
     from pdfa11y.verify import _space_lost
     assert not _space_lost(["ˆ𝑋𝑡and"], ["ˆ𝑋𝑡", "and"])
     assert _space_lost(["Correspondingauthors"], ["Corresponding", "authors"])
+
+
+def test_maps_to_arrow_in_latin_modern_and_computer_modern():
+    # TeX draws \mapsto from a short bar (stored as "7") and an arrow
+    assert symbols.fix_text("ABCDEF+LMMathSymbols10-Regular", "x 7→ y") == "x ↦ y"
+    assert symbols.fix_text("CMSY10", "7→") == "↦"
+    assert symbols.fix_text("Times-Roman", "7→") == "7→"                   # a real seven before an arrow
+
+
+def test_capital_greek_glyph_names_with_a_digit():
+    # MathTime's slanted capitals are named "Delta1", "Sigma1"
+    assert symbols.glyph_char("Delta1") == "Δ"
+    assert symbols.glyph_char("Sigma1") == "Σ"
+
+
+class _SlotPage:
+    def __init__(self, slots):
+        self.slots, self.reads = slots, 0
+
+    def get_text(self, kind, flags=None):
+        self.reads += 1
+        return {"blocks": [{"lines": [{"spans": [{"font": "MTMI", "chars": [
+            {"c": s, "bbox": (10 + 5 * i, 0, 15 + 5 * i, 10), "origin": (10 + 5 * i, 8)}
+            for i, s in enumerate(self.slots)]}]}]}]}
+
+
+def _raw(chars, font="MTMI"):
+    return {"blocks": [{"lines": [{"spans": [{"font": font, "chars": [
+        {"c": c, "bbox": (10 + 5 * i, 0, 15 + 5 * i, 10), "origin": (10 + 5 * i, 8)} for i, c in enumerate(chars)]}]}]}]}
+
+
+def test_a_character_the_pdf_does_not_give_is_named_from_its_glyph(monkeypatch):
+    _named(monkeypatch, [("MTMI", {161: "Delta1"})])
+    page = _SlotPage("\u00a1y")
+    d = symbols.name_unknowns(page, _raw("\ufffdy"))
+    assert [c["c"] for c in d["blocks"][0]["lines"][0]["spans"][0]["chars"]] == ["Δ", "y"]
+    # a page with no such character is not read a second time
+    page = _SlotPage("xy")
+    symbols.name_unknowns(page, _raw("xy"))
+    assert page.reads == 0
+    # a font whose glyph names say nothing keeps the unknown character
+    d = symbols.name_unknowns(_SlotPage("\u00a1"), _raw("\ufffd", font="Other"))
+    assert d["blocks"][0]["lines"][0]["spans"][0]["chars"][0]["c"] == "\ufffd"
+
+
+def test_a_vector_arrow_after_its_letter_is_written_as_vec():
+    from pdfa11y.math_rules import Stream, latex
+    st = Stream("<em>J</em>\u20d7<sub><em>s</em></sub> = <em>F</em><em>J</em>\u20d7<sub><em>k</em></sub>")
+    assert latex(st, 0, len(st.chars)) == "\\vec{J}_{s}=F\\vec{J}_{k}"
+
+
+def test_a_list_number_after_the_full_stop_is_not_part_of_the_formula():
+    from pdfa11y.math_rules import Stream, _trim
+    st = Stream("<em>H</em>. (2)")
+    a, b = _trim(st, 0, len(st.chars))
+    assert "".join(st.chars[a:b]) == "H"
+    st = Stream("<em>f</em>(2)")
+    assert _trim(st, 0, len(st.chars)) == (0, len(st.chars))

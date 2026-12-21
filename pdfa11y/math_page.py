@@ -19,7 +19,7 @@ except ImportError:                                   # pragma: no cover
     from difflib import SequenceMatcher
 
 from .math_reader import Stream, fold
-from .symbols import fix_text, font_named, named_sign
+from .symbols import MAPSTO_FONT, fix_text, font_named, named_sign
 
 
 @dataclass
@@ -92,7 +92,7 @@ def page_glyphs(page, number: int) -> list[Glyph]:
                         continue
                     x0, y0, x1, y1 = c["bbox"]
                     nxt = sp["chars"][k + 1] if k + 1 < len(sp["chars"]) else None
-                    if "CMSY" in sp["font"] and nxt and nxt["c"] == "\u2192" and \
+                    if MAPSTO_FONT.search(sp["font"]) and nxt and nxt["c"] == "\u2192" and \
                             (ch == "7" or (ch == "\ufffd" and x1 - x0 < 0.5)):
                         ch, skip, x1 = "\u21a6", True, nxt["bbox"][2]
                     elif ch == "\ufffd" and not ext_font(font) and font_named(font):
@@ -118,7 +118,9 @@ def page_glyphs(page, number: int) -> list[Glyph]:
         for i in slots:
             g = out[i]
             sign = named_sign(g.font, at.get((round(g.x0, 1), round(g.oy, 1), g.font), ""))
-            if sign and sign in WIDE_ACCENTS:
+            if sign and sign.isalnum():
+                g.ch = sign                       # a letter, like any other of its font
+            elif sign and sign in WIDE_ACCENTS:
                 # a wide hat or tilde can span several characters: it is the text's accent only where its place
                 # shows it sits over one character alone (PageMap.glyphs)
                 g.ch, g.font = sign, g.font + WIDE_MARK

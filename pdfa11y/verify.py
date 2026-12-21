@@ -254,7 +254,7 @@ def fidelity(source_pdf: str, html_text: str, drop_lines: set | None = None) -> 
     for page in doc:
         H = page.rect.height
         lines, seen = [], set()
-        for b in page.get_text("rawdict")["blocks"]:
+        for b in symbols.name_unknowns(page, page.get_text("rawdict"))["blocks"]:
             for l in b.get("lines", []):
                 t = " ".join(fix_text(s["font"], span_text_with_spaces(s)) for s in l["spans"])
                 y0, y1 = l["bbox"][1], l["bbox"][3]
@@ -423,7 +423,7 @@ def original_pdf_lines(path: str) -> list:
     for pno, page in enumerate(pdf, 1):
         H, W = page.rect.height, page.rect.width
         lines = []
-        for b in page.get_text("rawdict")["blocks"]:
+        for b in symbols.name_unknowns(page, page.get_text("rawdict"))["blocks"]:
             for l in b.get("lines", []):
                 # (an accent set before the letter it sits over is read with that letter, as the tool reads it)
                 from .extract_digital import _accents_onto_letters

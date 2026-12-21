@@ -98,3 +98,27 @@ def test_a_footnote_below_an_equation_is_not_part_of_it():
             _line(15, 173, 112, 315, 127, "i for zit = n1t, ˜Vt, ¯nt, πt, h0t, n♯")]
     bands = ed._one_column_bands(_prose() + eq + [num] + note, [num], 10)
     assert sorted(L["seq"] for L in bands[id(num)]) == [10, 11]
+
+
+def _two_equations(last_row_start):
+    # "U(X) = 1/ρ + U_reg(X), (3.33)" and under it a two-row equation numbered on its last row, whose tall
+    # first row (a sum with limits) lies nearer the number above
+    upper = [_line(10, 118, 384, 230, 403, "U(X) = 1 ρ + Ureg(X),")]
+    n1 = _line(11, 513, 391, 541, 402, "(3.33)")
+    first = [_line(20, 106, 405, 219, 434, "Ureg(x, z) = −erf(√πρ)"), _line(21, 223, 421, 231, 432, "+"),
+             _line(22, 243, 418, 259, 429, "∑")]
+    limits = [_line(23, 234, 437, 268, 445, "p∈△"), _line(24, 271, 405, 366, 424, "erfc(√π|X −(p, 0)|)")]
+    last = [_line(30, 165, 454, 174, 465, last_row_start), _line(31, 217, 454, 326, 467, "cos(2πk · x) K(z) −2,")]
+    n2 = _line(32, 513, 454, 541, 465, "(3.34)")
+    bands = ed._one_column_bands(_prose(top=300) + upper + [n1] + first + limits + last + [n2], [n1, n2], 10)
+    return [sorted(L["seq"] for L in bands[id(n)]) for n in (n1, n2)]
+
+
+def test_an_unnumbered_first_row_goes_to_the_number_below():
+    assert _two_equations("+") == [[10], [20, 21, 22, 23, 24, 30, 31]]
+
+
+def test_a_row_above_a_whole_equation_is_not_taken_for_its_first_row():
+    # the lower number's line is an equation of its own ("N = χ H"): nothing above it moves
+    upper, lower = _two_equations("N =")
+    assert 20 in upper and 20 not in lower
