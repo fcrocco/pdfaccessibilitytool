@@ -1178,9 +1178,11 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             margin, right = lmargin(L["y0"]), rmargin(L["y0"])
             width = max(right - margin, 1)
-            big = L["h"] > body_h * 1.18 or (len(L["text"]) < 100 and _title_shape(L["text"])
-                                             and _set_larger(L, p, body_w))
             gap_above = (L["y0"] - prev["y1"]) if prev else 999
+            # wider letters alone make a heading only for a line set apart from the text above it
+            # (OCR letter widths wander inside running text, and a paragraph must not split there)
+            big = L["h"] > body_h * 1.18 or (len(L["text"]) < 100 and _title_shape(L["text"])
+                                             and gap_above > line_gap * 1.3 and _set_larger(L, p, body_w))
             nxt = p[idx + 1] if idx + 1 < len(p) else None
             gap_below = (nxt["y0"] - L["y1"]) if nxt else 999
             short = (L["x1"] - L["x0"]) < 0.75 * width
@@ -1335,7 +1337,7 @@ def build_document(path: str, source_name: str) -> Document:
 
     hh = [b for b in blocks if b.kind == "heading"]
     title = hh[0].text if hh else source_name
-    # main section = the level-2 heading followed by the most text; title it "Section — Book"
+    # main section = the level-2 heading followed by the most text (at least half of it); title it "Section — Book"
     vols, cur = {}, None
     for b in blocks:
         if b.kind == "heading" and b.level <= 2:
@@ -1350,7 +1352,10 @@ def build_document(path: str, source_name: str) -> Document:
         title = h1[0].text                               # the H1 heads the main text (an essay or chapter)
     elif l2:
         main = max(l2, key=lambda b: vols.get(id(b), 0))
-        title = f"{main.text} — {hh[0].text}" if hh[0].level == 1 and hh[0] is not main else main.text
+        if h1 and vols.get(id(main), 0) * 2 < sum(vols.values()):
+            title = h1[0].text                           # several sections, none the main text: a report
+        else:
+            title = f"{main.text} — {hh[0].text}" if hh[0].level == 1 and hh[0] is not main else main.text
     doc = Document(title=title, lang=getattr(ocr_document, "lang", "en") or "en", blocks=blocks, source_name=source_name, source_kind="scanned", notes=notes)
     doc.low_conf_words = low_conf
     doc.raw_lines = raw_lines
