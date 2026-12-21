@@ -127,3 +127,13 @@ def test_a_table_rule_under_a_letter_is_not_a_missing_bar():
     page = [g("n", 100, 200)]
     assert rules("<mi>n</mi>", page, [(40, 201.5, 290, 202)], display=False) == set()       # a rule across the table
     assert "bars+" in rules("<mi>n</mi>", page, [(99, 201.5, 107, 202)], display=False)     # a bar under the letter
+
+
+def test_a_sum_sign_drawn_above_the_baseline_is_not_another_line():
+    # a publisher's symbol font: the sum sign's origin sits most of a line above the text baseline
+    page = [g("a", 100, 200), g("=", 107, 200), g("∑", 116, 192, font="AdvP4C4E46"),
+            g("i", 116, 209, 6), g("d", 126, 200)]
+    below = "<mi>a</mi><mo>=</mo><munder><mo>∑</mo><mi>i</mi></munder><mi>d</mi>"
+    above = "<mi>a</mi><mo>=</mo><mover><mo>∑</mo><mi>i</mi></mover><mi>d</mi>"
+    assert rules(below, page) == set()
+    assert rules(above, page)
