@@ -361,6 +361,26 @@ def orient(img):
     return best[2], best[1]
 
 
+def _letter_width(X) -> float:
+    n = len(X["text"].replace(" ", ""))
+    return (X["x1"] - X["x0"]) / n if n else 0
+
+
+def _set_larger(L, page_lines, body_width=None) -> bool:
+    """The line is set in clearly larger type than the running text: a title or a section heading, not a one-off
+    running head (those are small). Type size is judged by the width of a letter, since a line's height depends on
+    which letters it has (OCR boxes); capitals are wider than small letters, so a line in capitals must be wider
+    still. body_width: the running text's letter width (else the page's own long lines)."""
+    if body_width is None:
+        body = [_letter_width(X) for X in page_lines if len(X["text"]) > 30 and X is not L]
+        body_width = st.median(body) if body else 0
+    w = _letter_width(L)
+    if not body_width or not w:
+        return False
+    caps = L["text"].upper() == L["text"]
+    return w > (1.6 if caps else 1.25) * body_width
+
+
 def ocr_document(path: str, workers: int = 4):
     doc = pymupdf.open(path)
     jobs = []
@@ -1071,7 +1091,8 @@ def build_document(path: str, source_name: str) -> Document:
         if L is p[0] and len(p) > 3 and not re.match(r"(chapter|part|section)\b", L["text"], re.I):
             gap_below = p[1]["y0"] - L["y1"]
             gap_next = p[2]["y0"] - p[1]["y1"]
-            if len(L["text"]) < 60 and gap_below > 1.8 * max(gap_next, 1) and L["h"] < 1.15 * p[1]["h"]:
+            if len(L["text"]) < 60 and gap_below > 1.8 * max(gap_next, 1) and L["h"] < 1.15 * p[1]["h"] \
+                    and not _set_larger(L, p):
                 return True
         return False
 
@@ -1120,6 +1141,10 @@ def build_document(path: str, source_name: str) -> Document:
 
     # --- group lines into paragraphs / heading candidates
     paras = []      # dicts: text, lines, kind, size, page
+    # the running text's letter width: a short line in clearly wider letters is set in larger type (a heading),
+    # even when its OCR box isn't taller (a bold title in capitals and small letters has no descenders)
+    _bw = [_letter_width(X) for p in clean for X in p if len(X["text"]) > 30 and X.get("figure") is None]
+    body_w = st.median(_bw) if _bw else 0
     for p in clean:
         lmargin = _fit_edge(p, "x0", body_h)
         rmargin = _fit_edge(p, "x1", body_h)
@@ -1143,7 +1168,7 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             margin, right = lmargin(L["y0"]), rmargin(L["y0"])
             width = max(right - margin, 1)
-            big = L["h"] > body_h * 1.18
+            big = L["h"] > body_h * 1.18 or (len(L["text"]) < 100 and _set_larger(L, p, body_w))
             gap_above = (L["y0"] - prev["y1"]) if prev else 999
             nxt = p[idx + 1] if idx + 1 < len(p) else None
             gap_below = (nxt["y0"] - L["y1"]) if nxt else 999

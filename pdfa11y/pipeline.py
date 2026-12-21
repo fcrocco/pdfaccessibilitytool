@@ -125,19 +125,50 @@ def keep_attribution(doc, orig_lines) -> list:
     return notices
 
 
+_DICTS: dict = {}
+
+
+def _dictionary(lang: str):
+    """The spelling dictionary for a passage's language (pyspellchecker has en, fr, es, de, it, pt, nl, ru, ar, and a
+    few more), or None when there is none."""
+    if lang not in _DICTS:
+        try:
+            from spellchecker import SpellChecker
+            _DICTS[lang] = SpellChecker(language=lang)
+        except Exception:                              # noqa: BLE001 - no dictionary for this language
+            _DICTS[lang] = None
+    return _DICTS[lang]
+
+
 def suspect_words(doc, limit: int = 200):
-    """Words OCR produced that are not in the dictionary: a proofreading list for the reviewer."""
+    """Words OCR produced that are not in the dictionary: a proofreading list for the reviewer. A passage in
+    another language (a French letter quoted in an English article) is checked against that language's
+    dictionary, so its correct words aren't listed; with no dictionary for the language, it isn't listed."""
     from .audit import _SPELL
+    from . import language
     seen = {}
     for b in doc.blocks:
         if getattr(b, "from_scan", True) is False:       # a typed page of a mixed file: its text isn't OCR's
             continue
         txt = " ".join([b.text or ""] + [re.sub("<[^>]+>", " ", x) for x in (b.items or [])] + [b.caption or ""])
+        found = []
         for m in re.finditer(r"[A-Za-z][A-Za-z'’]{1,}", txt):
             w = m.group(0).strip("'’")
             lw = w.lower().replace("’", "'")
             if lw in _SPELL or (lw.endswith("'s") and lw[:-2] in _SPELL) or (w[:1].isupper() and len(w) > 3):
                 continue
+            found.append((w, m))
+        if not found:
+            continue
+        lang = language.detect(txt) if len(txt) >= 40 else None
+        if lang and lang != "en":
+            sp = _dictionary(lang)
+            if sp is None:
+                continue
+            # an elided word is checked by its parts ("d'août": "d" and "août")
+            known = lambda w: all(len(x) < 2 or x in sp for x in re.split(r"['’]", w.lower()))
+            found = [(w, m) for w, m in found if not known(w)]
+        for w, m in found:
             seen.setdefault(w, txt[max(0, m.start() - 40):m.end() + 40].replace("\n", " "))
     return [{"word": w, "context": c} for w, c in list(seen.items())[:limit]]
 
@@ -188,7 +219,9 @@ def image_words(png: bytes, limit: int = 300) -> str:
 
 def icon_words(png: bytes) -> str:
     """The words printed on a small button or label ("Post", "Go back"), read by OCR with high confidence:
-    1 to 4 plain words of letters. '' when the icon is a picture, not words, or the reading is unsure."""
+    1 to 4 plain words of letters. '' when the icon is a picture, not words, or the reading is unsure. A lone
+    letter is not taken: OCR reads shapes as letters (a warning triangle as "A", a circle as "O"), so a one-letter
+    icon goes to the picture description instead."""
     try:
         import io
         import pytesseract
@@ -199,7 +232,7 @@ def icon_words(png: bytes) -> str:
         words = [(w.strip(), float(c)) for w, c in zip(d["text"], d["conf"]) if w.strip()]
     except Exception:                                  # noqa: BLE001 - no reading: the AI describes it
         return ""
-    if not 1 <= len(words) <= 4 or any(c < 85 or not re.fullmatch(r"[A-Za-z][A-Za-z'’-]*[A-Za-z]|[A-Z]", w)
+    if not 1 <= len(words) <= 4 or any(c < 85 or not re.fullmatch(r"[A-Za-z][A-Za-z'’-]*[A-Za-z]", w)
                                        for w, c in words):
         return ""
     return " ".join(w for w, _ in words)
