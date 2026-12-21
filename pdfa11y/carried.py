@@ -174,7 +174,9 @@ def _equation_rect(page, num: str, near_y=None):
     for b in page.get_text("dict")["blocks"]:
         for L in b.get("lines", []):
             lines.append((pymupdf.Rect(L["bbox"]), "".join(s["text"] for s in L["spans"]).strip()))
-    hits = [r for r in hits if any(t == f"({num})" and lr.intersects(r) for lr, t in lines)]
+    # (the copy sets an equation's number at the right edge; a number at the left starts a table row or a line)
+    hits = [r for r in hits if r.x0 > page.rect.width * 0.6
+            and any(t == f"({num})" and lr.intersects(r) for lr, t in lines)]
     if not hits:
         return None
     if near_y is not None:
@@ -200,6 +202,8 @@ def _equation_rect(page, num: str, near_y=None):
                 box |= d
                 grew = True
     box.x1 = max(d.x1 for d in got)
+    if any((lr & box).get_area() > 0.5 * lr.get_area() for lr in words if lr.get_area() > 0):
+        return None                                  # words inside: a table or a figure, not an equation drawing
     return box
 
 
@@ -253,6 +257,13 @@ def restore_equations(doc, reading: dict | None, path: str) -> int:
             n += 1
     if out:
         doc.blocks[:] = [x for i, b in enumerate(doc.blocks) for x in out.get(i, [b])]
+        # another block read as an equation with the same number (a numbered table row, "(5)") gets a name of its
+        # own, so it never shares the put-back equation's spoken text
+        mine = {b.img_id for b in doc.blocks if getattr(b, "carried_eq", None)}
+        for b in doc.blocks:
+            if b.kind == "equation" and b.img_id in mine and not getattr(b, "carried_eq", None):
+                b.img_id = f"{b.img_id}-{b.page}-{len(mine)}"
+                mine.add(b.img_id)
     return n
 
 
