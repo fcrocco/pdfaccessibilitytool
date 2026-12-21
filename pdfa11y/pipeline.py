@@ -11,7 +11,7 @@ import hashlib
 import time
 
 from .audit import audit_pdf
-from . import alt_text, render, verify
+from . import alt_text, carried, render, verify
 
 
 def _table_name(b) -> str:
@@ -412,6 +412,9 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
     check. Counts are all of them together, with each reading's own under "by_reading"."""
     from . import formula_model, math_reader
     readings = []
+    if info.get("carried"):
+        # the tool's own copy uploaded again: the formulas its first reading placed, carried in the copy (carried.py)
+        readings.append(("carried", "k", info["carried"]))
     if (info.get("arxiv") or {}).get("pages"):
         readings.append(("arxiv", "a", {int(k): v for k, v in info["arxiv"]["pages"].items()}))
     from . import math_rules
@@ -465,11 +468,16 @@ def _place(doc, info, src, workdir, readings, layout, layout_ok) -> dict:
                     info.setdefault("model_errors", []).append(str(e)[:300])
                     pages_md = {}
             readings[n] = (name, prefix, pages_md)
+        # carried formulas were checked against the original's page when they were first placed; the copy's page is
+        # the tool's own layout, so the layout check doesn't apply to them
+        lay = None if name == "carried" else layout
         c = math_reader.apply(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix, more=n > 0,
                               hold=hold if name == "rules" else None, where=where if name == "rules" else None,
-                              lines=own_lines if name == "rules" else (), layout=layout, layout_ok=layout_ok)
+                              lines=own_lines if name == "rules" else (), layout=lay, layout_ok=layout_ok,
+                              near=info.get("carried_near") if name == "carried" else None)
         c["display"] = math_reader.apply_display(doc, pages_md, info["edits"], info["keep_text"], prefix=prefix,
-                                                 by_content=name == "arxiv", layout=layout, layout_ok=layout_ok)
+                                                 by_content=name in ("arxiv", "carried"), layout=lay,
+                                                 layout_ok=layout_ok)
         by[name] = {"inline_used": c["used"] + by.get(name, {}).get("inline_used", 0),
                     "display_used": c["display"]["used"]}
         if name == "rules" and pictured:
@@ -510,7 +518,7 @@ def _place(doc, info, src, workdir, readings, layout, layout_ok) -> dict:
         total["not_matched"] = sum(1 for u in keep if not u.get("kept") and not u.get("display")
                                    and not u.get("held"))
         total["display"]["not_matched"] = sum(1 for u in keep if not u.get("kept") and u.get("display")
-                                             and str(u["id"]).lstrip("ar" + "".join(formula_model.PREFIXES)).startswith("d"))
+                                             and str(u["id"]).lstrip("kar" + "".join(formula_model.PREFIXES)).startswith("d"))
         doc.math_unmatched = keep
     total["by_reading"] = by
     total["style_fixed"] = math_reader.fix_styles(doc)
@@ -520,7 +528,7 @@ def _place(doc, info, src, workdir, readings, layout, layout_ok) -> dict:
 def _reading_of(fid) -> str:
     from .formula_model import PREFIXES
     f = str(fid)
-    return f[0] if f[:1] and f[:1] in ("a", "r") + PREFIXES else ""
+    return f[0] if f[:1] and f[:1] in ("k", "a", "r") + PREFIXES else ""
 
 
 def _runaway(latex: str) -> bool:
@@ -683,7 +691,8 @@ def read_scan_math(doc, outdir, name, prev) -> dict | None:
             "reading": {"this_run": bool(todo)}, "models": info["log"][-1:], "arxiv": {"id": None, "log": []}}
 
 
-def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict | None:
+def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_pages=None,
+              carried_near=None) -> dict | None:
     """Place the formulas the math-reading step read (started by start_math_reading, or an earlier reading of the
     same document from math_json, with any reviewer edits). Writes <name>_math.json for the review screen and the
     next rebuild. A failure leaves the formulas as styled text and is reported; it never stops the document."""
@@ -702,6 +711,10 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
             "keep_text": prev.get("keep_text") or [], "layout_ok": prev.get("layout_ok") or [],
             "log": prev.get("log") or [], "arxiv": prev.get("arxiv"),
             "arxiv_log": prev.get("arxiv_log") or []}
+    carried_pages = carried_pages or {int(k): v for k, v in (prev.get("carried") or {}).items()}
+    if carried_pages:
+        info["carried"] = carried_pages
+        info["carried_near"] = carried_near or prev.get("carried_near") or {}
     ran_now = False
     if not info["pages"] and not (info["arxiv"] or {}).get("pages"):
         h = started if started is not None else start_math_reading(src, outdir, None, scanned)
@@ -722,7 +735,8 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None) -> dict 
                 info["error"] = h["error"]
                 doc.notes.append("Math reading didn’t finish, so formulas stay as styled text: " + h["error"][:200])
     from . import formula_model, math_rules
-    if info["pages"] or (info["arxiv"] or {}).get("pages") or math_rules.enabled() or formula_model.readers():
+    if info["pages"] or (info["arxiv"] or {}).get("pages") or info.get("carried") or math_rules.enabled() \
+            or formula_model.readers():
         # the free models' readings of the same pictures are saved with the PDF's entry (and reused on a rebuild)
         if not info["fingerprint"]:
             try:
@@ -783,6 +797,27 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         now = time.time()
         steps[step] = round(steps.get(step, 0) + now - _lap_at[0], 1)
         _lap_at[0] = now
+    # the tool's own accessible copy, uploaded again with its original gone (carried.py): its cover page is left
+    # out (a new one is added only if asked for), its form boxes keep the names they carry, and its pictures and
+    # formulas take what the first reading knew
+    upload = src
+    own = carried.read(src)
+    without_cover = None
+    drop = carried.cover_pages(src) if own is not None or carried.made_here(src) else []
+    # (a copy made before the carried reading was added is still known by its cover page)
+    ours = own is not None or bool(drop)
+    if ours:
+        if drop:
+            import pikepdf
+            without_cover = os.path.join(outdir, f".{name}_without_cover.pdf")
+            with pikepdf.open(src) as p_:
+                for i in sorted(drop, reverse=True):
+                    del p_.pages[i]
+                p_.save(without_cover)
+            src = without_cover
+    from . import extract_digital
+    extract_digital.OWN_COPY = ours
+    alt_text.CARRIED = own
     before = audit_pdf(src)
     lap("check the original")
     scanned = before["info"].get("scanned_pages", 0) >= 0.5 * before["info"]["pages"]
@@ -814,6 +849,12 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     suspects = suspect_words(doc) if scanned else []
 
     # ---- attribution: author/subject/keywords from the source, and copyright notices kept in the text
+    if own is not None:
+        back = carried.restore_equations(doc, own, src)
+        if back:
+            doc.notes.append(f"Put back {back} numbered display equation{'' if back == 1 else 's'} that the copy "
+                             f"draws as a picture beside {'its' if back == 1 else 'their'} "
+                             f"number{'' if back == 1 else 's'}.")
     orig_lines = doc.raw_lines if scanned else verify.original_pdf_lines(src)
     doc.meta = source_metadata(src)
     from . import allowed_changes
@@ -823,12 +864,20 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     lap("independent reading for the checks")
     # optional cover page "About this accessible copy" (fair use notice), only when asked for
     doc.notice = allowed_changes.fair_use_notice(scanned) if notice else None
+    if ours:
+        doc.notes.append("This file is this tool’s own accessible copy of an earlier upload, whose original is no "
+                         "longer here. Its cover page was left out"
+                         + (" (a new one was added, as asked)" if notice else "")
+                         + ", and its form boxes"
+                         + (", picture descriptions, and formulas were" if own is not None else " were")
+                         + " taken from the copy.")
 
     # ---- math reading first (admin switch): inline formulas proven against the page become MathML / Formula tags.
     # It runs beside extraction; the AI waits for it, because the owner's Mac can't hold the math reader and the
     # picture model in memory at once (pictures sent while it ran failed, 12-17). Then only the display equations
     # math reading couldn't read go to the AI: one read as math is spoken from its own math (owner's choice).
-    math_info = read_math(src, doc, outdir, name, math_json, scanned, started=math_started)
+    math_info = read_math(src, doc, outdir, name, math_json, scanned, started=math_started,
+                          carried_pages=carried.math_pages(own), carried_near=carried.math_near(own))
     lap("formulas")
 
     # ---- alt text
@@ -920,7 +969,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
     lap("allowed-changes check")
     from .scan_cache import fingerprint
-    render.render_pdf(pdf_html, pdf_path, doc.title, fingerprint(src))
+    render.render_pdf(pdf_html, pdf_path, doc.title, fingerprint(upload),
+                      carried.build(doc, alts, images, notice))
     lap("build the PDF")
     pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
     lap("PDF text check")
@@ -940,7 +990,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     lap("PDF structure checks")
 
     result = {
-        "name": name, "source": os.path.basename(src), "title": doc.title, "kind": doc.source_kind,
+        "name": name, "source": os.path.basename(upload), "title": doc.title, "kind": doc.source_kind,
         "before": before, "after_pdf": after, "axe": axe, "pdf_structure": struct, "fidelity": fid,
         "ocr_before": before["info"].get("word_validity"), "ocr_after": ocr_after,
         "form_fields": dict(form_fields(src), kept=len(getattr(doc, "form_fields", None) or []),
@@ -982,6 +1032,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         manifest[key] = fn
     with open(os.path.join(imgdir, "index.json"), "w") as f:
         json.dump(manifest, f, indent=1)
+    if without_cover:
+        os.remove(without_cover)
     return result
 
 

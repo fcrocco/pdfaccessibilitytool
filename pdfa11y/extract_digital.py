@@ -2820,7 +2820,7 @@ def _form_specs(doc, page_lines, body) -> list:
             return bool((w.border_width or 0) > 0 and w.border_color)
         for w in sorted(widgets, key=lambda w: (round(w.rect.y0), w.rect.x0)):
             r = w.rect
-            if r.is_empty or (w.field_flags or 0) & 1 or (getattr(w, "field_display", 0) or 0) == 1:
+            if (r.is_empty and not (OWN_COPY and r.height > 0)) or (w.field_flags or 0) & 1 or (getattr(w, "field_display", 0) or 0) == 1:
                 continue
             margin = r.y0 > 0.89 * H or r.y1 < 0.08 * H
             if margin and (spots[tuple(round(v / 4) for v in r)] >= 3 or over_text(r)
@@ -2831,7 +2831,7 @@ def _form_specs(doc, page_lines, body) -> list:
                     "ListBox": "select"}.get(w.field_type_string)
             if kind is None:
                 continue
-            if not shown(r):
+            if not shown(r) and not OWN_COPY:
                 continue
             tick = r.width <= 16 and r.height <= 16 or kind in ("checkbox", "radio")   # a box to tick
             label, anchor, before, how = "", None, False, None
@@ -2942,6 +2942,8 @@ def _form_specs(doc, page_lines, body) -> list:
                 label = label + " (continued)"                  # a second answer line under the same question
             last_label = (label.removesuffix(" (continued)"), pno, r.y1, r.x0) if printed and not tick else None
             key = f"p{pno + 1}-{round(r.x0)}-{round(r.y0)}"        # the same box in every run of this PDF
+            if OWN_COPY and (w.field_label or "").strip():
+                label, source = " ".join(w.field_label.split())[:120], "carried"
             if FIELD_LABELS.get(key, "").strip():
                 label, source = " ".join(FIELD_LABELS[key].split())[:120], "reviewer"
             f = {"idx": len(specs), "key": key, "source": source,
@@ -3079,6 +3081,9 @@ def _row_tick_label(page_words, r, label, widgets, lines, body):
 
 # names a reviewer gave form boxes on the Check Form Boxes page: {box key: name} (pipeline sets it for a rebuild)
 FIELD_LABELS: dict = {}
+# the tool's own accessible copy uploaded again (pipeline, carried.py): its boxes are kept as they are, named by
+# the spoken names the copy gave them (a reviewer's names included)
+OWN_COPY = False
 
 
 def _flag_form_fields(specs):
@@ -3545,10 +3550,11 @@ def _cell_html(lines, rect, links, hl_rects):
     prev = None
     cur = None
     pending = False
+    lone = None
     for L in inside:
         h, t = _line_html(L, links, hl_rects)
         if re.fullmatch(rf"\s*[{re.escape(BULLETS)}]\s*", L["text"]):
-            pending = True; continue
+            pending = True; lone = h; continue
         is_b = pending or re.match(rf"^\s*[{re.escape(BULLETS)}]\s+", L["text"])
         h = re.sub(rf"^\s*(?:<[^>]+>)*\s*[{re.escape(BULLETS)}]\s*(?:</[^>]+>)*\s*", "", h) if is_b else h
         gap = L["bbox"].y0 - prev["bbox"].y1 if prev else 0
@@ -3560,6 +3566,8 @@ def _cell_html(lines, rect, links, hl_rects):
             cur = ["p", h]; out.append(cur)
         pending = False
         prev = L
+    if pending and not out:
+        out = [["p", lone]]           # a dash alone in its cell is the cell's text (an empty value), not a bullet
     html_out, k = "", 0
     while k < len(out):
         if out[k][0] == "li":

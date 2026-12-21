@@ -13,6 +13,9 @@ import os
 import re
 from . import remembered
 
+# the reading carried in the tool's own copy, when that copy is uploaded again (pipeline, carried.py)
+CARRIED: dict | None = None
+
 PROMPT_FIGURE = """You are writing alt text for an image in a course document that must meet WCAG 2.1 AA.
 Context from the document:
 {ctx}
@@ -305,6 +308,19 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
         if kinds.get(key) not in ("equation", "icon") and _is_rule(png):
             # a thin line or bar (a divider, a border strip): page decoration, not sent to the AI
             out[key] = {"alt": "", "decorative": True, "source": "divider", "needs_review": True}
+            continue
+        from .carried import picture as carried_picture
+        own = carried_picture(CARRIED, png) if CARRIED else None
+        if own:
+            # the same picture in the tool's own copy, uploaded again: its alt text from the first reading (a
+            # person's approval carries over with it), not sent to the AI
+            out[key] = {"alt": own.get("alt", ""), "decorative": bool(own.get("decorative")), "source": "carried",
+                        "needs_review": not own.get("approved")}
+            for f in ("description", "latex"):
+                if own.get(f):
+                    out[key][f] = own[f]
+            if own.get("approved"):
+                out[key]["approved"] = True
             continue
         hit = remembered.picture(png)
         if hit and (hit.get("alt") or hit.get("decorative")):

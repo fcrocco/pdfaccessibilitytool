@@ -158,7 +158,8 @@ def merge_result_into_review(job_id, result: dict) -> dict:
         review["alts"][key] = {
             "alt": a.get("alt", ""), "description": a.get("description", ""),
             "decorative": bool(a.get("decorative")), "latex": a.get("latex", ""),
-            "source": a.get("source", ""), "approved": False,
+            # a picture of the tool's own copy uploaded again keeps the approval it had in the first review
+            "source": a.get("source", ""), "approved": a.get("source") == "carried" and bool(a.get("approved")),
             "kind": (result.get("alt_kinds") or {}).get(key, "figure"),
         }
     save_review(job_id, review)

@@ -727,6 +727,7 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         if h_ and "<li" in h_:
             for li in _BS(h_, "lxml").find_all("li"):
                 _li_starts.add(re.sub(r"\s+", "", li.get_text(""))[:12])
+    lone_dashes = 0
     for i, l in enumerate(original_lines):
         t = l[4]
         if i in art:
@@ -739,7 +740,11 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         t2 = re.sub(r"(?:\s*\.\s*){5,}|(?:\s*\.\s*){4}(?=\s*(?:\d|$))", " ", t)
         if t2 != t:
             cats["dot leaders (layout)"] += 1
-        t3 = re.sub(r"^\s*(?:[" + re.escape(BULLETS) + r"]\s+|[•▪●◦‣∙■]\s*$|[•▪●■](?=[^\s•▪●■]))", "", t2)
+        if re.fullmatch(r"\s*[–-]\s*", t2):
+            lone_dashes += 1        # a dash alone on its line: a table's empty cell, or a list's bullet (below)
+            t3 = t2
+        else:
+            t3 = re.sub(r"^\s*(?:[" + re.escape(BULLETS) + r"]\s+|[•▪●◦‣∙■]\s*$|[•▪●■](?=[^\s•▪●■]))", "", t2)
         # (bullets -> <ul>; a bullet may stand on its own line, apart from its item's words, or touch them,
         # "•Gravity"; a dash alone on its line is a table's empty cell, not a bullet)
         m_o = re.match(r"^\s*o\s+(\S.*)", t2)
@@ -779,6 +784,26 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
         if any(len(x) >= 2 and (x.startswith(key(rest)) or key(rest).startswith(x)) for x in ul_keys):
             kept[k] = rest
             cats["list bullet → list markup"] += 1
+    # a list's numbers read as a column of their own, apart from its items ("1." "2." "3." after the items: the
+    # tool's own copy, whose browser-drawn numbers stand beside the words): a run of lone numbers 1..n that a
+    # numbered list of the copy prints as its numbering
+    alone = re.compile(r"\s*(\d{1,2})[.)]\s*")
+    k = 0
+    while k < len(kept):
+        e = k
+        while e < len(kept) and alone.fullmatch(kept[e]):
+            e += 1
+        nums = [int(alone.fullmatch(kept[x]).group(1)) for x in range(k, e)]
+        if len(nums) >= 2 and nums == list(range(nums[0], nums[0] + len(nums))):
+            for j in range(len(li_nums) - len(nums) + 1):
+                if li_nums[j:j + len(nums)] == nums:
+                    del li_nums[j:j + len(nums)]
+                    del li_keys[j:j + len(nums)]
+                    for x in range(k, e):
+                        kept[x] = ""
+                    cats["list number → <ol> numbering"] += len(nums)
+                    break
+        k = max(e, k + 1)
     for k, t in enumerate(kept):
         m = re.match(r"^\s*\d{1,2}[.)](?:\s+|(?=[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]))", t) \
             or re.fullmatch(r"\s*\d{1,2}[.)]\s*", t)
@@ -852,6 +877,32 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
     # what is left, with where it is
     left_d = leftovers_pos(dele, dc)
     left_i = leftovers_pos(ins, ic)
+    if lone_dashes and left_d:
+        # a dash alone on its line that the copy doesn't have as text: the bullet of a list item (now list markup)
+        drop = [x for x in left_d if x[0] in ("–", "-")][:lone_dashes]
+        if drop:
+            gone = set(id(x) for x in drop)
+            left_d = [x for x in left_d if id(x) not in gone]
+            for w, _ in drop:
+                dc[w] -= 1
+            cats["list bullet → list markup"] += len(drop)
+    if left_i and cats.get("dot leaders (layout)"):
+        # the original's dot leaders were set aside as layout; where the copy keeps them as printed text (the
+        # tool's own accessible copy uploaded again, its leaders wrapped over line ends), a run of four or more
+        # dots in the copy is the same leader
+        run = set()
+        for j in range(len(out_tok)):
+            if out_tok[j] == "." and (j == 0 or out_tok[j - 1] != "."):
+                k = j
+                while k < len(out_tok) and out_tok[k] == ".":
+                    k += 1
+                if k - j >= 4:
+                    run.update(range(j, k))
+        n_dots = sum(1 for w, i in left_i if i in run)
+        if n_dots:
+            left_i = [(w, i) for w, i in left_i if i not in run]
+            ic["."] -= n_dots
+            cats["dot leaders (layout)"] += n_dots
     unexplained = ([{"type": "missing from copy", "token": w, "context": " ".join(orig_tok[max(0, i - 7):i + 8])}
                     for w, i in left_d] +
                    [{"type": "not in original", "token": w, "context": " ".join(out_tok[max(0, i - 7):i + 8])}

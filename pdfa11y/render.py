@@ -755,7 +755,7 @@ def stamped_source(data: bytes) -> tuple[str, bool]:
     return (v, True) if re.fullmatch(r"[0-9a-f]{64}", v) else ("", ours)
 
 
-def render_pdf(html_str: str, out_path: str, title: str, source_fp: str = ""):
+def render_pdf(html_str: str, out_path: str, title: str, source_fp: str = "", reading: dict | None = None):
     import weasyprint
     if "data-formula-alt" in html_str:
         _tag_inline_formulas()
@@ -770,7 +770,7 @@ def render_pdf(html_str: str, out_path: str, title: str, source_fp: str = ""):
         html_str = _mark_wide_tables(html_str, wide)
         doc = weasyprint.HTML(string=html_str).render(pdf_variant="pdf/ua-1", pdf_forms=forms)
     doc.write_pdf(out_path, pdf_variant="pdf/ua-1", pdf_forms=forms)
-    _fix_tags(out_path, source_fp)
+    _fix_tags(out_path, source_fp, reading)
 
 
 def _overflowing_tables(doc) -> set:
@@ -860,7 +860,7 @@ def _drop_empty_marked_content(pdf, apply=True):
     return dropped
 
 
-def _fix_tags(path, source_fp=""):
+def _fix_tags(path, source_fp="", reading=None):
     """Tidy WeasyPrint's tag tree:
     - PDF/UA: equations belong in <Formula> elements (with Alt), not <Figure>.
     - Empty tags go: WeasyPrint leaves tags with no content where an inline element (an <em> word, a <sup>)
@@ -871,14 +871,17 @@ def _fix_tags(path, source_fp=""):
     pdf = pikepdf.open(path, allow_overwriting_input=True)
     if source_fp:
         pdf.docinfo[SOURCE_KEY] = source_fp      # saved with the tidied tags below (one save)
+    if reading:
+        from .carried import write
+        write(pdf, reading)                      # what a later upload of this copy reuses (carried.py)
     root = pdf.Root.get("/StructTreeRoot")
     if root is None:
-        if source_fp:
+        if source_fp or reading:
             pdf.save(path)
         pdf.close()
         return
     empty_mc = _drop_empty_marked_content(pdf)
-    changed = len(empty_mc) + bool(source_fp)
+    changed = len(empty_mc) + bool(source_fp) + bool(reading)
     seen = set()
 
     def has_content(e, pg=None):
