@@ -282,6 +282,12 @@ def audit_pdf(path: str, own_output: bool = False) -> dict:
     # routing in the pipeline counts every page that is mostly one image, as before
     info["scanned_pages"] = len(scanned_pages) + len(figure_pages)
     info["figure_pages"] = figure_pages
+    # for reading a file of typed and scanned pages page by page (pdfa11y/mixed.py): which pages are mostly one
+    # image (a scan, or a scan tagged as a figure, as JSTOR does), and which carry a real text layer (words on a
+    # page that isn't mostly an image)
+    info["scan_like_pages"] = sorted(scanned_pages + figure_pages)
+    info["text_pages"] = [i + 1 for i, t in enumerate(all_text) if i + 1 not in scanned_pages
+                          and i + 1 not in figure_pages and len(t.split()) >= 20]
     if no_text_pages:
         issues.append(Issue("no-text-layer", "1.1.1 Non-text Content (A)", "critical",
                             "Pages are images with no readable text layer (screen readers hear nothing).",

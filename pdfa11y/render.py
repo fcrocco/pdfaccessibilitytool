@@ -248,6 +248,11 @@ def _toc_math(label: str, head_html, math, extra: dict):
     return re.sub(r"\x01(\d+)\x01", lambda m: PLACEHOLDER.format(m.group(1)), out)
 
 
+def _from_scan(doc, b) -> bool:
+    """The block was read by text recognition (a scan, or a scanned page of a file of typed and scanned pages)."""
+    return getattr(b, "from_scan", doc.source_kind == "scanned")
+
+
 def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False, toc: bool = True) -> str:
     """alt_map: image/icon key -> {"alt": str, "decorative": bool}"""
     out = []
@@ -335,7 +340,7 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             first = re.match(r"^\s*(?:<[^>]+>\s*)*(\d{1,2})(?:</[^>]+>)*[.)]", b.items[0]) if b.items else None
             start = int(first.group(1)) if b.ordered and first and not refs else 1
             for it in b.items:
-                it = html.escape(it) if doc.source_kind == "scanned" else inline(it)
+                it = html.escape(it) if _from_scan(doc, b) else inline(it)
                 if b.ordered and not refs:
                     # drop the printed number (the <ol> numbers the item) but keep the markup around it
                     # balanced: "<strong>1.</strong> Text" -> "Text", "<b>2</b>. Text" -> "Text"
@@ -349,7 +354,7 @@ def render_html(doc: Document, alt_map: dict, icons: dict, for_pdf: bool = False
             st_attr = f' start="{start}"' if tag == "ol" and start > 1 else ""
             if tag == "ol" and not refs and all(re.fullmatch(r"<li>\s*</li>", x) for x in items):
                 # numbers with no item words ("section" / "3." at a line break): not a list, the text as printed
-                out.append("<p>" + " ".join(html.escape(it) if doc.source_kind == "scanned" else inline(it)
+                out.append("<p>" + " ".join(html.escape(it) if _from_scan(doc, b) else inline(it)
                                             for it in b.items) + "</p>")
                 continue
             out.append(f"<{tag}{cls}{st_attr}>" + "".join(items) + f"</{tag}>")

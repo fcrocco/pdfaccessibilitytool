@@ -376,6 +376,8 @@ def ocr_document(path: str, workers: int = 4):
     bands = {}                                            # job index of a first column -> the band above it
     col_jobs = []                                         # job index of the first column of a two-column page
     for i in range(len(doc)):
+        if i + 1 in SKIP_PAGES:
+            continue
         img, ang = orient(page_image(doc, i))
         rotated += ang != 0
         side = doc[i].rect.height if ang in (90, 270) else doc[i].rect.width
@@ -427,7 +429,7 @@ def ocr_document(path: str, workers: int = 4):
     pages = pages[:len(jobs)]
     ocr_document.bands = len(order)
     ocr_document.rotated = rotated
-    return pages, spreads, len(doc)
+    return pages, spreads, len(doc) - len(SKIP_PAGES & set(range(1, len(doc) + 1)))
 
 
 def _ocr_languages(jobs, pages, ex):
@@ -488,6 +490,8 @@ CORRECTIONS, DISPOSITIONS = [], []
 # Words a reviewer said to keep exactly as OCR read them: the automatic look-alike correction is skipped for
 # these (set from the fixes file's "__keep_as_read__" list before build_document runs).
 KEEP_AS_READ: set = set()
+# pages (1-based) another reader handles: the typed pages of a file of typed and scanned pages (pdfa11y/mixed.py)
+SKIP_PAGES: set = set()
 
 
 def _kept(word: str) -> bool:

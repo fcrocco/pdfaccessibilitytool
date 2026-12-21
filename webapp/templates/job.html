@@ -40,7 +40,7 @@
     <li class="{{ 'done' if status.review_done else 'todo' }}">
       <a href="/jobs/{{ job.id }}/review">{{ review_title(status) }}</a>
       <span class="step-state">{% if status.review_done %}Done{% else %}{{ review_left(status, fields=False) }}{% endif %}</span>
-      {% if status.scanned and not status.complete %}<span class="hint">This is a scan, so its words were read from page images by text recognition (OCR), which can misread them. A person checks the text before it goes to students.</span>{% endif %}
+      {% if status.scanned and not status.complete %}<span class="hint">{% if result.page_readers %}{{ result.page_readers.scanned_words | capitalize_first }} {{ 'is a scan' if result.page_readers.scanned | length == 1 else 'are scans' }}, so {{ 'its' if result.page_readers.scanned | length == 1 else 'their' }} words were read from page images by text recognition (OCR), which can misread them. The typed pages were read from their own text. A person checks the scanned text before it goes to students.{% else %}This is a scan, so its words were read from page images by text recognition (OCR), which can misread them. A person checks the text before it goes to students.{% endif %}</span>{% endif %}
     </li>
     {% set boxes = (result.form_fields or {}).boxes or [] %}
     {% if boxes %}

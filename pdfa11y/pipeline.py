@@ -4,6 +4,7 @@ Usage:  python -m pdfa11y.pipeline input.pdf outdir [--alt reviewed.alt.json]
 """
 from __future__ import annotations
 import argparse
+import shutil
 import json
 import os
 import re
@@ -129,6 +130,8 @@ def suspect_words(doc, limit: int = 200):
     from .audit import _SPELL
     seen = {}
     for b in doc.blocks:
+        if getattr(b, "from_scan", True) is False:       # a typed page of a mixed file: its text isn't OCR's
+            continue
         txt = " ".join([b.text or ""] + [re.sub("<[^>]+>", " ", x) for x in (b.items or [])] + [b.caption or ""])
         for m in re.finditer(r"[A-Za-z][A-Za-z'’]{1,}", txt):
             w = m.group(0).strip("'’")
@@ -786,14 +789,41 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     before = audit_pdf(src)
     lap("check the original")
     scanned = before["info"].get("scanned_pages", 0) >= 0.5 * before["info"]["pages"]
+    # a file of typed pages and scanned pages (a JSTOR article's typed cover before the scans) is read page by
+    # page, each page by the reader that fits it (pdfa11y/mixed.py); a file of one kind is read as before
+    from . import mixed
+    split = mixed.split_pages(src, before["info"], scanned)
+    math_src, math_scanned, typed_copy = src, scanned, None
+    if split:
+        typed_pages, scan_pages = split
+        typed_copy = mixed.only_pages(src, typed_pages, os.path.join(mixed.scratch(outdir), "typed-pages.pdf"))
+        # formulas are read the way most of the pages are: on the scanned pages, or on the typed ones
+        math_scanned = len(scan_pages) >= len(typed_pages)
+        math_src = src if math_scanned else typed_copy
 
     # the math-reading program takes minutes: start it now, alongside everything else
-    math_started = start_math_reading(src, outdir, math_json, scanned)
+    math_started = start_math_reading(math_src, outdir, math_json, math_scanned)
 
     fixes = json.load(open(fixes_json)) if fixes_json else {}
     # names the reviewer gave a form's fill-in boxes (Check Form Boxes page), by box
     field_labels = fixes.pop("__field_labels__", {}) if isinstance(fixes, dict) else {}
-    if scanned:
+    scan_raw_lines = None
+    if split:
+        from . import extract_digital, extract_scan
+        extract_scan.KEEP_AS_READ = set(fixes.get("__keep_as_read__", []) or [])
+        extract_scan.SKIP_PAGES = set(typed_pages)
+        try:
+            sdoc = extract_scan.build_document(src, os.path.basename(src))
+        finally:
+            extract_scan.SKIP_PAGES = set()
+        scan_raw_lines = list(sdoc.raw_lines)
+        extract_digital.ICON_STORE.clear()
+        extract_digital.FIELD_LABELS = dict(field_labels) if isinstance(field_labels, dict) else {}
+        tdoc = extract_digital.build_document(typed_copy, os.path.basename(src))
+        icons = dict(extract_digital.ICON_STORE)
+        doc = mixed.merge(sdoc, tdoc, typed_pages, scan_pages)
+        scanned = True                     # it has scanned pages: proofreading, and the scan rules of the checks
+    elif scanned:
         from . import extract_scan
         # reviewer said "keep as OCR read" for these: no automatic look-alike correction
         extract_scan.KEEP_AS_READ = set(fixes.get("__keep_as_read__", []) or [])
@@ -814,7 +844,11 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     suspects = suspect_words(doc) if scanned else []
 
     # ---- attribution: author/subject/keywords from the source, and copyright notices kept in the text
-    orig_lines = doc.raw_lines if scanned else verify.original_pdf_lines(src)
+    if split:
+        orig_lines = mixed.lines_in_page_order(verify.original_pdf_lines(typed_copy), scan_raw_lines, typed_pages)
+        doc.raw_lines = orig_lines
+    else:
+        orig_lines = doc.raw_lines if scanned else verify.original_pdf_lines(src)
     doc.meta = source_metadata(src)
     from . import allowed_changes
     if scanned and allowed_changes.meaningful_title(doc.meta.get("title", "")):
@@ -828,7 +862,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     # It runs beside extraction; the AI waits for it, because the owner's Mac can't hold the math reader and the
     # picture model in memory at once (pictures sent while it ran failed, 12-17). Then only the display equations
     # math reading couldn't read go to the AI: one read as math is spoken from its own math (owner's choice).
-    math_info = read_math(src, doc, outdir, name, math_json, scanned, started=math_started)
+    math_info = read_math(math_src, doc, outdir, name, math_json, math_scanned, started=math_started)
     lap("formulas")
 
     # ---- alt text
@@ -925,7 +959,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     lap("PDF text check")
     attribution = allowed_changes.attribution_check(src, doc, html_str, pdf_path, notices)
     # every picture on the original's pages is in both copies, unchanged (or an allowed page-layout difference)
-    images_kept = verify.image_check(src, html_str, pdf_path, scanned, getattr(doc, "composite_figures", ()))
+    images_kept = verify.image_check(src, html_str, pdf_path, set(scan_pages) if split else scanned,
+                                     getattr(doc, "composite_figures", ()))
     lap("picture check")
 
     # ---- verify (independent of the remediation code paths)
@@ -966,6 +1001,10 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "blocks": {k: sum(1 for b in doc.blocks if b.kind == k) for k in
                    ("heading", "para", "list", "table", "figure", "aside", "toc")},
     }
+    if split:
+        result["page_readers"] = {"typed": sorted(typed_pages), "scanned": sorted(scan_pages),
+                                  "scanned_words": mixed.page_list(scan_pages)}
+        shutil.rmtree(os.path.dirname(typed_copy), ignore_errors=True)
     with open(os.path.join(outdir, f"{name}_result.json"), "w") as f:
         json.dump(result, f, indent=1, default=str)
     # images as files, for the review screen (key -> file name in images/)
