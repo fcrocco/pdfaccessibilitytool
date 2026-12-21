@@ -361,6 +361,36 @@ def orient(img):
     return best[2], best[1]
 
 
+def _letter_width(X) -> float:
+    n = len(X["text"].replace(" ", ""))
+    return (X["x1"] - X["x0"]) / n if n else 0
+
+
+def _title_shape(t: str) -> bool:
+    """Written like a title: every word of four letters or more (but small words such as "from") starts with a
+    capital ("A Letter from the Port Captain"), with no comma and no full stop inside it. (A reference, a
+    masthead's run-together lines, or OCR of a figure's labels is not a title.)"""
+    small = {"from", "with", "into", "onto", "upon", "over", "than", "that", "this", "about", "after", "under",
+             "without", "within", "between", "through", "toward", "towards"}
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z'’-]*", t) if len(w) >= 4 and w not in small]
+    return bool(words) and all(w[0].isupper() for w in words) and "," not in t and ". " not in t.strip()
+
+
+def _set_larger(L, page_lines, body_width=None) -> bool:
+    """The line is set in clearly larger type than the running text: a title or a section heading, not a one-off
+    running head (those are small). Type size is judged by the width of a letter, since a line's height depends on
+    which letters it has (OCR boxes); capitals are wider than small letters, so a line in capitals must be wider
+    still. body_width: the running text's letter width (else the page's own long lines)."""
+    if body_width is None:
+        body = [_letter_width(X) for X in page_lines if len(X["text"]) > 30 and X is not L]
+        body_width = st.median(body) if body else 0
+    w = _letter_width(L)
+    if not body_width or not w:
+        return False
+    caps = L["text"].upper() == L["text"]
+    return w > (1.6 if caps else 1.25) * body_width
+
+
 def ocr_document(path: str, workers: int = 4):
     doc = pymupdf.open(path)
     jobs = []
@@ -376,6 +406,8 @@ def ocr_document(path: str, workers: int = 4):
     bands = {}                                            # job index of a first column -> the band above it
     col_jobs = []                                         # job index of the first column of a two-column page
     for i in range(len(doc)):
+        if i + 1 in SKIP_PAGES:
+            continue
         img, ang = orient(page_image(doc, i))
         rotated += ang != 0
         side = doc[i].rect.height if ang in (90, 270) else doc[i].rect.width
@@ -427,7 +459,7 @@ def ocr_document(path: str, workers: int = 4):
     pages = pages[:len(jobs)]
     ocr_document.bands = len(order)
     ocr_document.rotated = rotated
-    return pages, spreads, len(doc)
+    return pages, spreads, len(doc) - len(SKIP_PAGES & set(range(1, len(doc) + 1)))
 
 
 def _ocr_languages(jobs, pages, ex):
@@ -488,6 +520,8 @@ CORRECTIONS, DISPOSITIONS = [], []
 # Words a reviewer said to keep exactly as OCR read them: the automatic look-alike correction is skipped for
 # these (set from the fixes file's "__keep_as_read__" list before build_document runs).
 KEEP_AS_READ: set = set()
+# pages (1-based) another reader handles: the typed pages of a file of typed and scanned pages (pdfa11y/mixed.py)
+SKIP_PAGES: set = set()
 
 
 def _kept(word: str) -> bool:
@@ -1067,7 +1101,8 @@ def build_document(path: str, source_name: str) -> Document:
         if L is p[0] and len(p) > 3 and not re.match(r"(chapter|part|section)\b", L["text"], re.I):
             gap_below = p[1]["y0"] - L["y1"]
             gap_next = p[2]["y0"] - p[1]["y1"]
-            if len(L["text"]) < 60 and gap_below > 1.8 * max(gap_next, 1) and L["h"] < 1.15 * p[1]["h"]:
+            if len(L["text"]) < 60 and gap_below > 1.8 * max(gap_next, 1) and L["h"] < 1.15 * p[1]["h"] \
+                    and not _set_larger(L, p):
                 return True
         return False
 
@@ -1116,6 +1151,10 @@ def build_document(path: str, source_name: str) -> Document:
 
     # --- group lines into paragraphs / heading candidates
     paras = []      # dicts: text, lines, kind, size, page
+    # the running text's letter width: a short line in clearly wider letters is set in larger type (a heading),
+    # even when its OCR box isn't taller (a bold title in capitals and small letters has no descenders)
+    _bw = [_letter_width(X) for p in clean for X in p if len(X["text"]) > 30 and X.get("figure") is None]
+    body_w = st.median(_bw) if _bw else 0
     for p in clean:
         lmargin = _fit_edge(p, "x0", body_h)
         rmargin = _fit_edge(p, "x1", body_h)
@@ -1139,8 +1178,11 @@ def build_document(path: str, source_name: str) -> Document:
                 continue
             margin, right = lmargin(L["y0"]), rmargin(L["y0"])
             width = max(right - margin, 1)
-            big = L["h"] > body_h * 1.18
             gap_above = (L["y0"] - prev["y1"]) if prev else 999
+            # wider letters alone make a heading only for a line set apart from the text above it
+            # (OCR letter widths wander inside running text, and a paragraph must not split there)
+            big = L["h"] > body_h * 1.18 or (len(L["text"]) < 100 and _title_shape(L["text"])
+                                             and gap_above > line_gap * 1.3 and _set_larger(L, p, body_w))
             nxt = p[idx + 1] if idx + 1 < len(p) else None
             gap_below = (nxt["y0"] - L["y1"]) if nxt else 999
             short = (L["x1"] - L["x0"]) < 0.75 * width
@@ -1295,7 +1337,7 @@ def build_document(path: str, source_name: str) -> Document:
 
     hh = [b for b in blocks if b.kind == "heading"]
     title = hh[0].text if hh else source_name
-    # main section = the level-2 heading followed by the most text; title it "Section — Book"
+    # main section = the level-2 heading followed by the most text (at least half of it); title it "Section — Book"
     vols, cur = {}, None
     for b in blocks:
         if b.kind == "heading" and b.level <= 2:
@@ -1310,7 +1352,10 @@ def build_document(path: str, source_name: str) -> Document:
         title = h1[0].text                               # the H1 heads the main text (an essay or chapter)
     elif l2:
         main = max(l2, key=lambda b: vols.get(id(b), 0))
-        title = f"{main.text} — {hh[0].text}" if hh[0].level == 1 and hh[0] is not main else main.text
+        if h1 and vols.get(id(main), 0) * 2 < sum(vols.values()):
+            title = h1[0].text                           # several sections, none the main text: a report
+        else:
+            title = f"{main.text} — {hh[0].text}" if hh[0].level == 1 and hh[0] is not main else main.text
     doc = Document(title=title, lang=getattr(ocr_document, "lang", "en") or "en", blocks=blocks, source_name=source_name, source_kind="scanned", notes=notes)
     doc.low_conf_words = low_conf
     doc.raw_lines = raw_lines

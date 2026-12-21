@@ -171,6 +171,9 @@ def parse_reply(txt: str, kind: str | None, truncated: bool = False) -> dict:
     if kind == "icon":
         if truncated or "{" in t or "\n" in t or len(t) > 80:
             raise BadReply("the reply wasn’t a short name for the icon")
+        if len(re.sub(r"[\W_]", "", t)) < 2:
+            # a lone letter or mark ("A" for a warning triangle) names nothing: a person writes this one
+            raise BadReply("the reply was a single letter, not a name for the icon")
         return {"alt": t.strip(' "\''), "decorative": False}
     looks_json = t.startswith("{") or '"alt"' in t
     if truncated:

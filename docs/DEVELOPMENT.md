@@ -6,6 +6,7 @@
 |---|---|
 | `pdfa11y/pipeline.py` | One document end to end: audit → extract → alt text → render → verify → result JSON |
 | `pdfa11y/providers.py` | AI providers for alt text (none / Claude API / OpenAI-compatible). Add new ones here |
+| `pdfa11y/mixed.py` | Files of typed pages and scanned pages (a JSTOR article's typed cover before the scans): each whole page is read by the reader that fits it, typed pages from their text and scanned pages by text recognition. A file of one kind is never split |
 | `pdfa11y/math_reader.py` + `tools/math_speech.js` | Math reading (admin switch): Marker's LaTeX, proven character by character against the page, to MathML and spoken text |
 | `pdfa11y/math_page.py` | Where each character of the text stands on the page (font, size, place) and the thin lines drawn there, for the rules that rebuild formulas inside a line of text (`math_rules.py`) |
 | `pdfa11y/math_layout.py` | The layout check: a formula whose characters match the page is put in as math only when its parts (raised and lowered parts, fractions, limits, accents, drawn bars, rows) also sit on the page where its MathML puts them. A formula that fails stays as printed and is listed first on Check Formulas, where a person can choose Use as Math. `MATH_LAYOUT_CHECK=0` turns it off |
