@@ -814,7 +814,7 @@ def build_document(path: str, source_name: str) -> Document:
     side_stamps = []
     arxiv_stamps = []
     for pno, page in enumerate(doc):
-        d = page.get_text("rawdict", sort=False)
+        d = symbols.name_unknowns(page, page.get_text("rawdict", sort=False))
         page_frames.append([(b["bbox"], sum(1 for l in b["lines"] if any(c["c"].strip() for s in l["spans"] for c in s["chars"])))
                             for b in d["blocks"] if b["type"] == 0])
         lines = []
@@ -3805,6 +3805,35 @@ def _label_value_groups(blocks):
     return out
 
 
+CONTINUES = "+\u2212-\u00d7\u00b7\u00b1"
+RELATION = re.compile("[=\u2264\u2265<>\u2248\u2261\u223c\u2260]")
+
+
+def _continued_number(rr, N, nums, cand, body):
+    """The number below, when a row belongs to ITS equation although the number above is nearer. A tall first
+    row with no number of its own (a sum with limits) can lie closer to the number of the equation above than
+    to its own, which sits on the last row. It goes to the number below only where everything says so: the row
+    lies wholly below the upper number's line, the upper number has an equation on its own line, the row ends
+    above the lower number and close to it, and the lower number's line begins with a sign that continues an
+    equation ("+ ...") and holds no relation sign of its own (so "−Δu = f" is not taken for a last row)."""
+    below = [M for M in nums if M["bbox"].y0 > N["bbox"].y0 + 1]
+    if not below or rr.y0 < N["bbox"].y1 - 1:
+        return None
+    M = min(below, key=lambda M: M["bbox"].y0)
+    if rr.y1 > M["bbox"].y0 + 1 or M["bbox"].y0 - rr.y1 > 3 * body:
+        return None
+    def on_line(K):
+        b = K["bbox"]
+        return [L for L in cand if min(L["bbox"].y1, b.y1) - max(L["bbox"].y0, b.y0) > 0.5 * b.height]
+    own = on_line(M)
+    if not on_line(N) or not own:
+        return None
+    first = min(own, key=lambda L: L["bbox"].x0)
+    if any(RELATION.search(L["text"]) for L in own):
+        return None
+    return M if first["text"].strip()[:1] in CONTINUES and first["text"].strip() else None
+
+
 def _ink(L):
     """Where a line's ink is. A big sign or a tall bracket of a math extension font (∑, a brace two rows high)
     hangs below its baseline, while the PDF's box for it may be one text line high and sit above: a line holding
@@ -3888,15 +3917,31 @@ def _one_column_bands(lines, nums, body):
             R.append(L)
         else:
             rows.append([L])
-    for R in rows:
-        rr = pymupdf.Rect(_ink(R[0]))
-        for L in R:
-            rr |= _ink(L)
-        d, N = min(((abs(mid(rr) - mid(N["bbox"])), N) for N in nums), key=lambda t: t[0])
-        if d <= 2.2 * body:
-            bands[id(N)] += R; rects[id(N)] |= rr
-        else:
-            left += R
+    # rows of a first line with no number of its own go to the number below, but only when one of them holds
+    # the equation's relation sign (the limits printed under the row above hold none)
+    moved = {}
+    def place_rows(first_rows):
+        for R in rows:
+            rr = pymupdf.Rect(_ink(R[0]))
+            for L in R:
+                rr |= _ink(L)
+            d, N = min(((abs(mid(rr) - mid(N["bbox"])), N) for N in nums), key=lambda t: t[0])
+            M = _continued_number(rr, N, nums, cand, body)
+            if M is not None:
+                moved.setdefault(id(M), []).append(R)
+                if id(M) in first_rows:
+                    d, N = 0, M
+            if d <= 2.2 * body:
+                bands[id(N)] += R; rects[id(N)] |= rr
+            else:
+                left.extend(R)
+    place_rows(())
+    first_rows = {k for k, RR in moved.items() if any(RELATION.search(L["text"]) for R in RR for L in R)}
+    if first_rows:
+        for N in nums:
+            bands[id(N)] = []; rects[id(N)] = pymupdf.Rect(N["bbox"])
+        del left[:]
+        place_rows(first_rows)
     # a piece stored right next to a band's piece in the PDF, on the same row, is part of that equation
     # (a numerator at the far end of a tall equation is closer to the next number down)
     band_of = {id(L): k for k, b in bands.items() for L in b}

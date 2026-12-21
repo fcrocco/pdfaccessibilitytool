@@ -26,7 +26,7 @@ OPERATORS = set("=+<>|∗*′·×÷\\±∓∈∉⊂⊃⊆⊇∩∪≠≈≡≤�
 INNER = set(",.;:()[]{}/!⌊⌋⌈⌉⟨⟩〈〉")
 OPEN, CLOSE = "([{⌊⌈⟨〈", ")]}⌋⌉⟩〉"
 ACCENT_CMD = {"˜": "tilde", "~": "tilde", "¯": "bar", "‾": "bar", "ˆ": "hat", "^": "hat", "˙": "dot", "¨": "ddot",
-              "ˇ": "check", "̃": "tilde", "̄": "bar", "̂": "hat", "̇": "dot"}
+              "ˇ": "check", "̃": "tilde", "̄": "bar", "̂": "hat", "̇": "dot", "\u20d7": "vec"}
 # names of functions and operators set upright inside a formula (log x, max(a, b)): part of the formula when
 # math follows them, written with their LaTeX command when there is one
 NAMES = {"log", "ln", "lg", "exp", "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "coth", "arcsin",
@@ -237,6 +237,14 @@ def _trim(st: Stream, a: int, b: int) -> tuple[int, int]:
     pair = dict(zip(OPEN, CLOSE))
     while True:
         changed = False
+        # "... Ĥ. (2) Reverse circuit": a list or equation number after the sentence's full stop is not math
+        k = b - 2
+        while k > a and st.chars[k].isdigit() and b - k <= 5:
+            k -= 1
+        if b - a > 4 and st.chars[b - 1] == ")" and k < b - 2 and st.chars[k] == "(" and st.space_before[k] \
+                and st.chars[k - 1] in ".;" and not st.level[k]:
+            b = k - 1
+            changed = True
         while a < b and (st.chars[a] in ",.;:!/" or st.chars[a] in CLOSE):
             a += 1
             changed = True
@@ -312,6 +320,17 @@ def latex(st: Stream, a: int, b: int, gl=None, bold_names: bool = False, atoms: 
         raw = st.raw[i]
         g = gl[i] if gl else None
         if raw in ACCENT_CMD and (raw not in "^~" or (i + 1 < b and st.chars[i + 1].isalpha())):
+            # a combining mark stored after its letter (the text's "r" + arrow above): it sits over that letter
+            # when the page shows it there, or, with no page to ask, when no letter follows it
+            if unicodedata.combining(raw) and items and i > a and not items[-1][2] and not st.space_before[i] \
+                    and items[-1][1] == list(st.level[i])[drop:] and st.chars[i - 1].isalpha():
+                pg = gl[i - 1] if gl else None
+                over = (pg.x0 - 1 <= (g.x0 + g.x1) / 2 <= pg.x1 + 1) if g is not None and pg is not None \
+                    else not (i + 1 < b and st.chars[i + 1].isalpha() and not st.space_before[i + 1]
+                              and st.level[i + 1] == st.level[i])
+                if over:
+                    items[-1] = ("\\%s{%s}" % (ACCENT_CMD[raw], items[-1][0]), items[-1][1], False)
+                    continue
             accent = ACCENT_CMD[raw]
             continue
         tok = _token(raw)
@@ -684,9 +703,9 @@ def _display_html(page, rect) -> str | None:
     become <sup> or <sub>. None when it isn't one line (stacked or split equations go to a model)."""
     import pymupdf
     R = pymupdf.Rect(rect)
-    from .symbols import fix_text, named_sign
+    from .symbols import MAPSTO_FONT, fix_text, name_unknowns, named_sign
     chars, wide = [], []
-    for b in page.get_text("rawdict", clip=R)["blocks"]:
+    for b in name_unknowns(page, page.get_text("rawdict", clip=R))["blocks"]:
         for L in b.get("lines", []):
             for sp in L["spans"]:
                 for c in sp["chars"]:
@@ -694,7 +713,7 @@ def _display_html(page, rect) -> str | None:
                     mid = ((cb.x0 + cb.x1) / 2, (cb.y0 + cb.y1) / 2)
                     if c["c"].strip() and R.contains(pymupdf.Point(*mid)):
                         ch = fix_text(sp["font"], c["c"]) or c["c"]     # an old math font's slot letters
-                        if "CMSY" in sp["font"] and ch == "\u2192" and chars and chars[-1][4] == "7" \
+                        if MAPSTO_FONT.search(sp["font"]) and ch == "\u2192" and chars and chars[-1][4] == "7" \
                                 and abs(chars[-1][1] - cb.x0) < 1:
                             x0 = chars.pop()[0]                        # TeX's \mapsto: a short bar, then the arrow
                             chars.append((x0, cb.x1, c["origin"][1], sp["size"], "\u21a6", False))
