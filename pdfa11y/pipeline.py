@@ -919,10 +919,13 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
             doc.notes.append(f"Put back {back} of {total} numbered display equation{'' if total == 1 else 's'} that "
                              f"the copy draws as pictures beside their numbers.")
         if back < total:
+            found = {id(b.carried_eq) for b in doc.blocks if getattr(b, "carried_eq", None)}
+            left = [f["num"] for f in own.get("formulas") or [] if f.get("display") and f.get("num") and id(f) not in found]
             doc.notes.append(f"{total - back} numbered display equation{' was' if total - back == 1 else 's were'} "
                              f"not found in the copy and {'is' if total - back == 1 else 'are'} left as "
-                             f"{'its number' if total - back == 1 else 'their numbers'} only. Check them against "
-                             f"the original.")
+                             f"{'its number' if total - back == 1 else 'their numbers'} only: "
+                             f"({'), ('.join(left[:30])}){', and more' if len(left) > 30 else ''}. Check "
+                             f"{'it' if total - back == 1 else 'them'} against the original.")
     if split:
         orig_lines = mixed.lines_in_page_order(verify.original_pdf_lines(typed_copy), scan_raw_lines, typed_pages)
         doc.raw_lines = orig_lines
