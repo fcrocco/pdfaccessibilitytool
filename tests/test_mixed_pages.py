@@ -137,3 +137,24 @@ def test_mixed_file_end_to_end(tmp_path):
     assert "explains the terms of use of the archive" in html     # the typed cover, read from its text
     assert "second reading at noon" in html                        # the scanned pages, read by OCR
     assert not os.path.exists(str(tmp_path / "out" / "_pages"))
+
+
+def test_scanned_page_formulas_are_added_to_the_typed_ones(tmp_path, monkeypatch):
+    """A mixed file: the scanned pages' formulas join the typed pages' formulas (none is dropped or renumbered)."""
+    from pdfa11y import extract_scan, formula_model, math_reader, pipeline
+    monkeypatch.setenv("MATH_READER", "free")
+    monkeypatch.setenv("MATH_MODEL_GRANITE", "x")
+    monkeypatch.setattr(formula_model, "run_model",
+                        lambda name, items, log: log.append({"program": "free model"}) or
+                        {it["id"]: r"\frac{1}{n}\sum_{i=1}^{n} h_i" for it in items})
+    monkeypatch.setitem(extract_scan.FORMULA_PNG, "5.0.0", b"png")
+    b = Block("para", text="h = 1/n sum h_i", page=5)
+    b.scan_formula = "5.0.0"
+    doc = Document(title="t", lang="en", blocks=[Block("para", text="typed", page=1), b], source_name="x",
+                   source_kind="scanned")
+    doc.math, doc.math_unmatched = {0: {"id": "r1.1", "page": 1}, "rd1.1": {"id": "rd1.1", "page": 1}}, [{"id": "r1.2"}]
+    out = pipeline.read_scan_math(doc, str(tmp_path), "x", {}, adding=True)
+    assert set(doc.math) == {0, "rd1.1", 1} and doc.math[1]["id"] == "s5.0.0"
+    assert doc.math_unmatched == [{"id": "r1.2"}]
+    assert [f["id"] for f in out["_info"]["formulas"]] == ["s5.0.0"]
+    assert not os.path.exists(tmp_path / "x_math.json")       # saved together with the typed reading instead
