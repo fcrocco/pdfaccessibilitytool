@@ -339,11 +339,18 @@ class Check:
         """Some stored accent of this kind stands over the base (whichever copy the text matching took)."""
         want = set(math_reader.fold(a.ch)) | {a.ch}
         m = 0.3 * a.size() if a.ok() else 2
-        for g in self.glyph_list:
+        for n, g in enumerate(self.glyph_list):
             if (set(_key(g.ch)) | {g.ch}) & want or (ext_font(g.font) and g.x1 - g.x0 > 2):
                 xc = (g.x0 + g.x1) / 2
                 if (bb[0] - m <= xc <= bb[2] + m) or (g.x0 <= bb[2] and g.x1 >= bb[0]):
                     return True
+                # a mark with no width of its own (a publisher's hat) is stored right beside its letter, and the
+                # place the PDF gives for it can be a word space away from where it is printed
+                if g.x1 - g.x0 < 0.1:
+                    for nx in self.glyph_list[max(0, n - 1):n] + self.glyph_list[n + 1:n + 2]:
+                        if nx is not None and abs(nx.oy - g.oy) < g.size \
+                                and bb[0] - 0.5 <= (nx.x0 + nx.x1) / 2 <= bb[2] + 0.5:
+                            return True
         return False
 
     def walk(self, e):
