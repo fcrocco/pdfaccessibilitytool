@@ -2380,6 +2380,28 @@ def _byline(blocks, n, first_page):
         and not re.search(r"\d", b.text or "")
 
 
+def _under_title(blocks, n, first_page, body):
+    """A line of a title block under the document's title (LaTeX's \\maketitle: the author or subtitle, then the
+    date), set centred under it in plain type a little larger than the text: not a heading."""
+    b = blocks[n]
+    r = getattr(b, "rect", None)
+    if b.page != first_page or r is None or getattr(b, "allbold", False) or getattr(b, "nlines", 1) > 2 \
+            or len((b.text or "").split()) > 12 or (b.text or "").rstrip().endswith((".", ":")):
+        return False
+    k = n - 1
+    while k >= 0 and blocks[k].kind in ("para", "heading") and blocks[k].page == first_page:
+        t = blocks[k]
+        tr = getattr(t, "rect", None)
+        if tr is None or abs((tr.x0 + tr.x1) / 2 - (r.x0 + r.x1) / 2) > 4 or r.y0 - tr.y1 > 4 * body:
+            return False
+        if getattr(t, "level_size", body) >= 1.3 * getattr(b, "level_size", body):
+            # the title: the first text of the page, above everything between
+            return all(x.kind not in ("para", "heading", "listitem") or x.page != first_page for x in blocks[:k])
+        r = tr
+        k -= 1
+    return False
+
+
 def _classify_headings(blocks, body, mastheads=()):
     cands = []
     # a column label of a numbered series ("Dependent 4" after "Dependent 1  Dependent 2  Dependent 3"): the others
@@ -2405,7 +2427,7 @@ def _classify_headings(blocks, body, mastheads=()):
             continue
         if b.page == first_page and mastheads and re.sub(r"[\W\d_]+", "", (b.text or "").lower()) in mastheads:
             continue                                     # the journal's name in the first page's masthead
-        if _byline(blocks, n, first_page):
+        if _byline(blocks, n, first_page) or _under_title(blocks, n, first_page, body):
             continue
         m = re.fullmatch(r"\s*([A-Z][a-z]+) (\d{1,2})\s*", b.text or "")
         if m and getattr(b, "form_page", False) and len(series.get((b.page, m.group(1)), ())) >= 3:
