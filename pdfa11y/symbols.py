@@ -295,7 +295,6 @@ def name_unknowns(page, d: dict) -> dict:
 
 
 PLACEHOLDERS_MIN = 5          # placeholder spaces on a page before its lines are put back together
-CLOSERS = ")]}.,;:!?\u2019\u201d\x27\""     # closing marks that touch the word before them
 
 
 def placeholder_spaces(d: dict, enough: int = PLACEHOLDERS_MIN) -> int:
@@ -427,9 +426,7 @@ def regather_scattered(d: dict) -> dict:
         for (x0, x1, first, last), t in inked:
             if groups and (x0 < groups[-1][0] - 0.05 * t[3]                      # inside or over the line
                            or x0 < groups[-1][0] + (0.3 if groups[-1][2].isalpha() and first.isalpha()
-                                                     else 0.05 if first in CLOSERS
-                                                     else -0.05) * t[3]):  # or touching it, mid-word
-                # (a sign set just after a letter, "ΔS" | ">", is a cell or a formula piece of its own)
+                                                     else 0.05) * t[3]):  # or touching it, mid-word
                 groups[-1][1].append(t)
                 if x1 > groups[-1][0]:
                     groups[-1][0], groups[-1][2] = x1, last
