@@ -96,20 +96,39 @@ def _json_obj(txt: str) -> dict:
     raw = t[t.index("{"):t.rindex("}") + 1]
     js = None
     try:
-        js = json.loads(raw)
+        js = json.loads(raw, strict=False)        # (a line break written inside a string: a multi-line equation)
     except ValueError:
         pass
     if js is None or _bad_values(js):
         try:
-            js = json.loads(_repair_backslashes(raw))
+            js = json.loads(_repair_backslashes(raw), strict=False)
         except ValueError:
-            raise BadReply("the reply’s JSON couldn’t be read")
+            js = _salvage_fields(raw)
+            if js is None:
+                raise BadReply("the reply’s JSON couldn’t be read")
         if isinstance(js, dict):    # outside LaTeX, "\nThe" was a line break, not \nu
             js = {k: re.sub(r"\\n(?=[A-Z\s]|$)", "\n", v) if isinstance(v, str) and k != "latex" else v
                   for k, v in js.items()}
     if not isinstance(js, dict):
         raise BadReply("the reply’s JSON wasn’t an object")
     return js
+
+
+def _salvage_fields(raw: str):
+    r"""The string fields of a reply that is JSON in shape but can't be read as JSON (a quotation mark left bare in
+    the LaTeX, a missing comma): each "name": "value" pair, read up to the quote that ends it (the one followed by
+    a comma or the closing brace). None when nothing can be read."""
+    out = {}
+    for m in re.finditer(r'"(\w+)"\s*:\s*"(.*?)"\s*(?=,\s*"\w+"\s*:|\s*}\s*$)', raw, re.S):
+        v = m.group(2)
+        try:
+            v = json.loads('"' + _repair_backslashes(v) + '"', strict=False)
+        except ValueError:
+            v = v.replace('\\"', '"').replace("\\\\", "\\")
+        out[m.group(1)] = v
+    for m in re.finditer(r'"(\w+)"\s*:\s*(true|false)\b', raw):
+        out.setdefault(m.group(1), m.group(2) == "true")
+    return out or None
 
 
 def _salvage_alt(partial: str) -> str:
@@ -369,9 +388,25 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
             try:
                 from .providers import Truncated
                 try:
-                    entry = parse_reply(provider.describe(png, prompt, max_tokens=_max_tokens(kind)), kind)
-                except Truncated as t:
-                    entry = parse_reply(t.text, kind, truncated=True)
+                    try:
+                        entry = parse_reply(provider.describe(png, prompt, max_tokens=_max_tokens(kind)), kind)
+                    except Truncated as t:
+                        entry = parse_reply(t.text, kind, truncated=True)
+                except BadReply as e:
+                    # a reply that couldn't be read gets one more request (the model words it afresh), so one
+                    # odd reply doesn't leave the picture or equation with nothing; logged like every request.
+                    # (Not for a small icon: a person names it quickly, and a set of them could double the time.)
+                    if kind == "icon":
+                        raise
+                    if ai_log is not None:
+                        ai_log[-1]["error"] = str(e)[:300]
+                        ai_log.append({**ai_log[-1], "time": datetime.datetime.now(datetime.timezone.utc).isoformat(
+                            timespec="seconds"), "note": "Asked again: the first reply couldn’t be used."})
+                        ai_log[-1].pop("error", None)
+                    try:
+                        entry = parse_reply(provider.describe(png, prompt, max_tokens=_max_tokens(kind)), kind)
+                    except Truncated as t:
+                        entry = parse_reply(t.text, kind, truncated=True)
                 note = entry.pop("note", None)
                 if note and ai_log is not None:
                     ai_log[-1]["note"] = note
