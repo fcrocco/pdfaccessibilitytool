@@ -243,6 +243,85 @@ def test_lost_title_or_author_informs_and_a_lost_notice_locks(app_env):
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
 
 
+def test_text_the_tool_is_unsure_of_is_settled_in_the_review(app_env):
+    """A place where the text differs is a required item of the review, with its text to edit; the report only says
+    where to resolve it. An approved change is built into the files."""
+    client, webapp, pdfdir = app_env
+    job_id = _job(client, webapp, pdfdir, "textreview.pdf")
+    get = lambda: webapp.db.get(job_id)
+    status = lambda: webapp.jobs.review_status(get(), webapp.jobs.load_result(get()), webapp.jobs.load_review(job_id))
+    old = "Students should complete each reading before the class meeting."
+    items = [{"id": "t1", "page": 1, "how": "edit", "passage": old, "text": old.replace("each", "every"), "place": "",
+              "formula": False, "original": ["should complete", "every", "reading before"], "count": 1},
+             {"id": "t2", "page": 1, "how": "look", "passage": "", "text": "", "place": "", "formula": True,
+              "original": ["", "", ""], "count": 2}]
+
+    def edit(r):
+        r["content_check"].update(identical=False, unexplained_count=2, review_items=items, differences=[
+            {"page": 1, "original": items[0]["original"], "accessible": None}], unexplained=[{"token": "every"}])
+    _edit_result(webapp, job_id, edit)
+    token = re.search(r'name="csrf" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
+    page = client.get(f"/jobs/{job_id}/review").text
+    assert "Check the Text (2)" in page and "Approve All Text" in page and "Review Text" in page
+    report = client.get(f"/jobs/{job_id}/report").text
+    assert "2 differences." in report and "/review#text-heading" in report
+    assert "Differences Between the Original" not in report
+    assert status()["text_pending"] == 2 and not status()["review_done"]
+    alts = {k: v for i, key in enumerate(webapp.jobs.load_review(job_id)["alts"])
+            for k, v in ((f"key_{i}", key), (f"alt_{i}", "A gray box"))}
+    form = {"csrf": token, "text_t1": items[0]["text"], **alts}
+    built = lambda: webapp.jobs.inputs_hash({**webapp.jobs.load_review(job_id), "alts": {}})
+    before = built()
+    client.post(f"/jobs/{job_id}/review", data={**form, "action": "approve:t2"})
+    assert status()["text_pending"] == 1
+    client.post(f"/jobs/{job_id}/review", data={**form, "action": "approve_text"})
+    assert status()["text_pending"] == 0 and status()["text_ok"] and built() != before     # a change to build in
+    client.post(f"/jobs/{job_id}/review", data={**form, "action": "undo:t1"})
+    assert status()["text_pending"] == 1 and built() == before
+    client.post(f"/jobs/{job_id}/review", data={**form, "text_t1": old, "action": "approve:t1"})
+    assert status()["text_ok"] and built() == before                         # approved as it stands: nothing to build
+    log = webapp.jobs.load_review(job_id)["text_review"]
+    assert log["t1"]["approved"] and not log["t1"]["changes"]
+    webapp.jobs.remove(job_id); webapp.db.delete(job_id)
+
+
+def test_report_this_problem_opens_the_document_only_with_the_emailed_link(app_env):
+    from urllib.parse import unquote
+    client, webapp, pdfdir = app_env
+    job_id = _job(client, webapp, pdfdir, "contact.pdf")
+    _edit_result(webapp, job_id, lambda r: r["allowed_changes_check"].update(ok=False, violations=[{"what": "x", "text": "y"}]))
+    page = client.get(f"/jobs/{job_id}/report").text
+    assert "Please tell the tool’s administrator" in page and "mailto:" not in page
+    webapp.contact.save("help@example.edu")
+    try:
+        page = client.get(f"/jobs/{job_id}/report").text
+        mail = unquote(re.search(r'mailto:[^"]+', page).group(0))
+        assert "Report This Problem" in page and mail.startswith("mailto:help@example.edu?subject=")
+        assert "contact.pdf" not in mail                                   # the file name can be private
+        path = re.search(r"/reported/\S+", mail).group(0)
+        shown = client.get(path).text
+        assert "The tool made a change it isn’t allowed to make" in shown and "contact.pdf" in shown
+        assert client.get(path + "/original").content[:4] == b"%PDF"
+        assert client.get(f"/reported/{job_id}/wrong").status_code == 404
+        assert "mailto:" not in client.get(f"/jobs/{job_id}/files/report").text        # a copy that travels names nobody
+        assert "Email the Administrator" in client.get("/about").text
+        client.post(path + "/fixed", data={"csrf": csrf(client)})
+        assert client.get(path).status_code == 404 and client.get(path + "/original").status_code == 404
+    finally:
+        webapp.contact.save("")
+    webapp.jobs.remove(job_id); webapp.db.delete(job_id)
+
+
+def test_error_log_says_what_failed_and_never_quotes_the_document(app_env):
+    client, webapp, pdfdir = app_env
+    trace = 'Traceback:\n  File "/x/pdfa11y/verify.py", line 12, in f\n    g()\nValueError: could not read “My Private Title.pdf”'
+    what = webapp.problems.of_failure(trace)
+    assert what == "Processing failed (ValueError, verify.py line 12)"
+    webapp.problems.record([what], "a" * 32); webapp.problems.record([what], "a" * 32); webapp.problems.record([what], "b" * 32)
+    row = next(r for r in webapp.problems.logged() if r["what"] == what)
+    assert row["documents"] == 2
+
+
 def test_differences_say_the_page_and_both_versions():
     from pdfa11y import verify
     lines = [(1, 100, 110, 800, "The first page has a well-"), (1, 112, 122, 800, "known opening sentence (it is short)."),
@@ -250,6 +329,8 @@ def test_differences_say_the_page_and_both_versions():
     page = "<main><p>The first page has a well-known opening sentence (it is short).</p>" \
            "<p>The second page tells how the experiment was weighed by hand.</p><p>Then it ends very quietly.</p></main>"
     r = verify.content_check(lines, page)
+    # (with each place's page area and words, which the review step uses: pdfa11y/text_review.py)
+    assert [d.pop("spot")["lines"][0][0] for d in r["differences"]] == [2, 3]
     assert r["unexplained_count"] == 3 and r["differences"] == [
         {"page": 2, "original": ["tells how the experiment was", "measured", "by hand. Then it"],
          "accessible": ["tells how the experiment was", "weighed", "by hand. Then it"]},
@@ -335,9 +416,9 @@ def test_lost_notice_title_and_author_are_put_back(tmp_path, monkeypatch):
 def test_cover_page_only_with_approved_wording_and_only_when_asked():
     from pdfa11y import allowed_changes
     notice = allowed_changes.fair_use_notice()
-    assert notice[0] == ("This document has been made accessible for educational purposes so that it can be read "
+    assert notice[0] == ("This document has been made accessible so that it can be read "
                          "with screen readers and other assistive technology.")
-    assert "17 U.S.C. § 107" in notice[2] and "§ 121" in notice[2]
+    assert "17 U.S.C. § 107" in notice[2] and "§ 121" not in notice[2]
     assert "checked by a person" in allowed_changes.fair_use_notice(scanned=True)[1]
     cover = ('<section class="fair-use-notice" data-a11y="added"><h2>About this accessible copy</h2>'
              + "".join(f"<p>{t}</p>" for t in notice) + "</section>")
@@ -357,7 +438,7 @@ def test_cover_page_toggle_and_change_log(app_env):
     webapp.worker.run_job(job_id)
     job = webapp.db.get(job_id)
     html = open(webapp.jobs.outputs(job)["html"]).read()
-    assert "About this accessible copy" in html and "students enrolled in this course" in html
+    assert "About this accessible copy" in html and "share, post, or sell it without permission" in html and "student" not in html
     page = client.get(f"/jobs/{job_id}").text
     assert "Remove the cover page" in page and "Deleted automatically" in page and "Change log" in page
 

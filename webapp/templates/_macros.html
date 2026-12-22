@@ -29,6 +29,7 @@
 {# What the review step covers, e.g. "Review Alt Text" or "Review Scanned Text". #}
 {% macro review_title(status) -%}
 {%- if status.alts_total and status.scanned -%}Review Alt Text and Scanned Text
+{%- elif status.text_total and not status.scanned -%}{{ "Review Text and Alt Text" if status.alts_total else "Review Text" }}
 {%- elif status.scanned -%}Review Scanned Text
 {%- else -%}Review Alt Text{%- endif -%}
 {%- endmacro %}
@@ -36,6 +37,7 @@
    proofread". Differences the content check found belong to the accessibility report's step. #}
 {% macro review_todo(status, result) -%}
 {%- set parts = [] -%}
+{%- if status.text_pending -%}{%- set _ = parts.append(status.text_pending ~ " place" ~ ("" if status.text_pending == 1 else "s") ~ " in the text to approve") -%}{%- endif -%}
 {%- set n = status.alts_pending or status.alts_missing -%}
 {%- if n -%}{%- set _ = parts.append(n ~ " image" ~ ("" if n == 1 else "s") ~ (" to approve" if status.alts_pending else (" needs alt text" if n == 1 else " need alt text"))) -%}{%- endif -%}
 {%- if status.ocr_pending -%}
@@ -67,10 +69,16 @@
 {%- endmacro %}
 {# Shown wherever the files are locked for good (a lost copyright notice, or a change the tool isn't
    allowed to make): what happened, that it isn't the person's doing, and the one thing to do. #}
-{% macro locked_panel(result, level=2) -%}
+{# The one thing to do about a problem in the tool. site: the tool's own address, for the link in the email; without it
+   (a downloaded report) or a contact address, the plain sentence. #}
+{% macro tell_admin(problem, job_id, site) -%}
+{% set url = report_link(problem, job_id, site) if site %}{% if url %}<a class="button button-outline button-report" href="{{ url }}">Report This Problem</a> <span class="hint report-hint">This opens an email. The administrator will be able to open this document to fix the problem.</span>{% else %}Please tell the tool’s administrator.{% endif %}
+{%- endmacro %}
+{% macro locked_panel(result, job_id, site, level=2) -%}
 <div class="panel panel-warn">
   <h{{ level }}>This Document Is Locked</h{{ level }}>
   <p>{{ result | lock_reason }} You didn’t do anything wrong. This is a problem in the tool, and the files are locked to respect copyright.</p>
-  <p><strong>What to do:</strong> Please tell the tool’s administrator. There’s nothing else for you to review or fix.</p>
+  <p>There’s nothing for you to review or fix.</p>
+  <p>{{ tell_admin(result | lock_reason, job_id, site) }}</p>
 </div>
 {%- endmacro %}

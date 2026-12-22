@@ -7,16 +7,48 @@
 <div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back to review.</p></div>
 {% else %}
 {% if notice %}<div class="notice" role="status"><p>{{ notice }}{% if left %} {{ left.text }} <a href="#{{ left.anchor }}">{{ left.link }}</a>{% endif %}</p></div>{% endif %}
-{% if items %}<p>Check that each image’s alt text says what the image means here, change it if needed, and choose <strong>Approve</strong>.{% if status.scanned %} Then proofread the scanned text below.{% endif %}</p>
-{% elif status.scanned %}<p>Proofread the scanned text below.</p>{% endif %}
-<p class="summary-line">{% filter capitalize_first %}{% if status.alts_total %}{{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} image{{ '' if status.alts_total == 1 else 's' }} approved{% if status.scanned %}; {% endif %}{% endif %}{% if status.scanned %}{{ 'scanned text proofread' if not status.ocr_pending else 'scanned text not yet proofread' }}{% endif %}{% if not status.alts_total and not status.scanned %}Nothing needs review{% endif %}{% endfilter %}.</p>
+{% if items and not texts %}<p>Check that each image’s alt text says what the image means here, change it if needed, and choose <strong>Approve</strong>.{% if status.scanned %} Then proofread the scanned text below.{% endif %}</p>
+{% elif status.scanned and not texts %}<p>Proofread the scanned text below.</p>{% endif %}
+<p class="summary-line">{% filter capitalize_first %}{% if status.text_total %}{{ status.text_total - status.text_pending }} of {{ status.text_total }} place{{ '' if status.text_total == 1 else 's' }} in the text approved{% if status.alts_total or status.scanned %}; {% endif %}{% endif %}{% if status.alts_total %}{{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} image{{ '' if status.alts_total == 1 else 's' }} approved{% if status.scanned %}; {% endif %}{% endif %}{% if status.scanned %}{{ 'scanned text proofread' if not status.ocr_pending else 'scanned text not yet proofread' }}{% endif %}{% if not status.alts_total and not status.scanned and not status.text_total %}Nothing needs review{% endif %}{% endfilter %}.</p>
 
 <form method="post" action="/jobs/{{ job.id }}/review" class="stack" novalidate>
   {{ csrf_field(csrf) }}
   {# pressing Enter in a text box uses the form's first button, so that is Save #}
   <button type="submit" class="visually-hidden" name="action" value="save" tabindex="-1" aria-hidden="true">Save</button>
+  {% if texts %}
+  <h2 id="text-heading">Check the Text ({{ texts | length }})</h2>
+  <p>The tool isn’t sure that these places match the original. Compare each one with its picture, change it if needed, and choose <strong>Approve</strong>.</p>
+  {% for t in texts %}
+  {% set terr = (errors | selectattr(0, 'equalto', 'text_' ~ t.id) | list) %}
+  {% set pic = pictures.get("text:" ~ t.id) %}
+  <fieldset id="text-{{ t.id }}" class="review-item {% if t.approved %}is-approved{% endif %} {% if terr %}has-error{% endif %}">
+    <legend>{{ 'Formulas on page ' if t.formula else 'Page ' }}{{ t.page }}</legend>
+    <div class="review-grid">
+      <div class="review-image">
+        <p class="context-label">Original</p>
+        {% if pic %}<img src="/jobs/{{ job.id }}/images/{{ pic }}" alt="{% if t.formula %}The formulas on page {{ t.page }} of the original{% else %}The original, which says: {{ (t.original | join(' ')) | trim }}{% endif %}" loading="lazy">
+        {% elif t.original[1] %}<p>{{ t.original[0] }} <strong>{{ t.original[1] }}</strong> {{ t.original[2] }}</p>{% else %}<p>No picture available.</p>{% endif %}
+      </div>
+      <div class="review-fields">
+        {% if t.formula %}<p>Some symbols in these formulas may be out of order in the accessible version.</p>
+        {% else %}
+        {% if terr %}<p class="field-error" id="text_{{ t.id }}-error"><span class="visually-hidden">Error:</span> {{ terr[0][1] }}</p>{% endif %}
+        <label for="text_{{ t.id }}">Accessible version<span class="visually-hidden">, page {{ t.page }}</span></label>
+        {% if t.how == 'add' %}<p class="hint" id="text_{{ t.id }}-hint">This text was missing, so the tool will add it. Empty the box to leave it out.</p>{% endif %}
+        <textarea id="text_{{ t.id }}" name="text_{{ t.id }}" rows="{{ [2, (t.text | length) // 55 + 1] | max }}"{% if terr %} aria-invalid="true" aria-describedby="text_{{ t.id }}-error"{% elif t.how == 'add' %} aria-describedby="text_{{ t.id }}-hint"{% endif %}>{{ t.text }}</textarea>
+        {% endif %}
+        <div class="approve-row">{{ approve_row(t.id, t.approved, ('formulas on page ' if t.formula else 'text on page ') ~ t.page) }}</div>
+      </div>
+    </div>
+  </fieldset>
+  {% endfor %}
+  {% if status.text_pending %}
+  <div class="approve-all"><button type="submit" class="button button-outline" name="action" value="approve_text">Approve All Text</button></div>
+  {% endif %}
+  {% endif %}
   {% if items %}
   <h2 id="images-heading">Images ({{ items|length }})</h2>
+  {% if texts %}<p>Check that each image’s alt text says what the image means here, change it if needed, and choose <strong>Approve</strong>.</p>{% endif %}
   {% for it in items %}
   {% set err = (errors | selectattr(0, 'equalto', 'alt_' ~ it.i) | list) %}
   <fieldset id="image-{{ it.i }}" class="review-item {% if it.approved %}is-approved{% endif %} {% if err %}has-error{% endif %}">
@@ -61,7 +93,7 @@
   <div class="approve-all"><button type="submit" class="button button-outline" name="action" value="approve_all" aria-describedby="approve-all-hint">Approve All Images…</button>
     <span class="hint" id="approve-all-hint">Skips images with no alt text.</span></div>
   {% endif %}
-  {% elif not status.scanned %}
+  {% elif not status.scanned and not texts %}
   <p>This document has no images that need alt text.</p>
   {% endif %}
 

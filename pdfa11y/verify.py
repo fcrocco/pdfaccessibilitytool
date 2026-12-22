@@ -743,6 +743,99 @@ def _char_reconcile(a, b, hy=False):
     return [(k, w) for k, w in left_a], [(k, w) for k, w in left_b]
 
 
+SET_APART = "letters set apart (map letters, margin marks, and letter-spaced words)"
+
+
+def _same_after_all(left_d, left_i, orig_tok, out_tok, line_of, kept, raw, art_text, breaks, page_of, opcodes, cats, told):
+    """The last look at what the comparison couldn't pair, so that only real differences are left. Each rule needs
+    proof that the text is there; what it settles is counted by category like every other layout difference.
+    left_d, left_i: [(token, index)] missing from the copy, and only in the copy. told: how many of each token the
+    remediation reported as left out. Returns what is still unexplained."""
+    from collections import Counter
+    o, c = Counter(orig_tok), Counter(out_tok)
+
+    def drop(left, gone, cat):
+        if gone:
+            cats[cat] = cats.get(cat, 0) + len(gone)
+        return [x for x in left if x[1] not in gone]
+    moved = "moved (reading order)"
+    # 1. the copy holds the word as often as the original does: none was lost or added, only paired differently
+    for left, a, b, own in ((left_d, o, c, told), (left_i, c, o, {})):
+        seen, gone = Counter(), set()
+        for w, i in left:
+            seen[w] += 1
+            if seen[w] > a[w] - b[w] - own.get(w, 0):
+                gone.add(i)
+        if left is left_d:
+            keep_d = drop(left, gone, moved)
+        else:
+            keep_i = drop(left, gone, moved)
+    left_d, left_i = keep_d, keep_i
+    # 2. a page number or running line the copy kept, and a bullet printed between items, are the original's own
+    art, bullets = Counter(tokens(art_text)), Counter(ch for ch in raw if ch in BULLETS + "*•")
+    kept_art, kept_bul = set(), set()
+    for w, j in left_i:
+        if art[w] > 0:
+            art[w] -= 1
+            kept_art.add(j)
+        elif w in bullets and c[w] <= bullets[w]:
+            kept_bul.add(j)
+        elif w == "-" and 0 < j < len(out_tok) - 1 and (out_tok[j - 1], out_tok[j + 1]) in breaks:
+            kept_bul.add(j)                               # "non-" at a line end, "zero" on the next: the hyphen is printed
+    left_i = drop(left_i, kept_art, "page header/footer/number (artifact)")
+    left_i = drop(left_i, kept_bul, "spacing, line-break hyphen, or script order (layout)")
+    # 3. a word printed letter by letter ("M edi terrane an") that the copy holds whole
+    extra = Counter({w: c[w] - o[w] for w, _ in left_i if len(w) >= 5 and c[w] > o[w]})
+    gone, back = set(), set()
+    for w, i in left_d:
+        if i in gone:
+            continue
+        spans = ((a, b) for n in range(2, 16) for a in range(max(0, i - n + 1), i + 1) for b in (a + n,) if b <= len(orig_tok))
+        for a, b in spans:
+            word = "".join(orig_tok[a:b])
+            if extra.get(word, 0) > 0:
+                extra[word] -= 1
+                gone |= {k for _, k in left_d if a <= k < b}
+                back |= {next(j for x, j in left_i if x == word and j not in back)}
+                break
+    left_d, left_i = drop(left_d, gone, "spacing or sub/superscript markup (layout)"), [x for x in left_i if x[1] not in back]
+    # 4. a formula's letters and digits read in another order: the same characters missing and added on one page.
+    # Ordinary words never count (four letters or more in a row)
+    at_page = {}
+    for op, i1, i2, j1, j2 in opcodes:
+        for j in range(j1, j2):
+            at_page[j] = page_of[min(i1 + (j - j1 if op == "equal" else 0), len(page_of) - 1)] if page_of else None
+    piece = lambda w: not re.search(r"[A-Za-zÀ-ɏ]{4,}", w)
+    for pg in {page_of[i] for _, i in left_d} if page_of else ():
+        D = [(w, i) for w, i in left_d if page_of[i] == pg and piece(w)]
+        I = [(w, j) for w, j in left_i if at_page.get(j) == pg and piece(w)]
+        cd, ci = Counter("".join(w for w, _ in D)), Counter("".join(w for w, _ in I))
+        both, gd, gi = cd & ci, set(), set()
+        for side, out in ((D, gd), (I, gi)):
+            pool = Counter(both)
+            for w, k in sorted(side, key=lambda x: -len(x[0])):
+                need = Counter(w)
+                if not need - pool:
+                    pool -= need
+                    out.add(k)
+        # (only when what is settled on the two sides is the same characters)
+        if gd and gi and Counter("".join(w for w, i in D if i in gd)) == Counter("".join(w for w, j in I if j in gi)):
+            left_d = drop(left_d, gd, "spacing, line-break hyphen, or script order (layout)")
+            left_i = [x for x in left_i if x[1] not in gi]
+    # 5. capital letters standing alone on their line: a map's compass and grid letters, the mark beside a margin
+    # question, a heading printed letter by letter. Not beside a formula, where a lone letter is a variable
+    math = re.compile(r"[=∫∑∏√∂±×÷≤≥≈∈∞^_|+−\u0370-\u03ff\U0001d400-\U0001d7ff]")
+    one = lambda k: 0 <= k < len(kept) and re.fullmatch(r"\s*[^\W\d_]\s*", kept[k]) is not None
+    alone = set()
+    for w, i in left_d:
+        k = line_of[i]
+        spelled = one(k) and any(all(one(x) for x in range(a, a + 3)) for a in (k - 2, k - 1, k))   # "R", "e", "d"
+        if (spelled or re.fullmatch(r"\s*(?:\d{1,3}\s*°\s*[NSEW]|[A-Z]{1,2}(?:\s+[A-Z]{1,2})*)\s*", kept[k])) \
+                and not any(math.search(t) for t in kept[max(0, k - 3):k + 4]):
+            alone.add(i)
+    return drop(left_d, alone, SET_APART), left_i
+
+
 def _tokens_page(lines: list, pages: list, toks: list) -> list:
     """The page each token of the joined original text is printed on. Joining a word hyphenated at a line end changes
     the tokens but never the other characters, so counting those finds each token's line."""
@@ -758,10 +851,13 @@ def _tokens_page(lines: list, pages: list, toks: list) -> list:
     return out
 
 
-def _differences(opcodes, orig_tok, out_tok, left_d, left_i, page_of, around=5) -> list:
+def _differences(opcodes, orig_tok, out_tok, left_d, left_i, page_of, line_of=(), lines=(), around=5) -> list:
     """The unexplained differences as a reader meets them: [{"page", "original", "accessible"}], each side
     [words before, the words that differ, words after], or None where that side has nothing. Neighbouring words are one
-    difference. A word of one side is set beside one of the other only when the comparison replaced one by the other."""
+    difference. A word of one side is set beside one of the other only when the comparison replaced one by the other.
+    line_of: the original's line each word is printed on, and lines: those lines, for "spot" (what the review step
+    needs to show and place the words: the page area, the words around on both sides, and whether whole printed
+    lines are missing)."""
     def pieces(left, toks, lo, hi):
         out = []
         for _, i in left:
@@ -771,7 +867,7 @@ def _differences(opcodes, orig_tok, out_tok, left_d, left_i, page_of, around=5) 
                 else:
                     out.append([i, i])
         return [(a, [_words_text(toks[max(0, a - around):a]), _words_text(toks[a:b + 1]),
-                     _words_text(toks[b + 1:b + 1 + around])]) for a, b in out]
+                     _words_text(toks[b + 1:b + 1 + around])], b) for a, b in out]
     rows = []
     for op, i1, i2, j1, j2 in opcodes:
         if op == "equal":
@@ -783,7 +879,19 @@ def _differences(opcodes, orig_tok, out_tok, left_d, left_i, page_of, around=5) 
             pairs = list(zip(gone, new))
         for g, n in pairs:
             at = g[0] if g else min(i1, len(orig_tok) - 1)
-            rows.append({"page": page_of[at] if page_of else None, "original": g and g[1], "accessible": n and n[1]})
+            row = {"page": page_of[at] if page_of else None, "original": g and g[1], "accessible": n and n[1]}
+            if lines and at < len(line_of):
+                last = g[2] if g else at
+                ka, kb = line_of[at], line_of[last]
+                j = n[0] if n else j1
+                row["spot"] = {
+                    "lines": [list(lines[k][:5]) for k in range(ka, kb + 1)][:12],
+                    "whole": bool(g) and (at == 0 or line_of[at - 1] != ka)
+                    and (last + 1 >= len(line_of) or line_of[last + 1] != kb),
+                    "before": orig_tok[max(0, at - 40):at], "after": orig_tok[last + 1:last + 41],
+                    "copy_before": out_tok[max(0, j - 12):j],
+                    "copy": out_tok[j:n[2] + 1] if n else [], "copy_after": out_tok[(n[2] + 1 if n else j):][:12]}
+            rows.append(row)
     return rows
 
 
@@ -1006,17 +1114,29 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
             left_i = [(w, i) for w, i in left_i if i not in run]
             ic["."] -= n_dots
             cats["dot leaders (layout)"] += n_dots
+    pages = [l[0] for i, l in enumerate(original_lines) if i not in art]
+    page_of = _tokens_page(kept, pages, orig_tok) if left_d or left_i else []
+    line_of = _tokens_page(kept, list(range(len(kept))), orig_tok) if left_d or left_i else []
+    if left_d or left_i:
+        told = Counter()
+        for (w, _) in dele:
+            told[w] += 1
+        told -= Counter(w for w, _ in left_d)                  # what "explained" above already accounts for
+        breaks = {(a, b) for a, b in re.findall(r"(\w+)-[ \t]*\n[ \t]*(\w+)", "\n".join(kept))}
+        left_d, left_i = _same_after_all(
+            left_d, left_i, orig_tok, out_tok, line_of, kept,
+            "\n".join(l[4] for l in original_lines), " ".join(original_lines[i][4] for i in sorted(art)), breaks, page_of,
+            sm.get_opcodes(), cats, told)
     unexplained = ([{"type": "missing from copy", "token": w, "context": " ".join(orig_tok[max(0, i - 7):i + 8])}
                     for w, i in left_d] +
                    [{"type": "not in original", "token": w, "context": " ".join(out_tok[max(0, i - 7):i + 8])}
                     for w, i in left_i])
-    pages = [l[0] for i, l in enumerate(original_lines) if i not in art]
     return {
         "identical": not unexplained,
         "differences": _differences(sm.get_opcodes(), orig_tok, out_tok, left_d, left_i,
-                                    _tokens_page(kept, pages, orig_tok))[:300] if unexplained else [],
+                                    page_of, line_of, [l for i, l in enumerate(original_lines) if i not in art])[:300] if unexplained else [],
         "original_tokens": len(orig_tok), "copy_tokens": len(out_tok),
-        "unexplained_count": sum(dc.values()) + sum(ic.values()),
+        "unexplained_count": len(unexplained),
         "unexplained": unexplained[:300],
         "allowed_differences": dict(cats),
         "sequence_match": round(sum(b.size for b in sm.get_matching_blocks()) / max(1, len(orig_tok)), 4),

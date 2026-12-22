@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from pdfa11y import remembered
-from . import ai_settings, db, jobs, math_settings, users, worker
+from . import ai_settings, contact, db, jobs, math_settings, problems, users, worker
 from .wording import allowed_differences, lock_reason, lost_details, lost_images, lost_notices, title_case
 from .config import settings
 from pdfa11y.providers import _norm as _norm_provider, guess_where
@@ -55,6 +55,8 @@ MESSAGES = {
     "password_changed": "Your password was changed.",
     "prefs_saved": "Your preferences were saved.",
     "account_saved": "The account was updated.",
+    "problem_fixed": "Marked as fixed. The link in the email no longer opens the document.",
+    "contact_saved": "The contact email was saved.",
     "account_removed": "The account and all its documents were deleted.",
 }
 
@@ -93,6 +95,8 @@ templates.env.filters["capitalize_first"] = lambda t: t[:1].upper() + t[1:] if t
 templates.env.globals["STATUS_LABELS"] = db.STATUS_LABELS
 templates.env.globals["status_label"] = db.status_label
 templates.env.globals["settings"] = settings
+templates.env.globals["contact_link"] = contact.link
+templates.env.globals["report_link"] = problems.report_link
 
 
 def _static_version():
@@ -489,6 +493,8 @@ def _review_label(status) -> str:
     """Name of the review step; matches review_title in _macros.html."""
     if status["scanned"]:
         return "Review Alt Text and Scanned Text" if status["alts_total"] else "Review Scanned Text"
+    if status["text_total"]:
+        return "Review Text and Alt Text" if status["alts_total"] else "Review Text"
     return "Review Alt Text"
 
 
@@ -521,11 +527,15 @@ def _review_left(status, review) -> dict:
     empty = [i for i, v in enumerate(alts) if not v.get("decorative") and not (v.get("alt") or "").strip()]
     waiting = [i for i, v in enumerate(alts) if not v.get("approved") and i not in empty]
     one = lambda n: "image still needs" if n == 1 else "images still need"
-    parts = ([f"{len(empty)} {one(len(empty))} alt text."] if empty else []) \
+    n = status.get("text_pending", 0)
+    parts = ([f"{n} place{' in the text still needs' if n == 1 else 's in the text still need'} your approval."] if n else []) \
+        + ([f"{len(empty)} {one(len(empty))} alt text."] if empty else []) \
         + ([f"{len(waiting)} {one(len(waiting))} your approval."] if waiting else []) \
         + (["The scanned text still needs proofreading."] if status["ocr_pending"] else [])
     if not parts:
         return {}
+    if n:
+        return {"text": " ".join(parts), "anchor": "text-heading", "link": "Go to the text"}
     first = f"image-{min(empty + waiting)}" if empty or waiting else ""
     return {"text": " ".join(parts), "anchor": first or "ocr-heading",
             "link": ("Go to the first one" if len(empty + waiting) > 1 else "Go to the image") if first
@@ -543,6 +553,7 @@ def review_page(request: Request, job_id: str, done: str = "", approved: int = 0
     return page(request, "review.html", title=f"{title_case(_review_label(status))}: {job['original_name']}", job=job,
                 result=result, review=review, items=_review_items(job, result, review),
                 suspects=result.get("ocr_suspects") or [], status=status, pictures=_image_index(job),
+                texts=jobs.text_items(result, review),
                 auto_fixes=_auto_corrections(result, review),
                 left=_review_left(status, review) if done else {},
                 notice={"saved": "Saved.", "approved_all": _approved_all_notice("image", approved)}.get(done, ""),
@@ -581,6 +592,22 @@ async def review_save(request: Request, job_id: str):
         if approved and v.get("source") in ("ai-draft", "icon-text", "divider", "missing", "remembered", ""):
             v["source"] = "reviewer"
         v["approved"] = approved
+    # text that differs from the original: the wording in each box is kept, and Approve All Text approves every one
+    answers = dict(review.get("text_review") or {})
+    for t in jobs.text_items(result, review):
+        if t["how"] != "look" and f"text_{t['id']}" not in form:
+            continue
+        text = " ".join(str(form.get(f"text_{t['id']}", "")).split())
+        approved = t["approved"] if item != t["id"] else action == "approve"
+        if action == "approve_text":
+            approved = True
+        if approved and t["how"] == "edit" and not text:
+            errors.append((f"text_{t['id']}", f"Page {t['page']}: the text can’t be empty."))
+            text, approved = t["text"], False
+        answers[t["id"]] = {"text": text, "approved": approved, "page": t["page"],
+                            "changes": t["how"] != "look" and text != t["passage"]}
+    if answers:
+        review["text_review"] = answers
     # OCR corrections: suspects list + free-form rows
     fixes = {}
     for j in range(int(form.get("suspect_count", 0) or 0)):
@@ -621,6 +648,7 @@ async def review_save(request: Request, job_id: str):
                     title=f"{title_case(_review_label(status))} (Errors): {job['original_name']}",
                     job=job, result=result, review=review, items=_review_items(job, result, review),
                     suspects=result.get("ocr_suspects") or [], status=status, pictures=_image_index(job),
+                texts=jobs.text_items(result, review),
                     auto_fixes=_auto_corrections(result, review),
                     errors=errors, alt_max=ALT_MAX, busy=False)
     left = _review_left(jobs.review_status(job, result, review), review)
@@ -628,6 +656,8 @@ async def review_save(request: Request, job_id: str):
         _settle(job, result, review, left=True)
         if action == "approve_all":
             return RedirectResponse(f"/jobs/{job_id}/review/approve-all", status_code=303)
+        if action == "approve_text" or action in ("approve", "undo") and item in answers:
+            return RedirectResponse(f"/jobs/{job_id}/review#" + (f"text-{item}" if item else "text-heading"), status_code=303)
         if action in ("approve", "undo") and item.isdigit():
             return RedirectResponse(f"/jobs/{job_id}/review#image-{item}", status_code=303)
         return RedirectResponse(f"/jobs/{job_id}/review?done=saved", status_code=303)     # and say what is left
@@ -1233,6 +1263,53 @@ def preview(request: Request, job_id: str):
     return Response(html, media_type="text/html", headers={"Content-Security-Policy": "sandbox"})
 
 
+def _reported(request, job_id, code):
+    """A document someone reported a problem with, for an administrator who has the link from their email."""
+    if settings.multi_user:
+        require_admin(request)
+    try:
+        job = db.get(job_id) if problems.opens(job_id, code) else None
+    except ValueError:
+        job = None
+    if not job:
+        raise HTTPException(404, "This link no longer works. The problem was marked fixed, or the document was deleted.")
+    return job
+
+
+@app.get("/reported/{job_id}/{code}", response_class=HTMLResponse)
+def reported_page(request: Request, job_id: str, code: str):
+    job = _reported(request, job_id, code)
+    result = jobs.load_result(job)
+    what = problems.in_result(result) if result and job["status"] != "failed" else [problems.of_failure(job["error"] or "")]
+    return page(request, "reported.html", title="Reported Problem", job=job, code=code, what=what, files=jobs.outputs(job))
+
+
+@app.get("/reported/{job_id}/{code}/{label}")
+def reported_file(request: Request, job_id: str, code: str, label: str):
+    job = _reported(request, job_id, code)
+    base = os.path.splitext(job["original_name"])[0]
+    if label == "original":
+        return FileResponse(jobs.source_path(job_id), media_type="application/pdf", filename=job["original_name"])
+    result = jobs.load_result(job)
+    if label == "report" and result:
+        return _record_file("report_file.html", "accessibility report", job, heading="Accessibility Report",
+                            **_report_context(job, result))
+    out = jobs.outputs(job)
+    if label == "html" and "html" in out:
+        return Response(jobs.html_bytes(job), media_type="text/html", headers={"Content-Security-Policy": "sandbox"})
+    if label == "pdf" and "pdf" in out:
+        return FileResponse(out["pdf"], media_type=MEDIA["pdf"], filename=DOWNLOAD_NAMES["pdf"].format(n=base))
+    raise HTTPException(404, "That file isn’t available for this document.")
+
+
+@app.post("/reported/{job_id}/{code}/fixed")
+def reported_fixed(request: Request, job_id: str, code: str, csrf: str = Form("")):
+    check_csrf(request, csrf)
+    _reported(request, job_id, code)
+    problems.close(job_id)
+    return RedirectResponse(("/admin" if settings.multi_user else "/jobs") + "?msg=problem_fixed", status_code=303)
+
+
 @app.get("/about", response_class=HTMLResponse)
 def about(request: Request):
     return page(request, "about.html", title="About and Privacy", **ai_context())
@@ -1462,7 +1539,21 @@ def admin_page(request: Request):
     require_admin(request)
     q = db.queue_summary()
     return page(request, "admin.html", title="Admin: Accounts and Usage", accounts=users.all_users(), queue=q,
-                errors=[], form={}, new_password=None)
+                errors=[], form={}, new_password=None, contact_email=contact.address(), problem_log=problems.logged())
+
+
+@app.post("/admin/contact")
+def admin_contact(request: Request, contact_email: str = Form(""), csrf: str = Form("")):
+    """The address the "Email the Administrator" links write to; empty takes the links away."""
+    check_csrf(request, csrf)
+    require_admin(request)
+    email = contact_email.strip()
+    if email and not users.valid_email(email.lower()):
+        return page(request, "admin.html", status_code=400, title="Admin (Errors): Accounts and Usage", accounts=users.all_users(),
+                    queue=db.queue_summary(), form={}, new_password=None, contact_email=email, problem_log=problems.logged(),
+                    errors=[("contact_email", "Enter a full email address, such as jsmith@university.edu, with no spaces.")])
+    contact.save(email)
+    return RedirectResponse("/admin?msg=contact_saved", status_code=303)
 
 
 @app.post("/admin/users")
@@ -1494,7 +1585,7 @@ def admin_add_user(request: Request, username: str = Form(""), display_name: str
                 accounts=users.all_users(), queue=db.queue_summary(), errors=errors,
                 form={} if created else {"username": username, "display_name": display_name, "email": email,
                                          "is_admin": is_admin},
-                created=created, new_password=pw)
+                created=created, new_password=pw, contact_email=contact.address(), problem_log=problems.logged())
 
 
 def _target(request, user_id: int):
@@ -1565,6 +1656,20 @@ def admin_user_action(request: Request, user_id: int, action: str = Form(""), co
 @app.get("/healthz")
 def healthz():
     return {"ok": True, "time": time.time()}
+
+
+@app.exception_handler(Exception)
+async def server_error(request: Request, exc: Exception):
+    """A fault in the app itself: noted in the Error Log by its kind and place, never its message."""
+    import traceback
+    last = traceback.extract_tb(exc.__traceback__)[-1:]
+    try:
+        problems.record([f"A page of the tool failed ({type(exc).__name__}"
+                         + (f", {os.path.basename(last[0].filename)} line {last[0].lineno}" if last else "") + ")"])
+    except Exception:
+        pass
+    return HTMLResponse("<!DOCTYPE html><html lang=\"en\"><title>Something Went Wrong</title><h1>Something Went Wrong</h1>"
+                        "<p>The page couldn’t be shown. Go back and try again.</p></html>", status_code=500)
 
 
 @app.exception_handler(StarletteHTTPException)

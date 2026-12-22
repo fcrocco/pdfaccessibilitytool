@@ -14,7 +14,7 @@ import threading
 import time
 import traceback
 
-from . import ai_settings, db, jobs, math_settings, users
+from . import ai_settings, db, jobs, math_settings, problems, users
 from .config import settings
 
 log = logging.getLogger("webapp.worker")
@@ -75,6 +75,7 @@ def run_job(job_id: str) -> None:
     if not ok:
         db.update(job_id, status="failed", error=err or "The tool stopped with an error.",
                   finished_at=time.time())
+        _note([problems.of_failure(err)], job_id)
         log.warning("job %s failed after %.0fs", job_id, time.time() - t0)
         return
     if db.get(job_id) is None:      # deleted (or its account removed) while it ran
@@ -91,6 +92,7 @@ def run_job(job_id: str) -> None:
     db.update(job_id, status=jobs.settled_status(status), inputs_hash=built,
               finished_at=time.time())
     _log_run(job_id, n, result)
+    _note(problems.in_result(result), job_id)
     users.add_usage(job.get("owner_id"), runs=1, ai_requests=int((result.get("ai") or {}).get("requests") or 0))
     log.info("job %s run %s finished in %.0fs", job_id, n, time.time() - t0)
 
@@ -107,10 +109,22 @@ def _log_run(job_id, n, result):
                         corrections=[f"{c.get('category')}: “{c.get('before')}” → “{c.get('after')}”"
                                      for c in result.get("corrections") or []],
                         left_out=[(f"Page {d['page']}, " if d.get("page") else "") + f"{d.get('category')}: “{d.get('text')}”" for d in result.get("dispositions") or []],
+                        differences=[f"Page {d['page']}: " + "; ".join(
+                            f"{side} “{' '.join(x for x in words if x)}”" for side, words in
+                            (("original", d.get("original")), ("accessible version", d.get("accessible"))) if words)
+                            for d in cc.get("differences") or []],
                         text_unchanged=bool(cc.get("identical")), only_allowed_changes=bool(ac.get("ok", True)),
                         attribution_kept=bool(at.get("ok", True)), ai_requests=(result.get("ai") or {}).get("requests", 0))
     except Exception as e:  # the log must never fail a job
         log.warning("change log for %s failed: %s", job_id, type(e).__name__)
+
+
+def _note(what, job_id):
+    """The Error Log on the Admin page; it must never fail a job."""
+    try:
+        problems.record(what, job_id)
+    except Exception as e:
+        log.warning("error log failed: %s", type(e).__name__)
 
 
 def _log_error(what, e):
@@ -140,6 +154,7 @@ def _loop():
             _log_error("worker error", e)
             if job_id:
                 db.update(job_id, status="failed", error=f"Internal error: {e}")
+                _note([problems.of_failure("".join(traceback.format_exception(e)))], job_id)
         _stop.wait(2)
 
 

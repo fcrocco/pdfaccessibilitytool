@@ -84,6 +84,14 @@ def review_changes(before: dict, after: dict) -> list:
     for w in sorted(set(fa) | set(fb)):
         if fa.get(w) != fb.get(w):
             out.append(f"OCR correction: “{w}” → “{fb[w]}”" if w in fb else f"OCR correction removed: “{w}” → “{fa[w]}”")
+    ra, rb = before.get("text_review") or {}, after.get("text_review") or {}
+    for k in sorted(rb):
+        a, b = ra.get(k) or {}, rb[k]
+        where = f"Text difference on page {b.get('page')}" if b.get("page") else "Text difference"
+        if b.get("changes") and b.get("text") != a.get("text"):
+            out.append(f"{where}: text set to “{b['text']}”")
+        if bool(a.get("approved")) != bool(b.get("approved")):
+            out.append(f"{where}: {'approved' if b.get('approved') else 'approval withdrawn'}")
     ta, tb = before.get("table_fixes") or {}, after.get("table_fixes") or {}
     for k in sorted(set(ta) | set(tb)):
         if ta.get(k) != tb.get(k):
@@ -214,6 +222,10 @@ def inputs_hash(review: dict) -> str:
         content["math_keep_text"] = sorted(review["math_keep_text"])
     if review.get("math_layout_ok"):
         content["math_layout_ok"] = sorted(review["math_layout_ok"])
+    # approving text as it stands changes nothing in the files; only an approved wording that differs does
+    changed_text = {k: v["text"] for k, v in (review.get("text_review") or {}).items() if v.get("approved") and v.get("changes")}
+    if changed_text:
+        content["text_review"] = dict(sorted(changed_text.items()))
     if review.get("field_labels"):
         content["field_labels"] = dict(sorted(review["field_labels"].items()))
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
@@ -244,6 +256,10 @@ def write_sidecars(job_id, review: dict, rdir: str):
     if review.get("field_labels"):
         # names the reviewer gave a form's fill-in boxes (Review Form Boxes)
         fixes["__field_labels__"] = dict(review["field_labels"])
+    if any(v.get("approved") for v in (review.get("text_review") or {}).values()):
+        # approved text of the places where the accessible version differs (pdfa11y/text_review.py)
+        fixes["__text_review__"] = {k: {"text": v["text"], "approved": True}
+                                    for k, v in review["text_review"].items() if v.get("approved")}
     fixes_path = None
     if fixes:
         fixes_path = os.path.join(rdir, "fixes.json")
@@ -283,6 +299,28 @@ def write_math_sidecar(job_id, job, review: dict, rdir: str):
     return p
 
 
+def text_items(result, review) -> list:
+    """The places where the accessible version's text differs from the original, for the review step (none for older
+    results): each with what the person has written and approved. Formulas the tool left as printed are approved in
+    Review Formulas, so they aren't asked about twice."""
+    answers = (review or {}).get("text_review") or {}
+    out = []
+    for it in ((result or {}).get("content_check") or {}).get("review_items") or []:
+        if it.get("formulas_page"):
+            continue
+        a = answers.get(it["id"]) or {}
+        out.append({**it, "text": a.get("text", it["text"]), "approved": bool(a.get("approved"))})
+    return out
+
+
+def text_matches(result, review, formulas_left: int) -> bool:
+    """Whether the accessible version's text is the original's, or a person approved each place where it differs."""
+    cc = (result or {}).get("content_check") or {}
+    places = cc.get("review_items") or []
+    return bool(cc.get("identical")) or bool(places) and all(it["approved"] for it in text_items(result, review)) \
+        and not (formulas_left and any(it.get("formulas_page") for it in places))
+
+
 def review_status(job, result, review) -> dict:
     """What still needs a person before the files can be called final."""
     alts = review.get("alts", {})
@@ -290,7 +328,11 @@ def review_status(job, result, review) -> dict:
     missing = [k for k, v in alts.items() if not v.get("decorative") and not (v.get("alt") or "").strip()]
     scanned = bool(result and result.get("kind") == "scanned")
     ocr_pending = scanned and not review.get("ocr_reviewed")
-    content_ok = bool(result and result.get("content_check", {}).get("identical")
+    texts = text_items(result, review)
+    text_left = sum(not it["approved"] for it in texts)
+    math = formulas_status(load_math(job), review)
+    text_ok = text_matches(result, review, math["left"])
+    content_ok = bool(text_ok
                       and result.get("pdf_text_check", {}).get("identical")
                       and (result.get("image_check") or {"ok": True}).get("ok"))     # older results have no image check
     # every change is on the itemized list of allowed accessibility changes (pdfa11y/allowed_changes.py);
@@ -306,17 +348,17 @@ def review_status(job, result, review) -> dict:
         and not ps.get("mcid_order_pages") and not ps.get("nested_link_pages")
     axe_ok = axe_ok and pdf_ok
     fields_left = len(fields_pending(result, review))
-    math = formulas_status(load_math(job), review)
     # a change that isn't in the built files yet (the page it was made on, or Review Formulas, rebuilds them)
     unbuilt = bool(result) and inputs_hash(review) != job["inputs_hash"]
     s = seen(job)
     # read once: the report informs, and the other steps are where things get fixed, so a rebuild asks for no second look
     report_read = s["report_before"]
-    review_done = not pending and not missing and not ocr_pending and allowed_ok
+    review_done = not pending and not missing and not ocr_pending and not text_left and allowed_ok
     return {"pdf_ok": pdf_ok, "fields_pending": fields_left, "alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
             "scanned": scanned, "ocr_pending": ocr_pending, "content_ok": content_ok, "axe_ok": axe_ok,
             "allowed_ok": allowed_ok,
             "formulas_total": math["total"], "formulas_left": math["left"], "formulas_flagged": math["flagged"], "unbuilt": unbuilt,
+            "text_total": len(texts), "text_pending": text_left, "text_ok": text_ok,
             "report_read": report_read, "review_done": review_done,
             "complete": review_done and not fields_left and not math["left"] and not unbuilt and report_read}
 

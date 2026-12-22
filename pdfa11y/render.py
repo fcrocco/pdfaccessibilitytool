@@ -79,6 +79,7 @@ nav.contents ol { margin: 0 0 .4rem; list-style: none; padding-left: 0; }
 ol.refs { list-style: none; padding-left: 0; font-size: .95rem; }
 p.footnote { font-size: .9rem; margin-left: 1.5rem; }
 div.form-field { margin: .25rem 0 .75rem; }
+.field-label { display: block; }
 span.form-field { display: inline-block; margin: .1rem .4rem; vertical-align: middle; }
 td span.form-field { display: block; margin: 0; }
 td .form-field input[type=text], td .form-field textarea { width: 100% !important; }

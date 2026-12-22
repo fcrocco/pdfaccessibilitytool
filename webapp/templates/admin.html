@@ -2,7 +2,7 @@
 {% from "_macros.html" import csrf_field, text_field %}
 {% block content %}
 <h1>Admin: Accounts and Usage</h1>
-<p>Administrators manage accounts and see how much the tool is used. They can’t open other people’s documents.</p>
+<p>Administrators manage accounts and see how much the tool is used. They can open someone else’s document only when that person reports a problem with it.</p>
 
 <h2>Right Now</h2>
 <ul>
@@ -37,6 +37,22 @@
   {% endfor %}
   </tbody>
 </table>
+
+<h2>Error Log</h2>
+{% if problem_log %}
+<table class="data">
+  <caption>Problems in the last 90 days</caption>
+  <thead><tr><th scope="col">Date</th><th scope="col">What went wrong</th><th scope="col">Documents</th></tr></thead>
+  <tbody>{% for p in problem_log %}<tr><td>{{ p.at | day }}</td><th scope="row">{{ p.what }}</th><td>{{ p.documents or '—' }}</td></tr>{% endfor %}</tbody>
+</table>
+{% else %}<p>No problems in the last 90 days.</p>{% endif %}
+
+<h2>Contact Email</h2>
+<form method="post" action="/admin/contact" class="stack" novalidate>
+  {{ csrf_field(csrf) }}
+  {{ text_field("contact_email", "Administrator’s email", errors, contact_email, type="email", optional=True, hint="Reported problems and questions go to this address. Leave it empty to show no links.") }}
+  <button type="submit" class="button">Save email</button>
+</form>
 
 <h2>Add an Account</h2>
 {% if settings.auth_mode == 'sso' %}

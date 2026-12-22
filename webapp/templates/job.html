@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_badge, csrf_field, review_title, review_todo, locked_panel %}
+{% from "_macros.html" import status_badge, csrf_field, review_title, review_todo, locked_panel, tell_admin %}
 {% block content %}
 <h1>{{ job.original_name }}</h1>
 <dl class="meta meta-row">
@@ -24,7 +24,8 @@
 {% elif job.status == 'failed' %}
   <div class="panel panel-error">
     <h2>Processing Failed</h2>
-    <p>The tool couldn’t finish this document. Try again. If it fails again, send the technical details to the tool’s administrator.</p>
+    <p>The tool couldn’t finish this document. Try again. If it fails again, report it.</p>
+    <p>{{ tell_admin("The tool couldn’t finish this document.", job.id, request.base_url | string) }}</p>
     <details><summary>Technical details</summary><pre>{{ job.error }}</pre></details>
     <form method="post" action="/jobs/{{ job.id }}/retry">{{ csrf_field(csrf) }}<button class="button" type="submit">Try again</button></form>
   </div>
@@ -32,7 +33,7 @@
 
 {% if result and status and job.status == 'locked' %}
   {# no steps: reviewing can't unlock the files #}
-  {{ locked_panel(result) }}
+  {{ locked_panel(result, job.id, request.base_url | string) }}
 {% elif result and status %}
   {# The to-do list. The boxes are marks the tool sets by itself, not controls; the first step still to do gets a button.
      A finished document from before a step was added counts as finished until its next rebuild. #}
@@ -89,7 +90,7 @@
 <h2>Fair Use Cover Page</h2>
 <form method="post" action="/jobs/{{ job.id }}/notice" class="stack">
   {{ csrf_field(csrf) }}
-  <p>{{ 'This document has a cover page.' if notice else 'An optional first page that says the copy is for educational purposes and cites fair use.' }} {{ 'Removing' if notice else 'Adding' }} it rebuilds the files.</p>
+  <p>{{ 'This document has a cover page.' if notice else 'Optional. It says that the author and publisher still own the work, and that only accessibility features were added. Use it for work that someone else owns, such as a journal article or book chapter.' }} {{ 'Removing' if notice else 'Adding' }} it rebuilds the files.</p>
   <input type="hidden" name="notice" value="{{ '' if notice else '1' }}">
   <div class="button-row"><button type="submit" class="button button-plain" {% if job.status in ('queued', 'running') %}disabled{% endif %}>{{ 'Remove the cover page' if notice else 'Add the cover page' }}</button></div>
 </form>

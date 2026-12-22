@@ -71,9 +71,9 @@
   <div class="field">
     <div class="checkbox">
       <input type="checkbox" id="notice" name="notice" value="1" aria-describedby="notice-hint" {% if form.notice %}checked{% endif %}>
-      <label for="notice">Add a fair use cover page</label>
+      <label for="notice">Add a cover page about fair use (optional)</label>
     </div>
-    <p class="hint" id="notice-hint">Optional. Adds a first page that says the text is unchanged and the copy is for educational purposes, and cites fair use. You can remove it later.</p>
+    <p class="hint" id="notice-hint">It says that the author and publisher still own the work, and that only accessibility features were added. Use it for work that someone else owns, such as a journal article or book chapter.</p>
   </div>
   {% if settings.retention_days > 0 %}<p class="hint">Your files are deleted after {{ settings.retention_days }} days, so download your finished copies before then.</p>{% endif %}
   <button type="submit" class="button">Upload and make accessible</button>

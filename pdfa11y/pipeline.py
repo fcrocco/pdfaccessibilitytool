@@ -962,6 +962,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     fixes = json.load(open(fixes_json)) if fixes_json else {}
     # names the reviewer gave a form's fill-in boxes (Review Form Boxes page), by box
     field_labels = fixes.pop("__field_labels__", {}) if isinstance(fixes, dict) else {}
+    text_answers = fixes.pop("__text_review__", {}) if isinstance(fixes, dict) else {}      # text_review.apply
     scan_raw_lines = None
     if split:
         from . import extract_digital, extract_scan
@@ -1135,19 +1136,57 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     lap("build the web page")
     html_path = os.path.join(outdir, f"{name}_accessible.html")
     pdf_path = os.path.join(outdir, f"{name}_accessible.pdf")
-    with open(html_path, "w") as f:
-        f.write(html_str)
-    # ---- content fidelity: the copy must say what the original says (see verify.content_check)
-    content = verify.content_check(orig_lines, html_str, doc.dispositions, doc.corrections)
-    lap("content check")
-
-    # ---- final check: every change is on the itemized list of allowed accessibility changes
-    allowed = allowed_changes.check(html_str, doc.dispositions, doc.corrections, scanned, content, notice=doc.notice)
-
     has_math = any(b.kind == "equation" for b in doc.blocks) or bool(getattr(doc, "math", None))
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
     if has_math and restored:
         pdf_html, _ = allowed_changes.restore_attribution(pdf_html, doc, notices)
+    # ---- content fidelity: the copy must say what the original says (see verify.content_check), and every change is
+    # on the itemized list of allowed accessibility changes. What isn't, the tool puts right itself; what it can't
+    # goes to a person, one place at a time (text_review)
+    from . import text_review
+    explained = [d for d in doc.dispositions if d.get("category") in allowed_changes.LAYOUT_DISPOSITIONS]
+    corrected = [c for c in doc.corrections if scanned and c.get("category") in allowed_changes.SCAN_CORRECTIONS]
+
+    def compare():
+        return verify.content_check(orig_lines, html_str, explained, corrected)
+
+    def judge():
+        return allowed_changes.check(html_str, explained, corrected, scanned, content, notice=doc.notice)
+    content = compare()
+    html_str, put_back = text_review.put_back(html_str, content)
+    if put_back:
+        if has_math:
+            pdf_html, _ = text_review.put_back(pdf_html, content)
+        doc.notes.append(f"Put back from the original: {', '.join(put_back)}.")
+        content = compare()
+    lap("content check")
+    allowed = judge()
+    if not allowed["ok"]:
+        undone = [v["text"] for v in allowed["violations"] if "mark" in v]
+        html_str = allowed_changes.undo(html_str, allowed["violations"])
+        if has_math:
+            pdf_html = allowed_changes.undo(pdf_html, allowed_changes.check(
+                pdf_html, explained, corrected, scanned, None, notice=doc.notice)["violations"])
+        if undone:
+            doc.notes.append("Took back changes that aren’t allowed: " + "; ".join(undone) + ".")
+            content = compare()
+            allowed = judge()
+    # what is left for a person, with a picture of each place; approved answers go into both files
+    to_review = text_review.items(html_str, content)
+    printed.update(text_review.pictures(src, to_review))
+    html_str, edited = text_review.apply(html_str, to_review, text_answers)
+    if has_math:
+        pdf_html, _ = text_review.apply(pdf_html, to_review, text_answers)
+    else:
+        pdf_html = html_str
+    for d in content["differences"]:
+        d.pop("spot", None)
+    for it in to_review:
+        it.pop("lines", None)
+        it["formulas_page"] = it["formula"] and any(u.get("page") == it["page"] for u in (math_info or {}).get("unmatched") or [])
+    content["review_items"], content["edited"] = to_review, edited
+    with open(html_path, "w") as f:
+        f.write(html_str)
     lap("allowed-changes check")
     from .scan_cache import fingerprint
     render.render_pdf(pdf_html, pdf_path, doc.title, fingerprint(upload),

@@ -4,7 +4,7 @@
 <h1>Download: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
 {% if job.status == 'locked' %}
-{{ locked_panel(result) }}
+{{ locked_panel(result, job.id, request.base_url | string) }}
 {% elif locked %}
 <div class="panel panel-warn">
   <h2>Not Ready Yet</h2>
