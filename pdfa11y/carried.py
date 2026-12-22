@@ -353,3 +353,58 @@ def cover_pages(path: str) -> list[int]:
             if i == 0:
                 out.append(0)
     return out
+
+
+def _page_words(doc, i: int) -> list[tuple]:
+    """A page's words, lowercase, each with its place on the page measured within the box all its words fill
+    (so a copy printed smaller, with wider margins, still places them alike)."""
+    ws = [(w[4].lower(), w[0], w[1]) for w in doc[i].get_text("words") if w[4].strip()]
+    if not ws:
+        return []
+    x0, x1 = min(w[1] for w in ws), max(w[1] for w in ws)
+    y0, y1 = min(w[2] for w in ws), max(w[2] for w in ws)
+    return [(t, (x - x0) / ((x1 - x0) or 1), (y - y0) / ((y1 - y0) or 1)) for t, x, y in ws]
+
+
+def printed_copy(data: bytes) -> bool:
+    """Whether a PDF is the tool's own accessible copy after it went through Print or Save as PDF: another PDF maker
+    wrote it (so it carries none of the tool's stamp, tags, or reading), and its first page is the tool's cover
+    page. Reading it again would lose the form boxes, formulas, and structure the first reading had."""
+    import pymupdf
+    from .allowed_changes import NOTICE_HEADING, fair_use_notice
+    from .render import stamped_source
+    if stamped_source(data)[1]:
+        return False                                 # the tool's own file as it was downloaded
+    try:
+        with pymupdf.open(stream=data, filetype="pdf") as d:
+            t = " ".join(d[0].get_text().split()) if len(d) else ""
+    except Exception:
+        return False
+    # (the approved first sentence, or an older cover's wording: its heading and the fair use law it cites)
+    return NOTICE_HEADING in t and (fair_use_notice()[0] in t or "17 U.S.C." in t)
+
+
+def same_pages(data: bytes, path: str) -> bool:
+    """Whether an uploaded PDF prints the same pages as the tool's copy at path: the same number of pages, and
+    nearly every page holding the same words in the same places. The tool lays its copy out anew, so the original
+    it was made from (or another copy of that original) places its words elsewhere and doesn't match."""
+    import pymupdf
+    try:
+        with pymupdf.open(stream=data, filetype="pdf") as a, pymupdf.open(path) as b:
+            if len(a) != len(b) or not len(a):
+                return False
+            alike = pages = 0
+            for i in range(len(a)):
+                wa, wb = _page_words(a, i), _page_words(b, i)
+                if not wa and not wb:
+                    continue
+                pages += 1
+                if min(len(wa), len(wb)) < 0.9 * max(len(wa), len(wb)):
+                    continue
+                same = sum(1 for p, q in zip(wa, wb) if p[0] == q[0] and abs(p[1] - q[1]) <= 0.02
+                           and abs(p[2] - q[2]) <= 0.02)
+                if same >= 0.9 * min(len(wa), len(wb)):
+                    alike += 1
+            return pages > 0 and alike >= 0.8 * pages
+    except Exception:
+        return False
