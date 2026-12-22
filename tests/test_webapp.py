@@ -49,7 +49,7 @@ def test_upload_rejects_non_pdf_and_missing_token(app_env, tmp_path):
     assert r.status_code == 400 and "expired" in r.text
 
 
-def test_full_flow_upload_review_rebuild_download(app_env):
+def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     client, webapp, pdfdir = app_env
     pdf = make_pdf(str(pdfdir / "handout.pdf"))
     r = upload(client, pdf, folder="TEST 101")
@@ -151,6 +151,34 @@ def test_full_flow_upload_review_rebuild_download(app_env):
     assert upload(client, out_pdf).headers["location"] == f"/jobs/{job_id}?msg=already_accessible"
     assert len(webapp.db.all_jobs(job["owner_id"])) == n_jobs
     assert webapp.jobs.own_copy_of(job["owner_id"], open(pdf, "rb").read()) is None   # the original is read
+
+    # the same copy after Print or Save as PDF (another PDF maker, no stamp or tags): sent back to its document
+    import pymupdf
+    printed = str(tmp_path / "printed.pdf")
+    with pymupdf.open(out_pdf) as src, pymupdf.open() as out:
+        for i in range(len(src)):
+            pg = out.new_page(width=src[i].rect.width, height=src[i].rect.height)
+            pg.show_pdf_page(pg.rect, src, i)
+        out.set_metadata({"producer": "macOS Version 15.2 (Build 24C101) Quartz PDFContext"})
+        out.save(printed)
+    assert stamped_source(open(printed, "rb").read())[1] is False
+    r = upload(client, printed)
+    assert r.headers["location"] == f"/jobs/{job_id}?msg=printed_copy"
+    assert "is a printed copy of this document’s accessible PDF" in client.get(r.headers["location"]).text
+    assert webapp.jobs.printed_copy_of(job["owner_id"], open(pdf, "rb").read()) == (None, False)
+    # a printed copy that isn't one of this account's (a colleague's): known by the tool's cover page, not read
+    from pdfa11y.allowed_changes import NOTICE_HEADING, fair_use_notice
+    cover = str(tmp_path / "cover.pdf")
+    with pymupdf.open() as out:
+        pg = out.new_page()
+        pg.insert_textbox(pymupdf.Rect(72, 72, 540, 700), NOTICE_HEADING + "\n\n" + "\n\n".join(fair_use_notice()),
+                          fontsize=10)
+        out.new_page().insert_text((72, 100), "Chapter One", fontsize=12)
+        out.set_metadata({"producer": "macOS Version 15.2 (Build 24C101) Quartz PDFContext"})
+        out.save(cover)
+    r = upload(client, cover)
+    assert r.status_code == 400 and "is a printed copy (made with Print or Save as PDF)" in r.text
+    assert len(webapp.db.all_jobs(job["owner_id"])) == n_jobs
 
     # delete needs the confirmation box (WCAG 3.3.4), then removes files and record
     r = client.post(f"/jobs/{job_id}/delete", data={"csrf": tok}, follow_redirects=False)

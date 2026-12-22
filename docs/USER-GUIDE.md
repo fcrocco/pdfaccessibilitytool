@@ -79,6 +79,11 @@ Until every image is approved (and, for scans, the OCR is confirmed), downloads 
 
 After uploading to Moodle, let Panorama re-check the file as a second opinion.
 
+Share the tagged PDF just as you downloaded it. Print or Save as PDF makes a new file without the tags, form
+boxes, picture descriptions, and formula readings. If such a printed copy is uploaded, the tool says so and
+asks for the downloaded PDF (or the original) instead of reading it again; a printed copy of one of your own
+documents takes you back to that document.
+
 ## Good to know
 
 - The output is reflowed into one column. Content and order are kept; the original page design isn't.

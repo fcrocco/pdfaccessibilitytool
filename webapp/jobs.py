@@ -427,6 +427,24 @@ def own_copy_of(owner_id, data: bytes):
     return None
 
 
+def printed_copy_of(owner_id, data: bytes):
+    """For a PDF that is the tool's own accessible copy after Print or Save as PDF (which drops everything the
+    tool added): (the account's document it was printed from, or None; True). (None, False) for any other PDF.
+    It is known by the tool's cover page on its first page, or by printing the same pages, word for word, as one
+    of the account's accessible copies (a copy made without the cover page)."""
+    from pdfa11y.carried import printed_copy, same_pages
+    from pdfa11y.render import stamped_source
+    from . import db
+    if stamped_source(data)[1]:
+        return None, False                           # the tool's own file as downloaded (own_copy_of)
+    cover = printed_copy(data)
+    for j in db.all_jobs(owner_id, limit=100000):
+        for p in sorted(glob.glob(os.path.join(job_dir(j["id"]), "runs", "*", "*_accessible.pdf")), reverse=True):
+            if same_pages(data, p):
+                return j, True
+    return None, cover
+
+
 def math_cache_dir() -> str:
     """Saved formula readings by PDF fingerprint, so an upload of the same PDF doesn't read it again."""
     return os.path.join(settings.data_dir, "math_cache")
