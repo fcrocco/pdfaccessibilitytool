@@ -158,3 +158,11 @@ def test_scanned_page_formulas_are_added_to_the_typed_ones(tmp_path, monkeypatch
     assert doc.math_unmatched == [{"id": "r1.2"}]
     assert [f["id"] for f in out["_info"]["formulas"]] == ["s5.0.0"]
     assert not os.path.exists(tmp_path / "x_math.json")       # saved together with the typed reading instead
+
+
+def test_uneven_table_rows_are_flagged():
+    """A table whose header row covers more columns than its other rows fails PDF/UA (veraPDF 7.2-43)."""
+    from pdfa11y.verify import uneven_tables
+    bad = "<table><tr><th colspan=2>a</th><th colspan=2>b</th><th>c</th></tr><tr><td>1</td><td>2</td><td>3</td><td>4</td></tr></table>"
+    good = "<table><tr><th colspan=2>a</th></tr><tr><td rowspan=2>x</td><td>y</td></tr><tr><td>z</td></tr></table>"
+    assert uneven_tables(bad) == ["a"] and uneven_tables(good) == []
