@@ -166,3 +166,52 @@ def test_uneven_table_rows_are_flagged():
     bad = "<table><tr><th colspan=2>a</th><th colspan=2>b</th><th>c</th></tr><tr><td>1</td><td>2</td><td>3</td><td>4</td></tr></table>"
     good = "<table><tr><th colspan=2>a</th></tr><tr><td rowspan=2>x</td><td>y</td></tr><tr><td>z</td></tr></table>"
     assert uneven_tables(bad) == ["a"] and uneven_tables(good) == []
+
+
+def _dialogue_pdf(path):
+    """A two-column dialogue (pinyin beside English) that starts low on page 1 and ends high on page 2."""
+    doc = pymupdf.open()
+    doc.new_page(width=612, height=792)
+    doc.new_page(width=612, height=792)
+    p1, p2 = doc[0], doc[1]
+    p1.insert_text((90, 100), "Lesson Two", fontsize=16)
+    for k in range(20):
+        p1.insert_text((90, 140 + 22 * k), "This line of the lesson's opening text runs across the page width.", fontsize=11)
+    left = [("Pinyin", "English"), ("Jinni: Tamen shi shei?", "Ginny: Who are they?"),
+            ("Ouwen: Ta shi Aimei, ta shi Zhongguoren.", "Owen: She is Amy. She's Chinese. He's")]
+    for k, (a, b) in enumerate(left):
+        p1.insert_text((100, 640 + 17 * k), a, fontsize=11)
+        p1.insert_text((330, 640 + 17 * k), b, fontsize=11)
+    right = [("Ta shi Dongni, shi Meiguoren.", "Tony, an American."),
+             ("Jinni: Ni ye shi Meiguoren ma?", "Ginny: Are you also American?"),
+             ("Jinni: Wo shi Faguoren.", "Ginny: I'm French.")]
+    for k, (a, b) in enumerate(right):
+        p2.insert_text((100, 80 + 17 * k), a, fontsize=11)
+        p2.insert_text((330, 80 + 17 * k), b, fontsize=11)
+    p2.insert_text((90, 180), "Vocabulary", fontsize=16)
+    p2.insert_text((90, 210), "The words of the dialogue are listed in the table that follows on this page.", fontsize=11)
+    doc.save(str(path))
+
+
+def test_parallel_columns_across_a_page_break_stay_whole(tmp_path):
+    """Each column of a dialogue that crosses a page break is read whole: pinyin on both pages, then English,
+    and the English line cut by the page break ("He's / Tony") is one sentence again."""
+    from pdfa11y.extract_digital import build_document
+    path = tmp_path / "dialogue.pdf"
+    _dialogue_pdf(path)
+    text = " ".join(b.text for b in build_document(str(path), "dialogue.pdf").blocks)
+    assert text.index("Faguoren") < text.index("English") < text.index("Ginny: Who")
+    assert "He's Tony, an American." in text
+
+
+def test_justified_article_columns_are_not_regrouped():
+    """Two columns of running text (every line the full column width) keep their page-by-page order."""
+    from pdfa11y.extract_digital import _parallel_columns_across_pages
+
+    def para(page, x0, y0, n, text):
+        b = Block("para", text=text, page=page)
+        b.rect, b.line_ws = pymupdf.Rect(x0, y0, x0 + 200, y0 + 14 * n), [200.0] * n
+        return b
+    blocks = [para(1, 72, 100, 20, "above"), para(1, 72, 500, 10, "L1"), para(1, 330, 500, 10, "R1"),
+              para(2, 72, 72, 10, "L2"), para(2, 330, 72, 10, "R2"), para(2, 72, 300, 3, "below")]
+    assert [b.text for b in _parallel_columns_across_pages(blocks)] == ["above", "L1", "R1", "L2", "R2", "below"]

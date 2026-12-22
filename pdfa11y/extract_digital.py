@@ -1369,6 +1369,7 @@ def build_document(path: str, source_name: str) -> Document:
                 para.max_x1 = max(getattr(para, "max_x1", 0), L["bbox"].x1)
                 para.lines_html.append(lhtml)
                 para.max_w = max(para.max_w, L["bbox"].width)
+                para.line_ws.append(L["bbox"].width)
                 para.rect = pymupdf.Rect(para.rect) | L["bbox"]
             else:
                 flush()
@@ -1394,6 +1395,7 @@ def build_document(path: str, source_name: str) -> Document:
                 para.max_x1 = L["bbox"].x1
                 para.lines_html = [lhtml]
                 para.max_w = L["bbox"].width
+                para.line_ws = [L["bbox"].width]
                 para.y = L["bbox"].y0
                 para.rect = pymupdf.Rect(L["bbox"])
             prev_line = L
@@ -1425,6 +1427,7 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _fix_headerless_tables(blocks)
     _widen_lone_boxes(blocks)
     blocks = _letterspaced(blocks)
+    blocks = _parallel_columns_across_pages(blocks)
     blocks = _merge_continued(blocks)
     blocks = _classify_headings(blocks, body, mastheads)
     blocks = _join_across_page_notes(blocks)
@@ -3734,6 +3737,79 @@ def _join_cell_html(a, c):
     if m and p:
         return a[:m.start()] + " " + p.group(1).strip() + m.group(1) + c[p.end():]
     return a + " " + c
+
+
+def _side_by_side_run(blocks, start, step):
+    """The blocks from index start, walking by step (-1 = back from a page's end, +1 = on from a page's top),
+    that sit in two side-by-side columns: (left blocks, right blocks) in reading order, or None. Reading order
+    gives one column after the other, so the walk meets one column and then the other."""
+    page = blocks[start].page
+    run, i = [], start
+    while 0 <= i < len(blocks) and blocks[i].page == page and blocks[i].kind == "para" \
+            and getattr(blocks[i], "rect", None) is not None and not getattr(blocks[i], "footnote", False):
+        run.append(blocks[i]); i += step
+    if step < 0:
+        run.reverse()
+    def split(part):
+        for k in range(1, len(part)):
+            if max(b.rect.x1 for b in part[:k]) + 9 <= min(b.rect.x0 for b in part[k:]):
+                return part[:k], part[k:]
+        return None
+    best = None
+    for n in range(2, len(run) + 1):                    # the longest stretch from the page break that splits
+        found = split(run[:n] if step > 0 else run[-n:])
+        if found:
+            best = found
+        elif best:
+            break
+    return best
+
+
+def _parallel_columns_across_pages(blocks):
+    """Text set as two parallel columns (a dialogue in pinyin beside its English) that starts low on one page
+    and runs onto the next: each page's part is read left column, then right column, so the reader would hear
+    pinyin, English, pinyin, English. Put the two left parts together, then the two right parts.
+    Only for ragged lines (one utterance per line, unlike a justified article column), the same column
+    positions on both pages, about as many lines on each side, and columns that start below other text on the
+    first page and end above other text on the next. A line cut by the page break is joined again."""
+    out = list(blocks)
+    i = 0
+    while i < len(out) - 1:
+        a, b = out[i], out[i + 1]
+        if a.page + 1 != b.page:
+            i += 1; continue
+        upper = _side_by_side_run(out, i, -1)
+        lower = _side_by_side_run(out, i + 1, +1)
+        if not upper or not lower:
+            i += 1; continue
+        (l1, r1), (l2, r2) = upper, lower
+        first = out.index(l1[0])
+        last = out.index(r2[-1])
+        before = first > 0 and out[first - 1].page == a.page
+        after = last + 1 < len(out) and out[last + 1].page == b.page
+        lines = lambda bs: sum((getattr(x, "line_ws", None) or [x.rect.width] for x in bs), [])
+        ws = lines(l1 + l2) + lines(r1 + r2)
+        nl = lambda bs: len(lines(bs))
+        if not (before and after
+                and abs(min(x.rect.x0 for x in l1) - min(x.rect.x0 for x in l2)) < 6
+                and abs(min(x.rect.x0 for x in r1) - min(x.rect.x0 for x in r2)) < 6
+                and abs(nl(l1) - nl(r1)) <= 1 and abs(nl(l2) - nl(r2)) <= 1
+                and len(ws) >= 6 and statistics.median(ws) < 0.85 * max(ws)
+                and min(x.rect.y0 for x in r1) < max(x.rect.y1 for x in l1)
+                and min(x.rect.y0 for x in r2) < max(x.rect.y1 for x in l2)):
+            i += 1; continue
+        joined = []
+        for top, rest in ((l1, l2), (r1, r2)):
+            end, cont = top[-1], rest[0]
+            if not re.search(r"[.!?:;\u3002\uff01\uff1f]$", end.text.rstrip()):   # a line cut by the page break
+                end.text = end.text.rstrip() + " " + cont.text
+                end.html = (end.html or "").rstrip() + " " + (cont.html or "")
+                end.last_page = cont.page
+                rest = rest[1:]
+            joined += top + rest
+        out[first:last + 1] = joined
+        i = first + len(joined)
+    return out
 
 
 def _merge_split_tables(blocks):
