@@ -436,6 +436,13 @@ def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False
     chars = [i for i in range(a, b) if i == a or st.tok[i] != st.tok[i - 1]]
     if any(gl[i] is None for i in chars):
         return None, "place"
+    turned = [gl[i].at for i in chars if gl[i].turned]
+    if turned and pm is not None:
+        # set sideways: a line drawn among its characters (a fraction's bar) can't be placed along the line
+        X0, Y0 = min(r[0] for r in turned) - 1, min(r[1] for r in turned) - 1
+        X1, Y1 = max(r[2] for r in turned) + 1, max(r[3] for r in turned) + 1
+        if any(d[0] < X1 and d[2] > X0 and d[1] < Y1 and d[3] > Y0 for d in pm.drawings(gl[chars[0]].page)):
+            return None, "turned"
     idx = list(chars)
     main = max(gl[i].size for i in idx)
     mine = {id(gl[i]) for i in idx}
@@ -1052,8 +1059,8 @@ def picture_rect(pm, st: Stream, gl: list, a: int, b: int):
     with no known place, a run that goes on to the next line, or a line that runs on past the formula (it is a
     part of something larger)."""
     idx = [i for i in range(a, b) if i == a or st.tok[i] != st.tok[i - 1]]
-    if not idx or any(gl[i] is None for i in idx) or len({gl[i].page for i in idx}) != 1:
-        return None
+    if not idx or any(gl[i] is None or gl[i].turned for i in idx) or len({gl[i].page for i in idx}) != 1:
+        return None                      # (set sideways: no upright picture of it to cut)
     gs = [gl[i] for i in idx]
     page, main = gs[0].page, max(g.size for g in gs)
     mine = {id(g) for g in gs}
@@ -1099,7 +1106,8 @@ HOLD_WHY = {"root": "it has a root sign, which the characters alone can’t plac
             "stacked": "it has characters set one above another",
             "ext": "it has a large sign or a wide accent that the text stores as a stray letter",
             "place": "its place on the page couldn’t be found, so its drawn parts can’t be checked",
-            "missing": "the page shows a sign among its characters that the text doesn’t hold"}
+            "missing": "the page shows a sign among its characters that the text doesn’t hold",
+            "turned": "it is printed sideways with a line drawn among its characters (a fraction bar)"}
 
 
 # ---------------------------------------------------------------- runs that are not math
@@ -1309,7 +1317,8 @@ def read(doc, src: str | None = None, notes: dict | None = None, picture_reader=
                         found.append((pa, pe, p_atoms, p_why))
                 else:
                     found.append((a, e, atoms, why))
-            plain_cell = isinstance(key, tuple) and not getattr(doc.blocks[bi], "html_cells", False)
+            plain_cell = isinstance(key, tuple) and (not getattr(doc.blocks[bi], "html_cells", False)
+                                                     or getattr(doc.blocks[bi], "script_cells", False))
             placed = []                      # (start, end, key, reason) of this text's formulas
             for a, e, atoms, why in found:
                 if plain_cell and not any(st.raw[i].isalpha() for i in range(a, e)):

@@ -296,3 +296,17 @@ def test_only_whole_equations_on_their_own_lines_go_to_the_model():
     # the same two rows with a fraction's bar between them are no column
     barred = SimpleNamespace(bars=lambda page, y0, y1: [(98, 205, 112, 205.4)], special=lambda page: [])
     assert not math_rules._column(barred, column[:3], None)
+
+
+def test_sideways_line_is_placed_along_its_own_direction():
+    import pymupdf
+    from pdfa11y.math_page import page_glyphs
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((100, 400), "ab", fontsize=12, rotate=90)          # reads bottom to top
+    page.insert_text((96, 380), "2", fontsize=7, rotate=90)            # set small, to the left: raised
+    gs = page_glyphs(page, 1)
+    a, b, two = (next(g for g in gs if g.ch == c) for c in "ab2")
+    assert a.turned and b.turned and two.turned
+    assert a.x0 < b.x0 < two.x0                                        # in reading order along the line
+    assert abs(a.oy - b.oy) < 0.1 and two.oy < a.oy - 2                # the small one sits above the line

@@ -1263,6 +1263,7 @@ def build_document(path: str, source_name: str) -> Document:
                     blocks.append(Block("table", rows=rows, header_rows=0 if hs else 1, page=pno + 1))
                     blocks[-1].header_spans = hs
                     blocks[-1].y = it.bbox.y0
+                    _script_cells(blocks[-1], it.bbox, lines, links, hl_rects)
                 counters["tables"] += 1
                 prev_line = None
                 continue
@@ -3915,6 +3916,57 @@ def _merge_baseline_fragments(lines, table_rects, W, margin_mode, small_imgs=(),
 
 
 GRADE = re.compile(r"^[A-F][+\-\u2013]?$")
+
+
+def _script_cells(b, rect, lines, links, hl_rects):
+    """A table cell that holds a formula with raised or lowered parts ("θ̂" with "ΔT̃it(m)+" set small below
+    it, a climate paper's row labels): the cell keeps those marks, as the same formula does in the text, so the
+    formula can be read as math. Only such cells change; the table's cells become HTML (the others escaped)."""
+    spans = [s for L in lines if L["bbox"].intersects(rect) for s in L["spans"] if s["text"].strip() and "origin" in s]
+    if not spans or not any(re.search(r"[\u0370-\u03ff\u02c6\u02dc]", c or "") for r in b.rows for c in r):
+        return
+    by_line = [[s for s in L["spans"] if s["text"].strip() and "origin" in s] for L in lines if L["bbox"].intersects(rect)]
+    found = {}
+    used = set()
+    for ri, r in enumerate(b.rows):
+        for ci, c in enumerate(r):
+            if not c or len(c) > 40 or not re.search(r"[\u0370-\u03ff\u02c6\u02dc]", c):
+                continue
+            want = re.sub(r"\s+", "", c)
+            hit = None
+            for li, ss in enumerate(by_line):
+                for a in range(len(ss)):
+                    if (li, a) in used:
+                        continue
+                    t = ""
+                    for e in range(a, len(ss)):
+                        t += re.sub(r"\s+", "", ss[e]["text"])
+                        if not want.startswith(t):
+                            break
+                        if t == want:
+                            hit = (li, a, e + 1)
+                            break
+                    if hit:
+                        break
+                if hit:
+                    break
+            if not hit:
+                continue
+            li, a, e = hit
+            run = by_line[li][a:e]
+            box = pymupdf.Rect(run[0]["bbox"])
+            for x in run:
+                box |= x["bbox"]
+            h = _line_html({"spans": run, "bbox": box, "text": "".join(x["text"] for x in run)}, links, hl_rects)[0]
+            if "<sub>" in h or "<sup>" in h:
+                used.add((li, a))
+                found[(ri, ci)] = h.strip()
+    if not found:
+        return
+    b.rows = [[found.get((ri, ci), html.escape(c) if isinstance(c, str) else c) for ci, c in enumerate(r)]
+              for ri, r in enumerate(b.rows)]
+    b.html_cells = True
+    b.script_cells = True                # (its numbers stay its text: math_rules.read)
 
 
 def _widen_lone_boxes(blocks):
