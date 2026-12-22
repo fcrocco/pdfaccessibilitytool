@@ -2,9 +2,9 @@
 {% from "_macros.html" import status_badge, csrf_field, review_title, review_todo %}
 {% block content %}
 <h1>{{ job.original_name }}</h1>
-<dl class="meta">
+<dl class="meta meta-row">
   <div><dt>Status</dt><dd><span id="job-status" data-poll="/jobs/{{ job.id }}/status.json" data-status="{{ job.status }}">{{ status_badge(job) }}</span></dd></div>
-  <div><dt>Uploaded</dt><dd>{{ job.created_at | when }}{% if job.submitter %} by {{ job.submitter }}{% endif %}</dd></div>
+  <div><dt>Uploaded</dt><dd>{{ job.created_at | day }}{% if job.submitter %} by {{ job.submitter }}{% endif %}</dd></div>
   <div><dt>Folder</dt><dd>{% if job.course %}<a href="/jobs?folder={{ job.course | urlencode }}">{{ job.course }}</a>{% else %}None{% endif %}</dd></div>
   <div><dt>AI</dt><dd>{{ 'Allowed' if job.ai_allowed else 'Off' }} for this document</dd></div>
   {% if delete_on %}<div><dt>Deleted automatically</dt><dd>{{ delete_on | day }}</dd></div>{% endif %}
