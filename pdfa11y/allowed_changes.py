@@ -95,15 +95,14 @@ NOTICE_HEADING = "About this accessible copy"
 NOTICE_START = "This document has been made accessible"      # in every wording the cover page has had
 
 
-def fair_use_notice(scanned: bool = False) -> list:
+def fair_use_notice() -> list:
     """The optional cover page's paragraphs, exactly as approved. The check accepts no other wording.
     Generic on purpose (owner, 12-11): it names no title or author; the work's own attribution stays in the copy."""
     return [
         "This document has been made accessible so that it can be read with screen readers and other assistive "
         "technology.",
         "The author’s text has not been changed. Only accessibility features were added: headings and other "
-        "structure, descriptions of images, clearer names for some links, and navigation."
-        + (" The text was read from images of the printed pages and checked by a person." if scanned else ""),
+        "structure, descriptions of images, clearer names for some links, and navigation.",
         "Copyright in the original work remains with its author and publisher. This accessible copy is provided under "
         "the fair use provisions of U.S. copyright law (17 U.S.C. § 107). Please do not share, post, or sell it "
         "without permission.",

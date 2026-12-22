@@ -1029,7 +1029,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     notices = keep_attribution(doc, orig_lines)
     lap("independent reading for the checks")
     # optional cover page "About this accessible copy" (fair use notice), only when asked for
-    doc.notice = allowed_changes.fair_use_notice(scanned) if notice else None
+    doc.notice = allowed_changes.fair_use_notice() if notice else None
     if ours:
         doc.notes.append("This file is this tool’s own accessible copy of an earlier upload, whose original is no "
                          "longer here. Its cover page was left out"

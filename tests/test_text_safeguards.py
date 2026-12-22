@@ -419,7 +419,7 @@ def test_cover_page_only_with_approved_wording_and_only_when_asked():
     assert notice[0] == ("This document has been made accessible so that it can be read "
                          "with screen readers and other assistive technology.")
     assert "17 U.S.C. § 107" in notice[2] and "§ 121" not in notice[2]
-    assert "checked by a person" in allowed_changes.fair_use_notice(scanned=True)[1]
+    assert len(notice) == 3 and notice[1].endswith("clearer names for some links, and navigation.")
     cover = ('<section class="fair-use-notice" data-a11y="added"><h2>About this accessible copy</h2>'
              + "".join(f"<p>{t}</p>" for t in notice) + "</section>")
     page = PAGE.format(extra=cover)
@@ -528,6 +528,24 @@ def test_headings_start_at_one_and_never_skip():
     assert out[3] == '<h2 id="b">B</h2>' and out[2] == "<p>x</p>"
 
 
+def test_covers_with_earlier_wordings_are_still_recognized(tmp_path):
+    """Files made before the wording changed (12-22), scanned ones with their extra sentence included."""
+    import pymupdf
+    from pdfa11y import allowed_changes, carried
+    now = allowed_changes.fair_use_notice()
+    extra = " The text was read from images of the printed pages and checked by a person."
+    first = now[0].replace("accessible so", "accessible for educational purposes so")
+    for n, paras in enumerate([now, [now[0], now[1] + extra, now[2]], [first, now[1] + extra, now[2]]]):
+        path = str(tmp_path / f"{n}.pdf")
+        with pymupdf.open() as d:
+            d.new_page().insert_textbox(pymupdf.Rect(72, 72, 540, 700),
+                                        "\n\n".join([allowed_changes.NOTICE_HEADING, *paras]), fontsize=10)
+            d.new_page().insert_text((72, 100), "Chapter One", fontsize=12)
+            d.save(path)
+        assert carried.cover_pages(path) == [0]
+        assert carried.printed_copy(open(path, "rb").read())
+
+
 def test_output_pdf_has_no_empty_tags_and_starts_at_h1(tmp_path):
     from pdfa11y import render, verify
     from pdfa11y.allowed_changes import fair_use_notice
@@ -539,7 +557,7 @@ def test_output_pdf_has_no_empty_tags_and_starts_at_h1(tmp_path):
     # a table whose first cell wraps onto three lines: the next cell starts higher up the page
     doc.blocks.append(Block("table", rows=[["Kind", "Value"], ["A rather long row label " * 12, "1"],
                                            ["Short", "2"]], header_rows=1))
-    doc.notice = fair_use_notice(False)
+    doc.notice = fair_use_notice()
     html_str = render.render_html(doc, {}, {})
     assert '<h1 id="notice-h">' in html_str
     # what WeasyPrint makes on its own fails the checks (so the checks can see the problems) ...
