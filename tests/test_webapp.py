@@ -78,7 +78,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     assert "What the Tool Found and Fixed" in report
     # the report asks for nothing that isn't a step on the list
     for text in (report, client.get(f"/jobs/{job_id}/files/report").text):
-        assert "can’t judge everything" in text and "Manual Review" not in text and "Found in This Document" not in text and "spot-check" not in text
+        assert "A manual review is always recommended." in text and "Manual Review" not in text and "Found in This Document" not in text and "spot-check" not in text
 
     result = webapp.jobs.load_result(job)
     assert result["content_check"]["identical"]
