@@ -362,11 +362,45 @@ def lms_checks(html_str: str) -> list:
     if noscope:
         issues.append({"rule": "th-no-scope", "severity": "minor", "count": len(noscope),
                        "message": "Table header does not have a scope"})
+    uneven = uneven_tables(body)
+    if uneven:
+        issues.append({"rule": "table-uneven-rows", "severity": "severe", "count": len(uneven),
+                       "message": "Table rows have different numbers of columns (PDF/UA checkers fail this)",
+                       "sample": uneven[:3]})
     long_th = [t for a, t in ths if len(H.unescape(re.sub("<[^>]+>", "", t)).strip()) > 120]
     if long_th:
         issues.append({"rule": "th-too-long", "severity": "minor", "count": len(long_th),
                        "message": "Table header is longer than 120 characters"})
     return issues
+
+
+def uneven_tables(body: str) -> list:
+    """Tables whose rows don't all cover the same number of columns (counting colspan and rowspan): PDF/UA
+    checkers such as veraPDF (rule 7.2-43) fail such a table, and a screen reader can't line its cells up.
+    Returns the first cell text of each such table."""
+    import html as H
+    out = []
+    for t in re.findall(r"<table\b.*?</table>", body, flags=re.S):
+        widths, carry = [], []                     # carry: rows still covered by a cell above, per column
+        for tr in re.findall(r"<tr\b[^>]*>(.*?)</tr>", t, flags=re.S):
+            width, col = 0, 0
+            carry = [c - 1 for c in carry]
+            for a in re.findall(r"<t[hd]\b([^>]*)>", tr):
+                cs = int((re.search(r'colspan="?(\d+)', a) or [0, 1])[1])
+                rs = int((re.search(r'rowspan="?(\d+)', a) or [0, 1])[1])
+                while col < len(carry) and carry[col] > 0:
+                    col += 1
+                for k in range(col, col + cs):
+                    while len(carry) <= k:
+                        carry.append(0)
+                    carry[k] = rs
+                col += cs
+            width = sum(1 for c in carry if c > 0)
+            widths.append(width)
+        if len(set(widths)) > 1:
+            first = re.search(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", t, flags=re.S)
+            out.append(H.unescape(re.sub("<[^>]+>", "", first.group(1) if first else "")).strip()[:60])
+    return out
 
 
 # ---------------------------------------------------------------------------------------------

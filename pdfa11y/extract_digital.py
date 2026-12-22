@@ -1832,19 +1832,50 @@ def _aligned_tables(lines, body, hrules=()):
             c[1] = c[1].rstrip()
         return cs
 
+    # a speaker's name set as two stacked characters beside the line it speaks ("东" over "尼:", with
+    # "艾美，早安。" centred between them): each piece belongs to the line it overlaps most, not a row of its own
+    piece = re.compile(r"\s*[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]{1,2}[:：]?\s*")
+    pieces = [L for L in lines if piece.fullmatch(L["text"])]
     rows = []
-    for L in sorted(lines, key=lambda L: (L["bbox"].y0 + L["bbox"].y1) / 2):
+    for L in sorted([L for L in lines if not piece.fullmatch(L["text"])], key=lambda L: (L["bbox"].y0 + L["bbox"].y1) / 2):
         yc = (L["bbox"].y0 + L["bbox"].y1) / 2
         if rows and abs(rows[-1]["yc"] - yc) < 3:
             rows[-1]["lines"].append(L)
         else:
             rows.append({"yc": yc, "lines": [L]})
+    stacked = set()
+    for L in pieces:
+        ov = lambda r: min(L["bbox"].y1, max(M["bbox"].y1 for M in r["lines"])) - max(L["bbox"].y0, min(M["bbox"].y0 for M in r["lines"]))
+        best = max(rows, key=ov, default=None)
+        if best is not None and ov(best) > 0.3 * L["bbox"].height:
+            best["lines"].append(L)
+            stacked.add(id(L))
+            continue
+        yc = (L["bbox"].y0 + L["bbox"].y1) / 2
+        near = next((r for r in rows if abs(r["yc"] - yc) < 3), None)
+        if near is not None:
+            near["lines"].append(L)
+        else:
+            rows.append({"yc": yc, "lines": [L]})
+            rows.sort(key=lambda r: r["yc"])
     for r in rows:
-        r["cells"] = sorted([c for L in r["lines"] for c in span_cells(L)], key=lambda c: c[0])
+        cells = []
+        # (the pieces of one stacked name, top to bottom, and the start of the line under it at the same place,
+        # are one cell: "东" + "尼:", or "金" + "妮:")
+        for L in sorted(r["lines"], key=lambda L: L["bbox"].y0):
+            for c in span_cells(L):
+                same = next((d for d in cells if abs(d[0] - c[0]) < 2 and (id(L) in stacked or d[4])), None) \
+                    if id(L) in stacked or any(d[4] for d in cells) else None
+                if same is not None and len(same[1].strip()) <= 3:
+                    same[1] = same[1].strip() + c[1].strip()
+                    same[2] = max(same[2], c[2])
+                    same[4] = same[4] and id(L) in stacked
+                else:
+                    cells.append(c + [id(L) in stacked])
+        r["cells"] = sorted([c[:4] for c in cells], key=lambda c: c[0])
         r["rect"] = pymupdf.Rect(r["lines"][0]["bbox"])
         for L in r["lines"]:
             r["rect"] |= L["bbox"]
-
     def prose(r):
         # ("ratio = 16" is a cell of a table, not words of a sentence)
         multi = [c[1].strip() for c in r["cells"] if len(re.findall(r"[^\W\d_]{2,}", c[1])) >= 3]
@@ -1982,6 +2013,26 @@ def _aligned_tables(lines, body, hrules=()):
                 merged_rows[-1] = (prev, merged_rows[-1][1] | g["rect"], merged_rows[-1][2])
             else:
                 merged_rows.append((row, pymupdf.Rect(g["rect"]), g))
+        # a column of speakers' names ("金妮:", "欧文:"): a name set in two lines ("欧" | "文:") makes two rows,
+        # each with a part of every line beside it; the row whose name has no colon yet goes on in the next row
+        named = [k for k in range(ncol) if sum(1 for r, _, _ in merged_rows if r[k].endswith((":", "："))) >= 0.5 * len(merged_rows)
+                 and all(len(r[k]) <= 8 for r, _, _ in merged_rows)]
+        if named and len(merged_rows) >= 3:
+            out, k = [], 0
+            while k < len(merged_rows):
+                row, rr, g = merged_rows[k]
+                nxt = merged_rows[k + 1] if k + 1 < len(merged_rows) else None
+                if nxt and all(row[c] and not row[c].endswith((":", "：")) and nxt[0][c].endswith((":", "："))
+                               for c in named) and nxt[1].y0 - rr.y1 < body * 0.6:
+                    cjk = r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af\uff01-\uff60\u3000-\u303f]"
+                    row = [a + ("" if re.search(cjk + "$", a) and re.match(cjk, b) else " ") + b if a and b else a or b
+                           for a, b in zip(row, nxt[0])]
+                    out.append((row, rr | nxt[1], g))
+                    k += 2
+                    continue
+                out.append((row, rr, g))
+                k += 1
+            merged_rows = out
         body_rows = [r for r, _, _ in merged_rows]
         refnums = sum(1 for r in body_rows for c in r if re.fullmatch(r"\[\d+\]", c))
         cells_all = [c for r in body_rows for c in r if c]
@@ -2010,6 +2061,11 @@ def _aligned_tables(lines, body, hrules=()):
             # (a line set larger than the text is the section heading above the table, "5 Station Readings")
             # (one or two pieces, a number and a title, starting left of the table; a scan's column heads can
             # read large too)
+            # (or one bold line a little larger, flush with the table's first column: "Dialogue 2")
+            if len(c0) == 1 and len(c0[0][1].strip()) < 60 and abs(c0[0][0] - cols[0][0]) < 3 and _bold_row(r) \
+                    and top - r["rect"].y1 > body * 0.5 and max(
+                    (s_["size"] for L in r["lines"] for s_ in L["spans"] if s_["text"].strip()), default=0) > body * 1.08:
+                break
             if len(c0) <= 2 and c0[0][0] < cols[0][0] - 3 and max((s_["size"] for L in r["lines"] for s_ in L["spans"] if s_["text"].strip()),
                                     default=0) > body * 1.15:
                 break
