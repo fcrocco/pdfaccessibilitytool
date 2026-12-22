@@ -80,6 +80,10 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
         # three main headings, and every test says how it went in the same words
         assert [re.sub(r"<[^>]+>", "", h) for h in re.findall(r"<h2[ >].*?</h2>", text)] == [
             "Document Integrity Check", "Accessibility Problems Found and Fixed", "Accessibility Test Results"]
+        # the three tables share one shape: the item first, its result last
+        assert [re.findall(r'<th scope="col">([^<]+)', h) for h in re.findall(r"<thead>.*?</thead>", text)] == [
+            ["Check", "Allowed differences", "Result"], ["Problem", "Criterion", "Result"], ["Test", "Criterion", "Result"]]
+        assert "<td>WCAG 1.3.1 Info and Relationships (A)</td>" in text
         assert "To respect copyright, the tool checks that" in text and ">Allowed differences</th>" in text and "<details" not in text.split('id="found-and-fixed"')[0].split('id="content-check"')[1]
         results = re.findall(r"<td>([^<]*(?:<strong>[^<]*</strong>[^<]*)?)</td></tr>", text[text.index("Accessibility Test Results"):])
         assert len(results) > 15 and all(re.match(r"\s*(<strong>Not passed:</strong> .|Passed|Doesn’t apply: no |Didn’t run)", r)
@@ -173,7 +177,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
         assert f'href="/jobs/{job_id}/{view}">Read it in the browser' in dl
     assert client.get(f"/jobs/{job_id}/preview").headers["content-security-policy"] == "sandbox"
     assert "Nothing from this document was sent" in client.get(f"/jobs/{job_id}/ai-log").text
-    assert "Identical" in client.get(f"/jobs/{job_id}/report").text
+    assert "The tool made only changes that accessibility" in client.get(f"/jobs/{job_id}/report").text
 
     # the tool's own accessible copy uploaded again is sent back to its document, not read a second time
     out_pdf = webapp.jobs.outputs(job)["pdf"]
@@ -891,12 +895,27 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     p.write_text(json.dumps(r))
     for path in ("report", "files/report"):
         text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/{path}").text))
-        for words in ("Every table has a caption LMS checkers Doesn’t apply: no tables", "Not passed: 2 vague links",
+        for words in ("Every table has a caption LMS checker rule Doesn’t apply: no tables", "Not passed: 2 vague links",
                       "Not passed: 2 figures have no alt text", "Not passed: no language", "Not passed: 1 empty tag",
-                      "without sideways scrolling WCAG 1.4.10 Didn’t run", "Failed. The tool made a change that is not on its list",
+                      "without sideways scrolling WCAG 1.4.10 Didn’t run", "Title, author, and copyright notices match the original None Not passed: 1 difference, listed below",
+                      "Text in the PDF matches the HTML page None Passed", "Images in the HTML page and PDF match the original None Passed",
                       "copyright notice missing: “© 2021 Example”", "The formula reading didn’t finish"):
             assert words in text, (path, words)
         assert "call for" not in text
+    assert "The tool made only" not in text and "The tool made a change that" not in text      # a lost notice, not a change
+    # text that differs: the count is the result, each difference is listed, and a person's confirmation shows
+    saved_result = p.read_text()
+    r2 = json.loads(saved_result)
+    r2["attribution_check"].update(ok=True, violations=[])
+    r2["pdf_text_check"].update(identical=False, differences=[{"type": "only in PDF", "token": "zeta", "count": 2}])
+    p.write_text(json.dumps(r2))
+    flat = lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/report").text))
+    assert "PDF matches the HTML page None Not passed: 2 differences, listed below" in flat() and "Only in PDF: “zeta” (2 times)" in flat()
+    assert "The tool made only" not in flat()
+    csrf = re.search(r'name="csrf" value="([^"]+)"', client.get(f"/jobs/{job_id}/report").text)[1]
+    client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": csrf, "confirmed": "1"})
+    assert "PDF matches the HTML page None Passed: a person confirmed 2 differences" in flat()
+    p.write_text(saved_result)
     # each failure says what to do: the page links to the page that fixes it, and the downloaded copy names it
     ORIGINAL, TOOL = "This comes from the original. To fix it, correct the original and upload it again.", \
         "This is a problem in the tool. Please tell the tool’s administrator."

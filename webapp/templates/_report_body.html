@@ -17,14 +17,20 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 {% set viol = ((ac.violations or []) if ac else []) + ((at.violations or []) if at else []) %}
 {% set ic = result.image_check %}
 {% macro allowed(counts) %}{% for name, n in counts | allowed_differences %}{{ name }}: {{ '{:,}'.format(n) }}{% if not loop.last %}<br>{% endif %}{% else %}None{% endfor %}{% endmacro %}
+{# every comparison reports in the words the accessibility tests use. n: differences that aren't allowed ones; absent: why
+   there was nothing to compare; confirmable: a person may confirm them (never a lost title, author, or notice) #}
+{% macro result_of(ok, n, absent="", confirmable=True) %}{% set count = '{:,}'.format(n) ~ ' difference' ~ ('' if n == 1 else 's') %}
+{%- if ok %}{{ "Doesn’t apply: " ~ absent if absent else "Passed" }}
+{%- elif confirmable and status.diffs_confirmed %}Passed: a person confirmed {{ count }}
+{%- else %}<strong>Not passed:</strong> {{ count }}, listed below{% endif %}{% endmacro %}
 <table class="data">
   <caption>Content Check Results</caption>
-  <thead><tr><th scope="col">Comparison</th><th scope="col">Result</th><th scope="col">Allowed differences</th><th scope="col">Unexplained differences</th></tr></thead>
+  <thead><tr><th scope="col">Check</th><th scope="col">Allowed differences</th><th scope="col">Result</th></tr></thead>
   <tbody>
-    <tr><th scope="row">{{ 'Text read from the scan' if result.kind == 'scanned' else 'Text in the original' }} vs. HTML page</th><td>{{ 'Identical' if cc.identical else 'Changed' }}</td><td>{{ allowed(cc.allowed_differences) }}</td><td>{{ cc.unexplained_count }}</td></tr>
-    <tr><th scope="row">Text in the HTML page vs. PDF</th><td>{{ 'Matches' if pt.identical else 'Differs' }}</td><td>None</td><td>{{ pt.differences|length }}</td></tr>
-    {% if ic %}<tr><th scope="row">Images in the original vs. HTML page and PDF</th><td>{% if ic.ok %}{{ 'Identical' if ic.kept else 'No images to compare' }}{% else %}Changed{% endif %}</td><td>{{ allowed(ic.allowed) }}</td><td>{{ ic.missing|length }}</td></tr>{% endif %}
-    {% if at %}<tr><th scope="row">Title, author, and copyright notices</th><td>{% if not at.ok %}Changed{% elif not at.title and not at.author and not at.notices %}None in the original{% else %}Kept{% endif %}</td><td>None</td><td>{{ (at.violations or [])|length }}</td></tr>{% endif %}
+    <tr><th scope="row">Text in the HTML page matches the {{ 'text read from the scan' if result.kind == 'scanned' else 'original' }}</th><td>{{ allowed(cc.allowed_differences) }}</td><td>{{ result_of(cc.identical, cc.unexplained_count) }}</td></tr>
+    <tr><th scope="row">Text in the PDF matches the HTML page</th><td>None</td><td>{{ result_of(pt.identical, pt.differences | sum(attribute="count")) }}</td></tr>
+    {% if ic %}<tr><th scope="row">Images in the HTML page and PDF match the original</th><td>{{ allowed(ic.allowed) }}</td><td>{{ result_of(ic.ok, ic.missing | length, "" if ic.kept or ic.allowed else "no images") }}</td></tr>{% endif %}
+    {% if at %}<tr><th scope="row">Title, author, and copyright notices match the original</th><td>None</td><td>{{ result_of(at.ok, (at.violations or []) | length, "" if at.title or at.author or at.notices else "none in the original", confirmable=False) }}</td></tr>{% endif %}
   </tbody>
 </table>
 {% if standalone %}
@@ -33,9 +39,8 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 <ul>{% if at.title %}<li>Title: “{{ at.title }}”</li>{% endif %}{% if at.author %}<li>Author: {{ at.author }}</li>{% endif %}{% for n in at.notices or [] %}<li>Notice: “{{ n }}”</li>{% endfor %}</ul>
 {% endif %}
 {% endif %}
-{% if ac %}
-<p>{% if ac.ok and not viol %}<strong>Passed.</strong> The tool made only changes that accessibility or copyright rules call for.{% else %}<strong>Failed.</strong> The tool made a change that is not on its list of allowed changes.{% endif %}</p>
-{% endif %}
+{% if ac and not ac.ok %}<p>The tool made a change that is not on its list of allowed changes.</p>
+{% elif ac and status.content_ok %}<p>The tool made only changes that accessibility or copyright rules call for.</p>{% endif %}
 {% if viol %}
 <h3>Changes That Are Not on the List (These Fail the Check)</h3>
 <ul>{% for v in viol %}<li>{{ v.what }}: “{{ v.text }}”</li>{% endfor %}</ul>
@@ -45,9 +50,10 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 <ul>{% for m in ic.missing %}<li>Page {{ m.page }}: an image of {{ m.size }} is missing or changed in {{ m.where }}.</li>{% endfor %}</ul>
 {% endif %}
 
-{% if cc.unexplained %}
-<h3>Unexplained Differences (These Fail the Check)</h3>
-<ul>{% for u in cc.unexplained %}<li>{{ u.type }}: “{{ u.token }}”. Context: {{ u.context }}</li>{% endfor %}</ul>
+{% if cc.unexplained or pt.differences %}
+<h3>Text Differences (These Fail the Check)</h3>
+<ul>{% for u in cc.unexplained %}<li>{{ u.type[:1] | upper }}{{ u.type[1:] }}: “{{ u.token }}”. Context: {{ u.context }}</li>{% endfor %}
+{% for d in pt.differences %}<li>{{ d.type[:1] | upper }}{{ d.type[1:] }}: “{{ d.token }}”{% if d.count > 1 %} ({{ '{:,}'.format(d.count) }} times){% endif %}</li>{% endfor %}</ul>
 {% endif %}
 
 {% if not status.content_ok %}
@@ -83,12 +89,12 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
   {% if before %}
   <table class="data">
     <caption>Problems in the original PDF ({{ before|length }})</caption>
-    <thead><tr><th scope="col">Problem</th><th scope="col">WCAG criterion</th><th scope="col">Severity</th><th scope="col">In the accessible document</th></tr></thead>
+    <thead><tr><th scope="col">Problem</th><th scope="col">Criterion</th><th scope="col">Result</th></tr></thead>
     <tbody>
     {% set after_checks = audit_left | map(attribute='check') | list %}
     {% for i in before %}
-      <tr><th scope="row">{{ i.message }}</th><td>{{ i.wcag }}</td><td>{{ i.severity | capitalize }}</td>
-        <td>{{ 'Still flagged' if i.check in after_checks else 'Fixed' }}</td></tr>
+      <tr><th scope="row">{{ i.message }}</th><td>{{ 'WCAG ' if i.wcag[:1].isdigit() }}{{ i.wcag }}</td>
+        <td>{{ 'Not fixed' if i.check in after_checks else 'Fixed' }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -115,7 +121,7 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 {% elif size and not size[kind] %}{{ other(name, source, "Doesn’t apply: no " ~ {"tables": "tables", "links": "links", "emails": "email links", "images": "images with alt text", "headers": "table headers"}[kind]) }}
 {% else %}{{ test(name, source, False) }}{% endif %}{% endmacro %}
 <table class="data" aria-labelledby="test-results">
-  <thead><tr><th scope="col">Test</th><th scope="col">Required by</th><th scope="col">Result</th></tr></thead>
+  <thead><tr><th scope="col">Test</th><th scope="col">Criterion</th><th scope="col">Result</th></tr></thead>
   <tbody>
     {% if axe.violations is defined %}{% call test("The HTML page follows the accessibility rules", "WCAG 2.1 A and AA", axe.violations, n_of(axe.violations|length, "problem") ~ ", listed below") %}{{ who_fixes(axe.violations | map(attribute="id") | list, ["image-alt", "role-img-alt", "svg-img-alt"]) }}{% endcall %}
     {% else %}{{ other("The HTML page follows the accessibility rules", "WCAG 2.1 A and AA", "Didn’t run") }}{% endif %}
@@ -135,25 +141,25 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
     {{ test("The Tab key moves through the fill-in boxes in reading order", "WCAG 2.4.3; PDF/UA", pf.tab_order_pages, "not set on " ~ on_pages(pf.tab_order_pages or [])) }}
     {% endif %}
     {% if ps.empty_tags is defined %}
-    {{ test("The PDF has no empty tags", "LMS checkers", ps.empty_tags, n_of(ps.empty_tags or 0, "empty tag")) }}
-    {{ test("Heading levels in the PDF start at 1, and none are skipped", "LMS checkers", ps.heading_order_problems, n_of(ps.heading_order_problems or 0, "problem")) }}
+    {{ test("The PDF has no empty tags", "LMS checker rule", ps.empty_tags, n_of(ps.empty_tags or 0, "empty tag")) }}
+    {{ test("Heading levels in the PDF start at 1, and none are skipped", "LMS checker rule", ps.heading_order_problems, n_of(ps.heading_order_problems or 0, "problem")) }}
     {% endif %}
-    {% if ps.mcid_order_pages is defined %}{{ test("Page content is numbered in tag order", "LMS checkers", ps.mcid_order_pages, "out of order on " ~ on_pages(ps.mcid_order_pages)) }}{% endif %}
-    {% if ps.nested_link_pages is defined %}{{ test("Link text sits directly in its link tag", "LMS checkers", ps.nested_link_pages, "not on " ~ on_pages(ps.nested_link_pages)) }}{% endif %}
+    {% if ps.mcid_order_pages is defined %}{{ test("Page content is numbered in tag order", "LMS checker rule", ps.mcid_order_pages, "out of order on " ~ on_pages(ps.mcid_order_pages)) }}{% endif %}
+    {% if ps.nested_link_pages is defined %}{{ test("Link text sits directly in its link tag", "LMS checker rule", ps.nested_link_pages, "not on " ~ on_pages(ps.nested_link_pages)) }}{% endif %}
     {% if ps.reading_order_jumps is defined %}
     {% set jumps = ps.reading_order_jumps|rejectattr('in_table')|map(attribute='page')|unique|list %}
     {{ test("Reading order follows the page layout", "WCAG 1.3.2", jumps, "it jumps back up the page on " ~ on_pages(jumps)) }}
     {% endif %}
-    {{ page_test("table-caption", "Every table has a caption", "LMS checkers", "tables", "table has no caption", "tables have no caption") }}
+    {{ page_test("table-caption", "Every table has a caption", "LMS checker rule", "tables", "table has no caption", "tables have no caption") }}
     {% if size %}{{ page_test("table-uneven-rows", "Every row of a table has the same number of columns", "PDF/UA", "tables", "uneven table") }}{% endif %}
-    {{ page_test("th-no-scope", "Table headers say whether they label a row or a column", "LMS checkers; WCAG 1.3.1", "headers", "header doesn’t", "headers don’t") }}
-    {{ page_test("th-too-long", "Table headers are 120 characters or less", "LMS checkers", "headers", "header is too long", "headers are too long", fix="original") }}
+    {{ page_test("th-no-scope", "Table headers say whether they label a row or a column", "LMS checker rule; WCAG 1.3.1", "headers", "header doesn’t", "headers don’t") }}
+    {{ page_test("th-too-long", "Table headers are 120 characters or less", "LMS checker rule", "headers", "header is too long", "headers are too long", fix="original") }}
     {{ page_test("link-empty", "Every link has text", "WCAG 2.4.4 and 4.1.2", "links", "link has no text", "links have no text") }}
     {{ page_test("link-text-url", "Link text isn’t a raw web address", "WCAG 2.4.4", "links", "link shows its address", "links show their addresses") }}
     {{ page_test("link-text-vague", "Link text isn’t vague (“click here”, “more”)", "WCAG 2.4.4", "links", "vague link", fix="original") }}
-    {{ page_test("adjacent-same-url", "No two links in a row go to the same address", "LMS checkers", "links", "repeated link", fix="original") }}
-    {{ page_test("invalid-mailto", "Email links have a valid address", "LMS checkers", "emails", "link has no valid address", "links have no valid address", fix="original") }}
-    {{ page_test("alt-too-long", "Alt text is 120 characters or less", "LMS checkers", "images", "image’s alt text is too long", "images have alt text that is too long", fix="review" if status.alts_total else "tool") }}
+    {{ page_test("adjacent-same-url", "No two links in a row go to the same address", "LMS checker rule", "links", "repeated link", fix="original") }}
+    {{ page_test("invalid-mailto", "Email links have a valid address", "LMS checker rule", "emails", "link has no valid address", "links have no valid address", fix="original") }}
+    {{ page_test("alt-too-long", "Alt text is 120 characters or less", "LMS checker rule", "images", "image’s alt text is too long", "images have alt text that is too long", fix="review" if status.alts_total else "tool") }}
   </tbody>
 </table>
 {% if axe.violations %}

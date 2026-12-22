@@ -289,3 +289,5 @@ ul.file-cards.is-locked li::before { filter:grayscale(1); opacity:.45; }
 
 /* Review Form Boxes: the printed form around one box */
 .field-picture { display: block; max-width: 100%; height: auto; border: 1px solid #767676; margin: .25rem 0 .75rem; background: #fff; }
+/* a panel's own button stays in the panel, not in the bar that sticks to the bottom of the window */
+.panel .actions { position:static; background:none; border:0; padding:0; margin:.8rem 0 0; }
