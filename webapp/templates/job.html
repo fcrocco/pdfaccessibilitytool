@@ -31,33 +31,42 @@
 {% endif %}
 
 {% if result and status %}
-  <h2>Steps to Finish Your Document</h2>
-  <ol class="steps">
-    {% set todo = review_todo(status, result) %}
-    <li class="{{ 'done' if todo == 'Done' else 'todo' }}">
-      <a href="/jobs/{{ job.id }}/review">{{ review_title(status) }}</a>
-      <span class="step-state">{{ todo }}</span>
-    </li>
-    {% set boxes = (result.form_fields or {}).boxes or [] %}
-    {% if boxes %}
-    <li class="{{ 'todo' if status.fields_pending else 'done' }}">
-      <a href="/jobs/{{ job.id }}/fields">Check Form Boxes</a>
-      <span class="step-state">{% if status.fields_pending %}{{ status.fields_pending }} name{{ '' if status.fields_pending == 1 else 's' }} to check{% else %}Done{% endif %}</span>
-    </li>
-    {% endif %}
-    {% if math and (math.used or math.kept_as_text) %}
-    <li>
-      <a href="/jobs/{{ job.id }}/formulas">Check Formulas (Optional)</a>
-      <span class="step-state">{% if math_pending %}Your choices aren’t in the document yet. Open this page and choose Rebuild the Document{% else %}{% set left = math.not_matched + math.not_converted + (math.kept_as_text or 0) + (math.held or 0) %}{{ math.used }} read as math{% if left %}, and {{ left }} left as text{% endif %}{% endif %}</span>
-    </li>
-    {% endif %}
-    <li class="{{ 'done' if status.content_ok and status.axe_ok else 'todo' }}">
-      <a href="/jobs/{{ job.id }}/report">Read the Check Report</a>
-      <span class="step-state">{% if status.content_ok and status.axe_ok %}No problems found{% else %}{{ ['' if status.content_ok else ('A change isn’t on the allowed list, so the files stay drafts' if not status.allowed_ok else ('You confirmed the text differences' if status.diffs_confirmed else 'The text differs from the original: check it before using the files')), '' if status.axe_ok else 'The accessibility check needs attention'] | select | join('. ') }}{% endif %}</span>
-    </li>
-    <li><a href="/jobs/{{ job.id }}/download">Download the Accessible Files</a>
-      <span class="step-state">{{ 'Final' if status.complete else 'Drafts until you finish the review' }}</span></li>
-  </ol>
+  {# The to-do list. The boxes are marks the tool sets by itself, not controls; the first step still to do gets a button.
+     Optional steps are not counted. #}
+  {% set steps = [] %}
+  {% set todo = review_todo(status, result) %}
+  {% set _ = steps.append({'url': 'review', 'name': review_title(status), 'done': todo == 'Done', 'state': todo}) %}
+  {% if (result.form_fields or {}).boxes %}
+  {% set _ = steps.append({'url': 'fields', 'name': 'Check Form Boxes', 'done': not status.fields_pending,
+                           'state': status.fields_pending ~ ' name' ~ ('' if status.fields_pending == 1 else 's') ~ ' to check' if status.fields_pending else 'Done'}) %}
+  {% endif %}
+  {% if math and (math.used or math.kept_as_text) %}
+  {% set left = math.not_matched + math.not_converted + (math.kept_as_text or 0) + (math.held or 0) %}
+  {% set _ = steps.append({'url': 'formulas', 'name': 'Check Formulas (Optional)', 'optional': True,
+                           'state': 'Your choices aren’t in the document yet. Open this page and choose Rebuild the Document' if math_pending
+                           else math.used ~ ' read as math' ~ (', and ' ~ left ~ ' left as text' if left else '')}) %}
+  {% endif %}
+  {% set problems = ['' if status.content_ok else ('A change isn’t on the allowed list, so the files stay drafts' if not status.allowed_ok else ('You confirmed the text differences' if status.diffs_confirmed else 'The text differs from the original: check it before using the files')), '' if status.axe_ok else 'The accessibility check needs attention'] | select | join('. ') %}
+  {% set _ = steps.append({'url': 'report', 'name': 'Read the Check Report', 'done': seen.report and not status.content_pending, 'state': problems or 'No problems found'}) %}
+  {% set _ = steps.append({'url': 'download', 'name': 'Download the Accessible Files', 'done': seen.download and status.complete,
+                           'state': 'Drafts until you finish the review' if not status.complete else ('Downloaded' if seen.download else 'Ready to download')}) %}
+  {% set required = steps | rejectattr('optional') | list %}
+  {% set n_done = required | selectattr('done') | list | length %}
+  {% set next = required | rejectattr('done') | first %}
+  <section class="todo-panel" aria-labelledby="todo-heading">
+    <div class="todo-head"><h2 id="todo-heading">Steps to Finish Your Document</h2>
+      <p class="todo-count">{{ 'All done' if n_done == required | length else n_done ~ ' of ' ~ required | length ~ ' done' }}</p></div>
+    <ol class="todo-list">
+    {% for s in steps %}
+      <li class="{{ 'is-done' if s.done }}{{ ' is-next' if s is sameas next }}{{ ' is-optional' if s.optional }}">
+        <span class="todo-box" aria-hidden="true"></span>
+        <div class="todo-text"><span class="visually-hidden">{{ 'Done: ' if s.done else ('' if s.optional else 'To do: ') }}</span>{% if s is sameas next %}<strong class="todo-name">{{ s.name }}</strong>{% else %}<a class="todo-name" href="/jobs/{{ job.id }}/{{ s.url }}">{{ s.name }}</a>{% endif %}
+          <span class="todo-state">{{ s.state }}</span></div>
+        {% if s is sameas next %}<a class="button" href="/jobs/{{ job.id }}/{{ s.url }}">{{ 'Download' if s.url == 'download' else 'Start' }}<span class="visually-hidden">: {{ s.name }}</span></a>{% endif %}
+      </li>
+    {% endfor %}
+    </ol>
+  </section>
 
   {% if result.form_fields and result.form_fields.xfa == 'dynamic' %}
   <div class="panel panel-warn" role="note"><p><strong>The tool can’t read this form.</strong> It’s a dynamic form made in Adobe LiveCycle or Designer. Open it in Adobe Acrobat, save it as a standard PDF, and upload that file instead.</p></div>

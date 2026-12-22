@@ -388,6 +388,7 @@ def _job_page(request, job, errors=None, status_code=200):
                 folders=db.courses(job["owner_id"])[0], notice=bool(review.get("fair_use_notice")), delete_on=jobs.delete_on(job),
                 position=db.queue_position(job_id) if job["status"] == "queued" else None,
                 outputs=jobs.outputs(job), math=(jobs.load_math(job).get("counts") if result else None),
+                seen=jobs.seen(job),
                 math_pending=bool(result) and job["status"] not in ("queued", "running")
                 and jobs.inputs_hash(review) != job["inputs_hash"])
 
@@ -922,6 +923,7 @@ def report_page(request: Request, job_id: str):
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     from pdfa11y.allowed_changes import itemized
+    jobs.mark_seen(job, "report")
     return page(request, "report.html", title=f"Check Report: {job['original_name']}", job=job, result=result,
                 allowed_list=itemized(),
                 status=jobs.review_status(job, result, jobs.load_review(job_id)))
@@ -1012,6 +1014,8 @@ def download_file(request: Request, job_id: str, label: str):
     out = jobs.outputs(job)
     if label not in out:
         raise HTTPException(404, "That file isn’t available for this document.")
+    if label in ("html", "pdf") and job["status"] == "ready":      # drafts don't finish the to-do list
+        jobs.mark_seen(job, "download")
     base = os.path.splitext(job["original_name"])[0]
     if label == "html":
         # the stored copy names its pictures; the download is the whole self-contained page

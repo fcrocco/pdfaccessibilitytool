@@ -103,6 +103,14 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     webapp.worker.run_job(job_id)
     job = webapp.db.get(job_id)
     assert job["status"] == "ready" and job["run_no"] == 2
+    # the to-do list ticks itself: reading the report and downloading the final files count for this version only
+    todo = client.get(f"/jobs/{job_id}").text
+    assert "1 of 3 done" in todo and "Start<span" in todo and "Ready to download" in todo
+    client.get(f"/jobs/{job_id}/report")
+    assert "2 of 3 done" in client.get(f"/jobs/{job_id}").text
+    client.get(f"/jobs/{job_id}/files/pdf")
+    assert "All done" in client.get(f"/jobs/{job_id}").text
+    assert webapp.jobs.seen({**job, "run_no": 3}) == {"report": False, "download": False}
     html = open(webapp.jobs.outputs(job)["html"]).read()
     assert 'alt="Gray placeholder box"' in html
 

@@ -105,11 +105,23 @@ table.data tbody th { font-weight:600; }
 .meta { display:grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap:.5rem 1.5rem; margin:0 0 1rem; }
 .meta dt { font-weight:600; color:var(--muted); font-size:.9rem; }
 .meta dd { margin:0; }
-.steps { padding-left:1.4rem; }
-.steps li { margin:.6rem 0; }
-.steps a { font-weight:600; font-size:1.05rem; }
-.step-state { display:block; color:var(--muted); }
-.steps li.done .step-state::before { content:"✓ "; color:var(--ok); font-weight:700; }
+/* the document page's to-do list: the boxes are marks, not controls */
+.todo-panel { border:2px solid var(--brand); border-radius:12px; background:var(--soft); padding:1.1rem 1.3rem 1.3rem; margin:1.5rem 0; }
+.todo-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:.25rem 1rem; }
+.todo-head h2, .todo-head p { margin:0; }
+.todo-count { font-weight:600; }
+.todo-list { list-style:none; padding:0; margin:.9rem 0 0; }
+.todo-list li { display:grid; grid-template-columns:1.6rem minmax(0, 1fr) auto; gap:.2rem .9rem; align-items:center; margin:.4rem 0; padding:.55rem .9rem; border:2px solid transparent; border-radius:10px; }
+.todo-list li.is-next { background:var(--surface); border-color:var(--brand); padding:.9rem; }
+.todo-box { width:1.6rem; height:1.6rem; box-sizing:border-box; border:2px solid var(--muted); border-radius:5px; background:var(--surface); display:grid; place-items:center; }
+.is-optional .todo-box { border-style:dashed; }
+.is-done .todo-box { background:var(--ok); border-color:var(--ok); }
+.is-done .todo-box::after { content:""; width:.4rem; height:.8rem; margin-top:-.2rem; border:solid var(--surface); border-width:0 3px 3px 0; transform:rotate(45deg); }
+.todo-name { font-weight:600; font-size:1.05rem; }
+.is-next .todo-name { font-size:1.2rem; }
+.todo-state { display:block; color:var(--muted); }
+@media (max-width: 34rem) { .todo-panel { padding:.9rem .7rem; } .todo-list li { padding:.55rem .4rem; } .todo-list li .button { grid-column:2; justify-self:start; margin-top:.4rem; } }
+@media (forced-colors: active) { .is-done .todo-box::after { border-color:CanvasText; } }
 .review-item { border:2px solid var(--line); border-radius:6px; padding:.8rem 1rem 1rem; margin:1.25rem 0; }
 .review-item legend { font-size:1.1rem; padding:0 .3rem; }
 .review-item.is-approved { border-color: var(--ok); }

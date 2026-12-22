@@ -141,6 +141,28 @@ def load_review(job_id) -> dict:
     return {"alts": {}, "fixes": {}, "ocr_reviewed": False}
 
 
+def seen(job) -> dict:
+    """Which of the to-do list's "read" and "download" steps are done for the current version of the files. A rebuild
+    makes a new version, so they are to do again."""
+    try:
+        with open(os.path.join(job_dir(job["id"]), "seen.json")) as f:
+            runs = json.load(f)
+    except (OSError, ValueError):
+        runs = {}
+    return {k: runs.get(k) == job["run_no"] for k in ("report", "download")}
+
+
+def mark_seen(job, step: str) -> None:
+    now = seen(job)
+    if now[step]:
+        return
+    p = os.path.join(job_dir(job["id"]), "seen.json")
+    now[step] = True
+    with open(p + ".tmp", "w") as f:
+        json.dump({k: job["run_no"] for k, v in now.items() if v}, f)
+    os.replace(p + ".tmp", p)
+
+
 def save_review(job_id, review: dict):
     p = os.path.join(job_dir(job_id), "review.json")
     tmp = p + ".tmp"

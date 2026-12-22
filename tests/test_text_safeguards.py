@@ -297,7 +297,7 @@ def test_cover_page_toggle_and_change_log(app_env):
     run = next(e for e in events if e["event"] == "run")
     assert run["text_unchanged"] and run["only_allowed_changes"] and run["attribution_kept"]
     log = client.get(f"/jobs/{job_id}/changes").text
-    assert "Remediation Run 1" in log and "Image 1: alt text changed" in log and "deleted with the document" in log
+    assert "Remediation Run 1" in log and "Image 1: alt text changed" in log and "Deleted on " in log
     # the log is deleted with the document
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
     assert not os.path.exists(webapp.jobs.job_dir(job_id))
