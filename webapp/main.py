@@ -37,6 +37,10 @@ MESSAGES = {
                            "accessible copy of it, so it wasn’t read again. To fix anything a checker such as "
                            "Panorama or Ally flagged, use this document’s review pages below; the tool rebuilds "
                            "the files from the original with your changes."),
+    "printed_copy": ("The file you uploaded is a printed copy of this document’s accessible PDF (made with Print or "
+                     "Save as PDF), so it wasn’t read again. Printing removes the accessibility work, such as headings, "
+                     "picture descriptions, formulas, and form boxes. Share the accessible PDF from this document’s "
+                     "Download page instead. To fix anything a checker flagged, use the review pages below."),
     "saved": "Your review was saved.",
     "rebuilding": "Your review was saved. The document is being rebuilt with your changes; this page updates when it is done.",
     "retry": "The document was put back in line.",
@@ -53,6 +57,10 @@ MESSAGES = {
     "account_saved": "The account was updated.",
     "account_removed": "The account and all its documents were deleted.",
 }
+
+PRINTED_COPY = ("This file is a printed copy (made with Print or Save as PDF) of a PDF this tool made accessible. "
+                "Printing removes the accessibility work, such as headings, picture descriptions, formulas, and form "
+                "boxes. Upload the accessible PDF just as it was downloaded from the tool, or the original document.")
 
 
 @asynccontextmanager
@@ -305,6 +313,18 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
     earlier = jobs.own_copy_of(u["id"], data)
     if earlier:
         return RedirectResponse(f"/jobs/{earlier['id']}?msg=already_accessible", status_code=303)
+    # the same copy after Print or Save as PDF: the printing kept its words but dropped its tags, form boxes,
+    # formulas, and the tool's own records, so a new reading would be worse than the copy the person already has
+    earlier, printed = jobs.printed_copy_of(u["id"], data)
+    if earlier:
+        return RedirectResponse(f"/jobs/{earlier['id']}?msg=printed_copy", status_code=303)
+    if printed:
+        errors.append(("file", PRINTED_COPY))
+        return page(request, "upload.html", status_code=400, title="Upload a PDF (Error)",
+                    **ai_context(), errors=errors,
+                    folders=db.courses(u["id"])[0],
+                    form={"folder": folder, "folder_choice": folder_choice if not folder.strip() else NEW_FOLDER,
+                          "ai_allowed": ai_allowed, "notice": notice})
     job_id = uuid.uuid4().hex
     os.makedirs(jobs.job_dir(job_id))
     with open(jobs.source_path(job_id), "wb") as f:
