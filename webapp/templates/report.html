@@ -151,6 +151,28 @@
 <ul>{% for v in axe.violations %}<li>{{ v.help }} ({{ v.impact }}, {{ v.nodes }} element{{ '' if v.nodes == 1 else 's' }})</li>{% endfor %}</ul>
 {% endif %}
 
+<h2 id="found-and-fixed">What the Tool Found and Fixed</h2>
+  {% set before = result.before.issues %}
+  {% if before %}
+  <table class="data">
+    <caption>Problems in the original PDF ({{ before|length }})</caption>
+    <thead><tr><th scope="col">Problem</th><th scope="col">WCAG criterion</th><th scope="col">Severity</th><th scope="col">After remediation</th></tr></thead>
+    <tbody>
+    {% set after_checks = result.after_pdf.issues | map(attribute='check') | list %}
+    {% for i in before %}
+      <tr><th scope="row">{{ i.message }}</th><td>{{ i.wcag }}</td><td>{{ i.severity | capitalize }}</td>
+        <td>{{ 'Still flagged' if i.check in after_checks else 'Fixed' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>The audit found no problems in the original PDF.</p>
+  {% endif %}
+  {% if result.notes %}
+  <h3>Changes Made</h3>
+  <ul>{% for n in result.notes %}<li>{{ n }}</li>{% endfor %}</ul>
+  {% endif %}
+
 <h2>Manual Review Required</h2>
 <ul>
   {% if status.alts_total %}<li>Whether each image’s alt text is accurate: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>{% endif %}
@@ -158,7 +180,7 @@
   {% if status.scanned %}<li>Whether the scanned text matches the printed page (text recognition can misread words): {{ 'proofread' if not status.ocr_pending else 'not yet proofread' }}.</li>{% endif %}
   {% if result.form_fields and result.form_fields.xfa == 'dynamic' %}<li>This PDF is a dynamic Adobe form, which only Adobe Acrobat or Reader can draw: the copies hold only its "Please wait" page. Save it as a standard PDF in Adobe Acrobat and upload that instead.</li>{% endif %}
   {% if result.form_fields and result.form_fields.count %}<li>{% if result.form_fields.kept %}Whether each fill-in box of the form sits under the right question and is named by it: {{ result.form_fields.kept }} of {{ result.form_fields.count }} boxes kept fillable.{% if result.form_fields.count >= 40 %} On a dense form like a tax form, the boxes may sit apart from their printed labels, so students should get the original form as well.{% endif %}{% else %}This PDF is a fillable form with {{ result.form_fields.count }} fill-in box{{ '' if result.form_fields.count == 1 else 'es' }}. The accessible copies can’t keep them, so students need the original form as well, or a version made in a form tool.{% endif %}</li>{% endif %}
-  {% if result.table_suspects %}<li>Whether the numbers in scanned tables match the printed page: {{ result.table_suspects|length }} number{{ '' if result.table_suspects|length == 1 else 's' }} may be misread (listed on the document’s page).</li>{% endif %}
+  {% if result.table_suspects %}<li>Whether the numbers in scanned tables match the printed page: {{ result.table_suspects|length }} number{{ '' if result.table_suspects|length == 1 else 's' }} may be misread (listed on the <a href="/jobs/{{ job.id }}/review">review page</a>).</li>{% endif %}
   <li>Whether the reading order and headings make sense. Open the <a href="/jobs/{{ job.id }}/preview">HTML preview</a> and skim it.</li>
   <li>A second opinion on the PDF from PAC or veraPDF, and Panorama after you upload to Moodle.</li>
 </ul>

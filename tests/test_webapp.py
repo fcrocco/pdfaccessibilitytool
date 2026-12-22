@@ -73,6 +73,8 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     assert job["status"] == "review", job["error"]
     done = client.get(f"/jobs/{job_id}").text
     assert "Next Steps" in done and "Is Being Processed" not in done
+    assert "Off for this document" in done and "What the Tool Found and Fixed" not in done      # details: check report
+    assert "What the Tool Found and Fixed" in client.get(f"/jobs/{job_id}/report").text
 
     result = webapp.jobs.load_result(job)
     assert result["content_check"]["identical"]
