@@ -89,7 +89,7 @@
 <h2>Fair Use Cover Page</h2>
 <form method="post" action="/jobs/{{ job.id }}/notice" class="stack">
   {{ csrf_field(csrf) }}
-  <p>{{ 'This document has a cover page.' if notice else 'An optional first page that cites fair use and asks people not to share the copy.' }} {{ 'Removing' if notice else 'Adding' }} it rebuilds the files.</p>
+  <p>{{ 'This document has a cover page.' if notice else 'An optional first page that says the copy is for educational purposes and cites fair use.' }} {{ 'Removing' if notice else 'Adding' }} it rebuilds the files.</p>
   <input type="hidden" name="notice" value="{{ '' if notice else '1' }}">
   <div class="button-row"><button type="submit" class="button button-plain" {% if job.status in ('queued', 'running') %}disabled{% endif %}>{{ 'Remove the cover page' if notice else 'Add the cover page' }}</button></div>
 </form>
