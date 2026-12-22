@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
   original_name TEXT NOT NULL,
   short_name TEXT NOT NULL,
-  status TEXT NOT NULL,          -- queued | running | review | ready | failed
+  status TEXT NOT NULL,          -- queued | running | review | locked | ready | failed
   ai_allowed INTEGER NOT NULL DEFAULT 0,
   submitter TEXT DEFAULT '',
   course TEXT DEFAULT '',        -- shown as "Folder" in the app (kept as course so existing data carries over)
@@ -34,6 +34,7 @@ STATUS_LABELS = {
     "queued": "Waiting in line",
     "running": "Being processed",
     "review": "Needs review",
+    "locked": "Locked",             # the tool lost a notice or made a change it isn't allowed to (jobs.settled_status)
     "ready": "Reviewed and ready",
     "failed": "Failed",
 }

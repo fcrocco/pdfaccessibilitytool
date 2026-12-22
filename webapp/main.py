@@ -24,7 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from pdfa11y import remembered
 from . import ai_settings, db, jobs, math_settings, users, worker
-from .wording import allowed_differences, title_case
+from .wording import allowed_differences, lock_reason, title_case
 from .config import settings
 from pdfa11y.providers import _norm as _norm_provider, guess_where
 
@@ -87,6 +87,7 @@ templates.env.filters["when"] = _fmt_time
 templates.env.filters["day"] = lambda ts: datetime.datetime.fromtimestamp(ts).strftime("%B %d, %Y").replace(" 0", " ") if ts else ""
 templates.env.filters["titlecase"] = title_case
 templates.env.filters["allowed_differences"] = allowed_differences
+templates.env.filters["lock_reason"] = lock_reason
 templates.env.filters["capitalize_first"] = lambda t: t[:1].upper() + t[1:] if t else t
 templates.env.globals["STATUS_LABELS"] = db.STATUS_LABELS
 templates.env.globals["status_label"] = db.status_label
@@ -385,8 +386,8 @@ def _job_page(request, job, errors=None, status_code=200):
     result = jobs.load_result(job)
     review = jobs.load_review(job_id)
     status = jobs.review_status(job, result, review) if result else None
-    if status and status["complete"] and job["status"] == "review":       # what it waited for is no longer a step
-        db.update(job_id, status="ready")
+    if status and job["status"] in ("review", "locked") and jobs.settled_status(status) != job["status"]:
+        db.update(job_id, status=jobs.settled_status(status))          # what it waited for is no longer a step
         job = db.get(job_id)
     extra = {}
     left = _review_left(status, review) if status else {}
@@ -643,7 +644,7 @@ def _settle(job, result, review, left=False) -> str:
     if jobs.review_status(job, result, review)["complete"]:
         db.update(job["id"], status="ready")
     elif left or job["status"] != "ready":
-        db.update(job["id"], status="review")
+        db.update(job["id"], status=jobs.settled_status(jobs.review_status(job, result, review)))
     return "saved"
 
 

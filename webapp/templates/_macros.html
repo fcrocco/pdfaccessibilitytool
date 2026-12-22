@@ -65,3 +65,12 @@
     <label for="show-passwords">Show password{{ 's' if plural }}</label>
   </div></div>
 {%- endmacro %}
+{# Shown wherever the files are locked for good (a lost title, author, or copyright notice, or a change the tool isn't
+   allowed to make): what happened, that it isn't the person's doing, and the one thing to do. #}
+{% macro locked_panel(result, level=2) -%}
+<div class="panel panel-warn">
+  <h{{ level }}>This Document Is Locked</h{{ level }}>
+  <p>{{ result | lock_reason }} You didn’t do anything wrong. This is a problem in the tool, and the files are locked to respect copyright.</p>
+  <p><strong>What to do:</strong> Please tell the tool’s administrator. There’s nothing else for you to review or fix.</p>
+</div>
+{%- endmacro %}

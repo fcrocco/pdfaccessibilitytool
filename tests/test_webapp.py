@@ -899,7 +899,7 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
                       "Not passed: 2 figures have no alt text", "Not passed: no language", "Not passed: 1 empty tag",
                       "without sideways scrolling WCAG 1.4.10 Didn’t run", "Title, author, and copyright notices match the original None Not passed: 1 difference, listed below",
                       "Text in the PDF matches the original None Passed", "Images in the HTML page and PDF match the original None Passed",
-                      "copyright notice missing: “© 2021 Example”", "The formula reading didn’t finish"):
+                      "Copyright notice missing: “© 2021 Example”", "The formula reading didn’t finish"):
             assert words in text, (path, words)
         assert "call for" not in text
     assert "The tool made only" not in text and "The tool made a change that" not in text      # a lost notice, not a change

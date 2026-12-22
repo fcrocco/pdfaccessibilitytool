@@ -208,9 +208,26 @@ def test_change_outside_the_list_keeps_the_files_locked(app_env):
     st = webapp.jobs.review_status(job, webapp.jobs.load_result(job), webapp.jobs.load_review(job_id))
     assert not st["content_ok"] and not st["allowed_ok"] and not st["review_done"]
     page = client.get(f"/jobs/{job_id}/report").text
-    assert "Please tell the tool’s administrator" in page
-    assert "added p that is not on the list" in page
+    assert "The tool changed something in the document that it isn’t allowed to change." in page
+    assert "Added p that is not on the list" in page
+    # the document, its report, and the Download page say the same: what happened, whose problem it is, what to do
+    home = client.get(f"/jobs/{job_id}").text
+    assert webapp.db.get(job_id)["status"] == "locked" and "Steps to Finish" not in home
+    for text in (page, home, client.get(f"/jobs/{job_id}/download").text):
+        assert "This Document Is Locked" in text and "You didn’t do anything wrong." in text
+        assert "Please tell the tool’s administrator." in text
+    assert client.get(f"/jobs/{job_id}/files/html", follow_redirects=False).status_code == 303
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
+
+
+def test_lock_reason_names_what_was_lost():
+    from webapp.wording import lock_reason
+    lost = lambda *what: {"attribution_check": {"ok": False, "violations": [{"what": w, "text": "x"} for w in what]}}
+    notice = ("copyright or permission notice missing from the HTML", "copyright or permission notice missing from the PDF")
+    assert lock_reason(lost(*notice)) == "The copyright notice is missing or changed in the accessible version."
+    assert lock_reason(lost("author missing or changed in the HTML", "the source’s title is neither the copy’s title nor in its text",
+                            notice[0])) == "The author’s name, title, and copyright notice are missing or changed in the accessible version."
+    assert lock_reason({}) == ""
 
 
 def test_differences_say_the_page_and_both_versions():

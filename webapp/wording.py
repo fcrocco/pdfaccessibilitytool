@@ -62,3 +62,22 @@ def allowed_differences(counts: dict) -> list:
         plain = _PLAIN_OF.get(name, name)
         total[plain] = total.get(plain, 0) + n
     return sorted(total.items(), key=lambda kv: -kv[1])
+
+
+def lock_reason(result: dict) -> str:
+    """Why the files are locked, in one plain sentence: the title, author, or a copyright notice was lost, or the tool
+    made a change it isn't allowed to make. '' when nothing locks them."""
+    lost = []
+    for v in (result.get("attribution_check") or {}).get("violations") or []:
+        what = v["what"]
+        name = ("copyright notice" if "copyright" in what else "author’s name" if what.startswith("author")
+                else "title" if "title" in what else "document’s description" if what.startswith("subject")
+                else "list of keywords")
+        if name not in lost:
+            lost.append(name)
+    if lost:
+        names = " and ".join(lost) if len(lost) < 3 else ", ".join(lost[:-1]) + ", and " + lost[-1]
+        return f"The {names} {'is' if len(lost) == 1 else 'are'} missing or changed in the accessible version."
+    if not (result.get("allowed_changes_check") or {"ok": True}).get("ok"):
+        return "The tool changed something in the document that it isn’t allowed to change."
+    return ""

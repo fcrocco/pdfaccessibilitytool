@@ -88,7 +88,7 @@ def run_job(job_id: str) -> None:
     review = jobs.merge_result_into_review(job_id, result)
     built = jobs.inputs_hash(review)
     status = jobs.review_status({**job, "inputs_hash": built}, result, review)
-    db.update(job_id, status="ready" if status["complete"] else "review", inputs_hash=built,
+    db.update(job_id, status=jobs.settled_status(status), inputs_hash=built,
               finished_at=time.time())
     _log_run(job_id, n, result)
     users.add_usage(job.get("owner_id"), runs=1, ai_requests=int((result.get("ai") or {}).get("requests") or 0))

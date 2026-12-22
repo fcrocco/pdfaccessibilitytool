@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_badge, csrf_field, review_title, review_todo %}
+{% from "_macros.html" import status_badge, csrf_field, review_title, review_todo, locked_panel %}
 {% block content %}
 <h1>{{ job.original_name }}</h1>
 <dl class="meta meta-row">
@@ -30,13 +30,15 @@
   </div>
 {% endif %}
 
-{% if result and status %}
+{% if result and status and job.status == 'locked' %}
+  {# no steps: reviewing can't unlock the files #}
+  {{ locked_panel(result) }}
+{% elif result and status %}
   {# The to-do list. The boxes are marks the tool sets by itself, not controls; the first step still to do gets a button.
      A finished document from before a step was added counts as finished until its next rebuild. #}
   {% set steps = [] %}
-  {% set problems = 'A change isn’t on the allowed list, so the files stay locked' if not status.allowed_ok
-                    else ('No problems found' if status.content_ok and status.axe_ok else 'Some checks were not passed') %}
-  {% set _ = steps.append({'url': 'report', 'name': 'Review the Accessibility Report', 'done': status.report_read and status.allowed_ok, 'state': 'Done' if status.report_read and status.allowed_ok else problems}) %}
+  {% set problems = 'No problems found' if status.content_ok and status.axe_ok else 'Some checks were not passed' %}
+  {% set _ = steps.append({'url': 'report', 'name': 'Review the Accessibility Report', 'done': status.report_read, 'state': 'Done' if status.report_read else problems}) %}
   {% set todo = review_todo(status, result) %}
   {% set _ = steps.append({'url': 'review', 'name': review_title(status), 'done': todo == 'Done', 'state': todo}) %}
   {% if (result.form_fields or {}).boxes %}
@@ -80,6 +82,7 @@
 <h2>Records</h2>
 <ul>
   <li><a href="/jobs/{{ job.id }}/changes">Change log</a></li>
+  {% if job.status == 'locked' %}<li><a href="/jobs/{{ job.id }}/report">Accessibility Report</a></li>{% endif %}
   {% if result %}<li><a href="/jobs/{{ job.id }}/ai-log">AI use log</a></li>{% endif %}
 </ul>
 

@@ -1,5 +1,5 @@
 {# The accessibility report, shared by its page and its downloadable copy (standalone). #}
-{% from "_macros.html" import review_title %}
+{% from "_macros.html" import review_title, locked_panel %}
 {# What to do about a problem, one line for each kind in fixes: "review" or "fields" (the person fixes it on that page;
    the downloaded copy names the page without a link), "original" (the author's own words, which the tool doesn't
    change: nobody is sent back to the original to fix it), or "tool" (only the people who run the tool can fix it). #}
@@ -43,11 +43,11 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 <ul>{% if at.title %}<li>Title: “{{ at.title }}”</li>{% endif %}{% if at.author %}<li>Author: {{ at.author }}</li>{% endif %}{% for n in at.notices or [] %}<li>Notice: “{{ n }}”</li>{% endfor %}</ul>
 {% endif %}
 {% endif %}
-{% if ac and not ac.ok %}<p>The tool made a change that is not on its list of allowed changes.</p>
-{% elif ac and status.content_ok %}<p>The tool made only changes that accessibility or copyright rules call for.</p>{% endif %}
+{% if ac and status.content_ok %}<p>The tool made only changes that accessibility or copyright rules call for.</p>{% endif %}
+{% if not status.allowed_ok %}{{ locked_panel(result, 3) }}{% endif %}
 {% if viol %}
-<h3>Changes That Are Not on the List</h3>
-<ul>{% for v in viol %}<li>{{ v.what }}: “{{ v.text }}”</li>{% endfor %}</ul>
+<h3>Details for the Administrator</h3>
+<ul>{% for v in viol %}<li>{{ v.what | capitalize_first }}: “{{ v.text }}”</li>{% endfor %}</ul>
 {% endif %}
 {% if ic and ic.missing %}
 <h3>Images Missing or Changed</h3>
@@ -69,12 +69,6 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
   {% endfor %}
   </tbody>
 </table>
-{% endif %}
-{% if not status.allowed_ok %}
-<div class="panel panel-warn">
-  <h3>The Files Stay Locked</h3>
-  {{ next_step(["tool"]) }}
-</div>
 {% endif %}
 {# a full-page image with text needs a person to check its alt text: approving the alt text settles it #}
 {% set audit_left = result.after_pdf.issues | rejectattr("check", "equalto", "image-of-text-review") | list %}

@@ -320,6 +320,12 @@ def review_status(job, result, review) -> dict:
             "complete": review_done and not fields_left and not math["left"] and not unbuilt and report_read}
 
 
+def settled_status(status: dict) -> str:
+    """The document's status once its files are built: finished, waiting for a review, or locked because of a problem
+    in the tool that no review can settle."""
+    return "ready" if status["complete"] else "review" if status["allowed_ok"] else "locked"
+
+
 def formulas_status(math: dict, review: dict) -> dict:
     """How many formulas the document has, and how many a person still has to approve: those whose style or layout
     couldn't be compared with the page, and those left as printed. The rest match the page character for character.
