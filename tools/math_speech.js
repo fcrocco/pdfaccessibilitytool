@@ -203,6 +203,12 @@ function tidySpeech(speech, latex) {
     // an empty cell before the equals sign of a continued line
     .replace(/\b(Line \d+: )blank /g, '$1')
     .replace(/\s+/g, ' ').trim();
+  // a subscripted letter followed by one letter in brackets, T_{it}(m): a quantity that depends on m, read
+  // "T sub i t of m"; the engine drops the brackets around a single letter and reads "times m"
+  for (const m of latex.matchAll(/_\{(?:[^{}]|\{[^{}]*\})*\}\(([A-Za-z])\)/g)) {
+    const re = new RegExp('(\\bsub(?: (?!times\\b|of\\b)[^ ]+){1,6}) times ' + m[1] + '\\b', 'g');
+    s = s.replace(re, '$1 of ' + m[1]);
+  }
   for (const name of operatorNames(latex)) {
     const re = new RegExp('\\b(' + name + '(?: sub(?: (?!times\\b|open\\b)[^ ]+){1,8})?) times (open paren)', 'g');
     s = s.replace(re, '$1 of $2');

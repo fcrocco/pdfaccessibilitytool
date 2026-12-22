@@ -441,7 +441,9 @@ def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False
         # set sideways: a line drawn among its characters (a fraction's bar) can't be placed along the line
         X0, Y0 = min(r[0] for r in turned) - 1, min(r[1] for r in turned) - 1
         X1, Y1 = max(r[2] for r in turned) + 1, max(r[3] for r in turned) + 1
-        if any(d[0] < X1 and d[2] > X0 and d[1] < Y1 and d[3] > Y0 for d in pm.drawings(gl[chars[0]].page)):
+        # (a rule of the table running on past the formula, along its edge, is not one of its lines)
+        if any(d[0] < X1 and d[2] > X0 and d[1] < Y1 and d[3] > Y0 and d[0] >= X0 - 2 and d[2] <= X1 + 2
+               and d[1] >= Y0 - 2 and d[3] <= Y1 + 2 for d in pm.drawings(gl[chars[0]].page)):
             return None, "turned"
     idx = list(chars)
     main = max(gl[i].size for i in idx)
@@ -532,6 +534,7 @@ def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False
     # tilde, a big sign) or that no line above explained (a root sign with no bar found)
     for page in sorted({gl[i].page for i in idx}):
         on = [gl[i] for i in idx if gl[i].page == page]
+        base = [g.oy for g in on if g.size >= 0.9 * main and not ext_font(g.font)]
         lines: dict = {}
         for g in on:
             lines.setdefault(round(g.oy / (0.6 * main)), []).append(g)
@@ -544,6 +547,10 @@ def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False
                 if min(q.x0 for q in row) - 1 <= cx <= max(q.x1 for q in row) + 1 and \
                         top - 0.3 * main <= cy <= bottom + 0.3 * main and \
                         min(g.y1, bottom) - max(g.y0, top) >= 0.5 * min(g.y1 - g.y0, bottom - top):
+                    # (a tall bracket of the text line below or above, centred under this formula's main line or
+                    # over its letters, is not one of its pieces: a formula's own bracket is centred on its line)
+                    if g.ch in "[](){}⟨⟩" and base and not min(base) - main <= cy <= max(base) + 0.1 * main:
+                        continue
                     return None, "root" if g.ch in "√∛∜" else "ext"
     # a character of the page among the formula's that the text doesn't hold (a sum sign left out of the text):
     # the reading would say something else than the page shows
