@@ -73,6 +73,11 @@ textarea.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size
 .notice p { margin:.2rem 0; }
 .panel { border:2px solid var(--brand); border-radius:6px; padding:.4rem 1.1rem 1rem; margin:1.25rem 0; background:var(--soft); }
 .panel h2 { margin-top:.6rem; }
+.processing { padding:1.1rem 1.3rem; }
+.processing p { margin:0; }
+.processing .processing-file { margin-bottom:.5rem; font-size:1.15rem; overflow-wrap:anywhere; }
+.processing-file .badge { margin-left:.5rem; }
+.button-row { display:flex; flex-wrap:wrap; gap:.8rem; margin-top:1.5rem; }
 .panel-error { border-color:var(--err); background:var(--err-bg); }
 .panel-warn { border-color:var(--warn); background:var(--warn-bg); }
 .panel pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.85rem; }

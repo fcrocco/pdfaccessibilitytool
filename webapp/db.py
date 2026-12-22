@@ -32,7 +32,7 @@ CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created_at);
 
 STATUS_LABELS = {
     "queued": "Waiting in line",
-    "running": "Being remediated",
+    "running": "Being processed",
     "review": "Needs review",
     "ready": "Reviewed and ready",
     "failed": "Failed",
@@ -175,6 +175,15 @@ def queue_position(job_id):
         if q["id"] == job_id:
             return i + 1
     return None
+
+
+def documents_ahead(job_id) -> int:
+    """How many documents run before a waiting one: those running now, and those ahead of it in line."""
+    with connect() as con:
+        order, _ = _queue_order(con)
+        running = con.execute("SELECT COUNT(*) FROM jobs WHERE status='running'").fetchone()[0]
+    ids = [q["id"] for q in order]
+    return running + (ids.index(job_id) if job_id in ids else 0)
 
 
 def waiting_count(owner_id):

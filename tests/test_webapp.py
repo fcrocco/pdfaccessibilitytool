@@ -55,13 +55,24 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     r = upload(client, pdf, folder="TEST 101")
     assert r.status_code == 303
     job_id = r.headers["location"].split("/jobs/")[1].split("?")[0]
-    assert client.get(f"/jobs/{job_id}/status.json").json()["status"] == "queued"
+    # until the first result, a simple page: what's happening, how they'll know, and where to go next
+    s = client.get(f"/jobs/{job_id}/status.json").json()
+    waiting = client.get(f"/jobs/{job_id}").text
+    assert s["status"] == "queued" and s["detail"] in waiting
+    assert "<h1>Your Document Is Being Processed</h1>" in waiting and "handout.pdf" in waiting
+    assert 'href="/jobs">Go to' in waiting and "Upload another PDF" in waiting and "Delete" not in waiting
+    other = upload(client, make_pdf(str(pdfdir / "second.pdf"))).headers["location"].split("/jobs/")[1]
+    n = webapp.db.documents_ahead(job_id)
+    assert webapp.db.documents_ahead(other) == n + 1 and "ahead of yours." in client.get(f"/jobs/{other}").text
+    webapp.jobs.remove(other); webapp.db.delete(other)
 
     # run the queued job synchronously (the server does this in a background thread)
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)
     job = webapp.db.get(job_id)
     assert job["status"] == "review", job["error"]
+    done = client.get(f"/jobs/{job_id}").text
+    assert "Next Steps" in done and "Is Being Processed" not in done
 
     result = webapp.jobs.load_result(job)
     assert result["content_check"]["identical"]

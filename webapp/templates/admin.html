@@ -7,7 +7,7 @@
 <h2>Right Now</h2>
 <ul>
   <li>Waiting in line: {{ queue.get('queued', 0) }}</li>
-  <li>Being remediated: {{ queue.get('running', 0) }} (up to {{ settings.workers }} at a time; up to {{ settings.ai_workers }} at a time using AI)</li>
+  <li>Being processed: {{ queue.get('running', 0) }} (up to {{ settings.workers }} at a time; up to {{ settings.ai_workers }} at a time using AI)</li>
   <li>Documents kept on the server: {{ queue.values() | sum }} (each is deleted {{ settings.retention_days }} days after upload)</li>
 </ul>
 

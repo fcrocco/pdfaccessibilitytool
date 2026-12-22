@@ -32,7 +32,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ALT_MAX = 120
 
 MESSAGES = {
-    "uploaded": "Your PDF was uploaded and is waiting in line to be remediated.",
     "already_accessible": ("You already made this document accessible: the file you uploaded is this tool’s "
                            "accessible copy of it, so it wasn’t read again. To fix anything a checker such as "
                            "Panorama or Ally flagged, use this document’s review pages below; the tool rebuilds "
@@ -338,7 +337,7 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
         review["fair_use_notice"] = True
         jobs.save_review(job_id, review)
     jobs.log_change(job_id, "uploaded", file=name, ai_allowed=use_ai, cover_page=bool(notice), by=who(request))
-    return RedirectResponse(f"/jobs/{job_id}?msg=uploaded", status_code=303)
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
 @app.get("/jobs", response_class=HTMLResponse)
@@ -366,8 +365,22 @@ def job_page(request: Request, job_id: str):
     return _job_page(request, get_job(request, job_id))
 
 
+def _processing_detail(job) -> str:
+    """What is happening to a new upload right now, in a sentence."""
+    if job["status"] != "queued":
+        return "The tool is reading your PDF and fixing its accessibility problems."
+    n = db.documents_ahead(job["id"])
+    if not n:
+        return "Your document is next in line."
+    words = ("One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine")
+    return f"{words[n - 1] if n <= len(words) else n} document{' is' if n == 1 else 's are'} ahead of yours."
+
+
 def _job_page(request, job, errors=None, status_code=200):
     job_id = job["id"]
+    if job["status"] in ("queued", "running") and not job["run_no"] and not errors:      # no result yet
+        return page(request, "processing.html", title=f"Your Document Is Being Processed: {job['original_name']}",
+                    job=job, detail=_processing_detail(job))
     result = jobs.load_result(job)
     review = jobs.load_review(job_id)
     status = jobs.review_status(job, result, review) if result else None
@@ -384,7 +397,7 @@ def job_status(request: Request, job_id: str):
     job = get_job(request, job_id)
     return JSONResponse({"status": job["status"], "label": db.status_label(job),
                          "position": db.queue_position(job_id) if job["status"] == "queued" else None,
-                         "run_no": job["run_no"]})
+                         "detail": _processing_detail(job), "run_no": job["run_no"]})
 
 
 @app.post("/jobs/{job_id}/notice")
