@@ -1133,6 +1133,28 @@ def build_document(path: str, source_name: str) -> Document:
     top_keys = [top_key(p) for p in pages]
     first_y = st.median([p[0]["y0"] / p[0]["H"] for p in pages]) if pages else 0
 
+    from .verify import DOWNLOAD_STAMP_RE
+
+    def runs_on(L, p):
+        """A line at the edge of a page or column that is plainly part of the text, not a running head: it breaks off
+        in the middle of a word, starts in the middle of a sentence, is a numbered section heading, or the next line
+        carries it on at the ordinary distance (a caption that starts with its number, "4 The radiation counter on
+        Pioneer III recorded two radi-")."""
+        t = L["text"].strip()
+        if re.match(r"\d{1,2}\.\s+[A-Z][A-Za-z]{2,}.*[A-Za-z]$", t):
+            return True
+        if len(p) < 2 or len(re.findall(r"[A-Za-z]{2,}", t)) < 4 or DOWNLOAD_STAMP_RE.search(t):
+            return False
+        if re.search(r"[a-z]{2,}-$", t) or re.match(r"[a-z]{2,}", t):
+            return True
+        if L is not p[0]:
+            return False
+        nxt = p[1]
+        gap = nxt["y0"] - L["y1"]
+        usual = st.median([b["y0"] - a["y1"] for a, b in zip(p[1:6], p[2:7])]) if len(p) > 3 else 0
+        return bool(re.match(r"[a-z]", nxt["text"].strip()) or re.match(r"\d{1,2}\s+[A-Z]", t)) and 0.8 < nxt["h"] / max(1, L["h"]) < 1.25 \
+            and gap <= max(usual, 0) + 0.35 * L["h"] and abs(nxt["x0"] - L["x0"]) < 4 * L["h"]
+
     def is_running_head(L, p):
         if L is not p[0] and L is not (p[1] if len(p) > 1 else None) and L is not p[-1]:
             return False
@@ -1149,6 +1171,9 @@ def build_document(path: str, source_name: str) -> Document:
         # running heads live in the page margins; a chapter title lower on the page is kept even if it repeats
         if L is p[0] and L["y0"] / L["H"] > first_y + 0.08 and L["y1"] < 0.85 * L["H"]:
             return False
+        key = re.sub(r"[^a-z]", "", L["text"].lower())[:30]
+        if runs_on(L, p) and not any(SequenceMatcher(None, key, k).ratio() > 0.75 for k in repeat_keys):
+            return False
         # misread running heads still resemble the heads on other pages ("A Mopbesrt PROPOSAL" ~ "A MODEST PROPOSAL")
         if L is p[0]:
             k = top_key(p)
@@ -1159,7 +1184,6 @@ def build_document(path: str, source_name: str) -> Document:
         if len(L["text"]) < 60 and (L["y1"] / L["H"] < first_y + 0.06 or L["y0"] > 0.9 * L["H"]) and \
                 re.search(r"(^\s*\d{1,3}\b|\b\d{1,3}\s*$)", L["text"]) and len(p) > 3:
             return True
-        key = re.sub(r"[^a-z]", "", L["text"].lower())[:30]
         if any(SequenceMatcher(None, key, k).ratio() > 0.75 for k in repeat_keys):
             return True
         # one-off running head (e.g. previous chapter's): short first line, separated, small type

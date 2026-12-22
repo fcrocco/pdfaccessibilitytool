@@ -1443,6 +1443,7 @@ def _build_document(path: str, source_name: str, orig_path: str, turned: dict) -
     blocks = _classify_headings(blocks, body, mastheads)
     blocks = _join_across_page_notes(blocks)
     blocks = _join_across_footnotes(blocks)
+    blocks = _join_broken_words(blocks)
     blocks = _group_lists(blocks)
     blocks = _continue_refs(blocks)
     from . import language
@@ -3361,6 +3362,34 @@ def _join_across_page_notes(blocks):
                         a.text = ta + " " + b.text
                         a.html = (a.html or "").rstrip() + " " + (b.html or "")
                     out = out[:i + 1] + out[i + 1:k] + out[k + 1:]      # the notes now follow the paragraph
+        i += 1
+    return out
+
+
+def _join_broken_words(blocks, reach=15):
+    """A paragraph cut in the middle of a word by a sidebar, map, or margin note read in between ("the court reli-",
+    the sidebar, "gion of the large empire"): the two halves are joined, and what stood between follows them. Only
+    when the halves make a word (in the dictionary, or printed elsewhere in the document) and the second half is
+    the start of a paragraph, so nothing is guessed."""
+    from .audit import _SPELL
+    printed = {w.lower() for b in blocks for w in re.findall(r"[^\W\d_]{4,}(?![\w-])", b.text or "")}
+    out = list(blocks)
+    i = 0
+    while i < len(out):
+        a = out[i]
+        m = re.search(r"([^\W\d_]{2,})-$", (a.text or "").rstrip()) if a.kind == "para" else None
+        for k in range(i + 1, min(i + 1 + reach, len(out))) if m else ():
+            b = out[k]
+            m2 = re.match(r"[a-z]{2,}", b.text or "") if b.kind == "para" and b.page in (a.page, a.page + 1) else None
+            word = (m.group(1) + m2.group(0)).lower() if m2 else ""
+            if not m2 or _keep_hyphen(m.group(1), m2.group(0)) or not (word in _SPELL or word in printed):
+                continue
+            ta, ha, hb = a.text.rstrip(), a.html or html.escape(a.text), b.html or html.escape(b.text)
+            a.text = ta[:-1] + b.text
+            a.html = re.sub(r"-\s*((?:</[a-z]+>)*)\s*$", r"\1", ha.rstrip()) + hb
+            del out[k]
+            i -= 1                                        # (the joined paragraph may break off again)
+            break
         i += 1
     return out
 

@@ -1235,7 +1235,7 @@ def preview(request: Request, job_id: str):
 
 @app.get("/about", response_class=HTMLResponse)
 def about(request: Request):
-    return page(request, "about.html", title="About This Tool", **ai_context())
+    return page(request, "about.html", title="About and Privacy", **ai_context())
 
 
 # ---------------------------------------------------------------- AI settings

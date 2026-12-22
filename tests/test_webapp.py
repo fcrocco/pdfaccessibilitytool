@@ -300,8 +300,8 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0]
     assert "AI suggests picture descriptions. It doesn’t change your words. It runs on our own system" in home
     assert "Your files are deleted after 30 days, so download your finished copies before then." in home
-    about = client.get("/about").text           # the model is named, the server address is not
-    assert "vision-test" in about and "127.0.0.1" not in about
+    about = client.get("/about").text           # says what AI does, without the server address
+    assert "suggests picture descriptions" in about and "It runs on our own system." in about and "127.0.0.1" not in about
     env = ais.env_for_jobs()
     assert env["ALT_PROVIDER"] == "openai-compatible" and env["ALT_API_KEY"] == "secret-key-1234"
     assert ais.saved()["where"] == "local" and 'value="openai-compatible" aria-describedby="p-oai-hint" checked' in page
