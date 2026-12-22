@@ -65,8 +65,8 @@ approved, or when you choose **Rebuild the Document**.
 ## 3. Review the accessibility report
 
 Shows whether the remediated text is identical to the original (it must be, apart from allowed accessibility
-changes such as alt text, table captions, and descriptive link names), the automated WCAG results, and what
-still needs a person. Use **Preview** to skim the HTML and check that headings and reading order make sense.
+changes such as alt text, table captions, and descriptive link names), and the automated WCAG
+results. Opening it completes the step.
 
 ## 4. Download
 
@@ -84,8 +84,6 @@ Under **Reports** (for your records, not for students), each as one HTML file th
 
 The two files for students are locked until every step on the document's page is done, including opening the
 accessibility report. Until then, the preview says "Draft: Not Yet Reviewed." The reports are always open.
-
-After uploading to Moodle, let Panorama re-check the file as a second opinion.
 
 Share the tagged PDF just as you downloaded it. Print or Save as PDF makes a new file without the tags, form
 boxes, picture descriptions, and formula readings. If such a printed copy is uploaded, the tool says so and

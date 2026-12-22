@@ -45,7 +45,7 @@
 </details>
 {% endif %}
 {% if result.kind == 'scanned' and result.corrections %}
-<details id="corrections"><summary>Scanned text corrections to compare with the page ({{ result.corrections|length }})</summary>
+<details id="corrections"><summary>Scanned text corrections ({{ result.corrections|length }})</summary>
 <ul>{% for c in result.corrections %}<li>{{ c.category }}: “{{ c.before }}” → “{{ c.after }}”</li>{% endfor %}</ul>
 </details>
 {% endif %}
@@ -146,6 +146,20 @@
     {{ lms_row("th-too-long", "Table header cells are 120 characters or less", "LMS checker (Panorama)") }}
   </tbody>
 </table>
+{# only when the tool found something in this document #}
+{% set ff = result.form_fields or {} %}{% set nums = (result.table_suspects or []) | length %}
+{% set lost = (ff.count or 0) - (ff.kept or 0) %}
+{% if ff.xfa == 'dynamic' or lost or (ff.count or 0) >= 40 or nums %}
+<div class="panel panel-warn" role="note" aria-labelledby="found-here">
+  <h3 id="found-here">Found in This Document</h3>
+  <ul>
+    {% if ff.xfa == 'dynamic' %}<li>This is a dynamic Adobe form, so the copies hold only its “Please wait” page. Save it as a standard PDF in Adobe Acrobat, and upload that instead.</li>
+    {% elif lost %}<li>{{ lost }} of the form’s {{ ff.count }} fill-in box{{ '' if ff.count == 1 else 'es' }} can’t be filled in on the accessible copies, so students need the original form as well.</li>
+    {% elif ff.count and ff.count >= 40 %}<li>This is a dense form, so its boxes may sit apart from their printed labels. Give students the original form as well.</li>{% endif %}
+    {% if nums %}<li>{{ nums }} number{{ '' if nums == 1 else 's' }} in scanned tables may be misread{% if status.ocr_pending %}. {{ 'It is' if nums == 1 else 'They are' }} listed on the <a href="/jobs/{{ job.id }}/review">review page</a>{% else %}. A person approved the scanned text{% endif %}.</li>{% endif %}
+  </ul>
+</div>
+{% endif %}
 {% if axe.violations %}
 <h3>Accessibility Violations</h3>
 <ul>{% for v in axe.violations %}<li>{{ v.help }} ({{ v.impact }}, {{ v.nodes }} element{{ '' if v.nodes == 1 else 's' }})</li>{% endfor %}</ul>
@@ -174,15 +188,5 @@
   </details>
   {% endif %}
 
-<h2>Manual Review Required</h2>
-<ul>
-  {% if status.alts_total %}<li>Alt text for each image: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>{% endif %}
-  {% if not status.content_ok %}<li>Whether the differences the Document Integrity Check found change the author’s text or images: {{ 'confirmed unchanged' if status.diffs_confirmed else 'not yet checked' }}.</li>{% endif %}
-  {% if status.scanned %}<li>Scanned text compared with the page: {{ 'proofread' if not status.ocr_pending else 'not yet proofread' }}.</li>{% endif %}
-  {% if result.form_fields and result.form_fields.xfa == 'dynamic' %}<li>This PDF is a dynamic Adobe form, which only Adobe Acrobat or Reader can draw: the copies hold only its "Please wait" page. Save it as a standard PDF in Adobe Acrobat and upload that instead.</li>{% endif %}
-  {% if result.form_fields and result.form_fields.count %}<li>{% if result.form_fields.kept %}Form boxes: check that each one sits by the right question. {{ result.form_fields.kept }} of {{ result.form_fields.count }} were kept fillable.{% if result.form_fields.count >= 40 %} On a dense form like a tax form, the boxes may sit apart from their printed labels, so students should get the original form as well.{% endif %}{% else %}This PDF is a fillable form with {{ result.form_fields.count }} fill-in box{{ '' if result.form_fields.count == 1 else 'es' }}. The accessible copies can’t keep them, so students need the original form as well, or a version made in a form tool.{% endif %}</li>{% endif %}
-  {% if result.table_suspects %}<li>Whether the numbers in scanned tables match the printed page: {{ result.table_suspects|length }} number{{ '' if result.table_suspects|length == 1 else 's' }} may be misread (listed on the <a href="/jobs/{{ job.id }}/review">review page</a>).</li>{% endif %}
-  <li>Reading order and headings: skim the <a href="/jobs/{{ job.id }}/preview">HTML preview</a>.</li>
-  <li>Panorama: check its results after you upload to Moodle.</li>
-</ul>
+<p>Automated checks can’t judge everything, such as whether a heading fits the reading.</p>
 {% endblock %}

@@ -74,7 +74,11 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     done = client.get(f"/jobs/{job_id}").text
     assert "Steps to Finish Your Document" in done and "1 image to approve" in done and "No problems found" in done and "Is Being Processed" not in done
     assert "Off for this document" in done and "What the Tool Found and Fixed" not in done      # details: accessibility report
-    assert "What the Tool Found and Fixed" in client.get(f"/jobs/{job_id}/report").text
+    report = client.get(f"/jobs/{job_id}/report").text
+    assert "What the Tool Found and Fixed" in report
+    # the report asks for nothing that isn't a step on the list
+    for text in (report, client.get(f"/jobs/{job_id}/files/report").text):
+        assert "can’t judge everything" in text and "Manual Review" not in text and "Found in This Document" not in text and "spot-check" not in text
 
     result = webapp.jobs.load_result(job)
     assert result["content_check"]["identical"]
@@ -739,7 +743,7 @@ def test_dynamic_xfa_form_warning(app_env):
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)
     assert "dynamic form made in Adobe LiveCycle" in client.get(f"/jobs/{job_id}").text
-    assert "dynamic Adobe form" in client.get(f"/jobs/{job_id}/report").text
+    assert "Found in This Document" in (page := client.get(f"/jobs/{job_id}/report").text) and "dynamic Adobe form" in page
 
 
 def test_scan_results_saved_by_pdf_and_deleted_with_the_last_copy(app_env, monkeypatch, tmp_path):

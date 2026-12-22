@@ -104,7 +104,7 @@ def build(results, out_path):
             doubt = [b for b in boxes if b.get("flag")]
             sec.append(f"<h3>Form Fill-In Boxes</h3><p>{len(boxes)} box{'' if len(boxes) == 1 else 'es'} kept "
                        f"fillable, each named for screen readers by the words printed beside or above it."
-                       + (f" {len(doubt)} name{'' if len(doubt) == 1 else 's'} to check:</p><ul>" + "".join(
+                       + (f" {len(doubt)} name{' was' if len(doubt) == 1 else 's were'} uncertain when the tool made this version:</p><ul>" + "".join(
                            f"<li>Page {b['page']}: “{html.escape(b['label'])}” ({why.get(b['flag'], '')})</li>"
                            for b in doubt) + "</ul>" if doubt else "</p>"))
         if cc["unexplained"]:
@@ -114,9 +114,9 @@ def build(results, out_path):
             corr = defaultdict(list)
             for c in r.get("corrections", []):
                 corr[c["category"]].append(c)
-            sec.append("<h3>OCR Corrections to Review Against the Page Images</h3>"
+            sec.append("<h3>OCR Corrections</h3>"
                        "<p>For a scan, “the original” is the text the OCR read from the page. Each change below "
-                       "restores what is printed; please spot-check them.</p>")
+                       "restores what is printed.</p>")
             for cat, items in corr.items():
                 if "hyphen" in cat:
                     sec.append(f"<details><summary>{html.escape(cat)} ({len(items)})</summary><ul>" + "".join(
@@ -153,5 +153,6 @@ the page images) with the remediated HTML page and the remediated PDF.</p>
 <th scope="col">PDF vs. HTML</th><th scope="col">Words and marks compared</th>
 <th scope="col">Result</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
 {''.join(sections)}
+<p>Automated checks can’t judge everything, such as whether a heading fits the reading.</p>
 </main></body></html>"""
     open(out_path, "w").write(page)
