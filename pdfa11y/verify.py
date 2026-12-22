@@ -825,11 +825,14 @@ def _same_after_all(left_d, left_i, orig_tok, out_tok, line_of, kept, raw, art_t
     # 5. capital letters standing alone on their line: a map's compass and grid letters, the mark beside a margin
     # question, a heading printed letter by letter. Not beside a formula, where a lone letter is a variable
     math = re.compile(r"[=∫∑∏√∂±×÷≤≥≈∈∞^_|+−\u0370-\u03ff\U0001d400-\U0001d7ff]")
-    one = lambda k: 0 <= k < len(kept) and re.fullmatch(r"\s*[^\W\d_]\s*", kept[k]) is not None
+    def one(k):                                            # how many letters a line of single letters has ("R e")
+        t = kept[k].split() if 0 <= k < len(kept) else []
+        return len(t) if t and all(len(x) == 1 and x.isalpha() for x in t) else 0
     alone = set()
     for w, i in left_d:
         k = line_of[i]
-        spelled = one(k) and any(all(one(x) for x in range(a, a + 3)) for a in (k - 2, k - 1, k))   # "R", "e", "d"
+        spelled = one(k) and any(one(a) and one(a + 1) and one(a) + one(a + 1) >= 3 for a in (k - 1, k)) \
+            or one(k) and any(all(one(x) for x in range(a, a + 3)) for a in (k - 2, k - 1, k))      # "R", "e", "d"
         if (spelled or re.fullmatch(r"\s*(?:\d{1,3}\s*°\s*[NSEW]|[A-Z]{1,2}(?:\s+[A-Z]{1,2})*)\s*", kept[k])) \
                 and not any(math.search(t) for t in kept[max(0, k - 3):k + 4]):
             alone.add(i)

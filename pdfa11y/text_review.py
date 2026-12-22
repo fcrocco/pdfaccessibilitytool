@@ -207,7 +207,7 @@ def items(html_str: str, content: dict) -> list:
     """One item for each place in the copy where text differs: [{"id", "page", "lines", "original", "passage", "text",
     "how", "formula"}]. passage: the copy's text there; text: the same with the original's missing words put in, where
     their place is known. how: "edit" (the passage), "add" (a paragraph the copy doesn't have), or "look" (a page's
-    formulas, only compared)."""
+    formulas, or a lone number or letter: only compared)."""
     page = Page(html_str)
     out, by_place = [], {}
     for d in content.get("differences") or []:
@@ -258,7 +258,7 @@ def items(html_str: str, content: dict) -> list:
                     run, k, first = hit[0], hit[1], True
         around = before[-5:] + after[:5] + sp["copy_before"][-3:] + sp["copy_after"][:3]
         if run is not None and run["math"] or small and not re.search(r"[A-Za-zÀ-ɏ]{4,}", " ".join(sp["copy"])) and (
-                any(_MATH.search(w) for w in around) or sum(len(w) == 1 for w in around) > len(around) * 0.6):
+                any(_MATH.search(w) for w in around) or sum(len(w) == 1 and w.isalnum() for w in around) > len(around) * 0.6):
             # pieces of a formula: the page's formulas are looked at together, never retyped piece by piece
             it = by_place.get(("formula", d["page"]))
             if it:
@@ -281,6 +281,10 @@ def items(html_str: str, content: dict) -> list:
                 continue
             passage, a, b = _cut(run, k, len(sp["copy"]))
             text = passage
+            if missing and not known and small:            # a list's number, a letter: where it goes isn't known
+                out.append({"how": "look", "passage": "", "text": "", "place": "", "formula": False, "page": d["page"],
+                            "lines": sp["lines"], "original": [_words_text(before[-5:]), missing, _words_text(after[:5])], "count": 1})
+                continue
             if missing and known:
                 # the original's words in the place of the copy's (or between the words around them)
                 text = _shown(passage[:a] + " " + missing + " " + passage[b:]) if not sp["copy"] else passage[:a] + missing + passage[b:]

@@ -300,8 +300,23 @@ link text must have been a raw web address, labels are a fixed set ("Margin note
 "(highlighted)"), and text left out or corrected must carry an allowed reason (OCR corrections only for scans).
 Anything else fails (`allowed_changes_check` in the result JSON), so marking
 text can never slip a change past the content check. In the web app such a failure keeps the files
-locked. An ordinary content-check difference doesn't: the report lists it, with its page and both versions
-(`content_check.differences`).
+locked. An ordinary content-check difference doesn't.
+
+**What happens to a difference** (`pdfa11y/text_review.py`), in this order, before anyone sees the document:
+
+1. The tool puts back what it can prove: a form box's printed words that were only its spoken name, and a word whose
+   halves ended up apart. A change that isn't allowed is undone (`allowed_changes.undo`), and text left out or corrected
+   for a reason that isn't on the list isn't explained to the comparison, so it comes up as a difference.
+2. Each place that is left becomes one item of `content_check.review_items`, with a picture of the original lines and the
+   copy's passage, mended with the original's own words where their place is known. `how` is `edit` (a passage), `add`
+   (a paragraph the copy lacks), or `look` (formula pieces of a page, or a lone number: nothing to retype).
+3. A person approves each item in the review (review key `text_review`, sent as the fixes file's `__text_review__`), and
+   approved text is written into the page and the PDF on the rebuild (`content_check.edited`). The report says how many are
+   left and links to them. Formulas that Review Formulas already lists aren't asked about twice.
+
+The comparison itself first settles what isn't a real difference (`verify._same_after_all`): words the copy holds as often
+as the original, page numbers it kept, letter-spaced words, a formula's characters in another order, and single letters
+set apart (map and compass letters), which are counted under "letters set apart".
 
 ### Attribution (`allowed_changes.attribution_check`)
 

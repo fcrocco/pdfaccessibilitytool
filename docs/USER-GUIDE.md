@@ -30,13 +30,17 @@ by itself when it's done; you can leave and come back.
 and copyright notices (only allowed accessibility changes, such as alt text and table captions, may differ).
 **Accessibility Problems Found and Fixed** lists the problems in the original, and **Accessibility Test Results** shows
 whether the accessible document passed each test. A line beside each test that says "Not passed" says where to fix it,
-or that it comes from the original or from the tool. Text differences are listed for your information. You can still
-finish the steps and download. Opening the report completes the step.
+or that it comes from the original or from the tool. If the problem is in the tool, **Report This Problem** opens an
+email to the administrator, who can open that document until the problem is fixed. Opening the report completes the step.
 
 ## 3. Review
 
-Open the review step from the document's page. It is called **Review Alt Text**, **Review Scanned Text**, or both.
+Open the review step from the document's page. It is named for what the
+document needs: **Review Text**, **Review Alt Text**, **Review Scanned Text**, or a combination.
 
+- **Check the Text** appears only when the tool isn't sure that a place matches the original. Each place has a picture of
+  the original and a box with the accessible version, already mended where the original shows how. Change it if needed,
+  then choose **Approve**, or **Approve All Text** for every place at once.
 - **Images.** For each image, check the alt text against the image and the text around it. Alt text should say
   what the image *means here*, in 120 characters or fewer ("Bar chart: enrollment doubled from 2020 to 2024",
   not "chart"). Put the detail of a chart or diagram in **Longer description**. Tick **Decorative** for images
