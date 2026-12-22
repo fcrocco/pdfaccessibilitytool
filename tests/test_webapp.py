@@ -72,7 +72,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     job = webapp.db.get(job_id)
     assert job["status"] == "review", job["error"]
     done = client.get(f"/jobs/{job_id}").text
-    assert "Next Steps" in done and "Is Being Processed" not in done
+    assert "Steps to Finish Your Document" in done and "1 image to approve" in done and "No problems found" in done and "Is Being Processed" not in done
     assert "Off for this document" in done and "What the Tool Found and Fixed" not in done      # details: check report
     assert "What the Tool Found and Fixed" in client.get(f"/jobs/{job_id}/report").text
 
@@ -370,12 +370,12 @@ def test_review_wording_for_scans_without_images(app_env):
     m = webapp.main.templates.env.get_template("_macros.html").module
     st = lambda **k: {"alts_total": 0, "alts_pending": 0, "alts_missing": 0, "scanned": False, "ocr_pending": False, **k}
     scan = st(scanned=True, ocr_pending=True)
-    assert str(m.review_title(scan)) == "Proofread the scanned text"
+    assert str(m.review_title(scan)) == "Review Scanned Text"
     assert str(m.review_left(scan)) == "Scanned text not yet proofread"          # no "0 of 0 images"
     both = st(alts_total=2, alts_pending=1, scanned=True, ocr_pending=True)
-    assert str(m.review_title(both)) == "Review alt text and proofread the scanned text"
+    assert str(m.review_title(both)) == "Review Alt Text and Scanned Text"
     assert str(m.review_left(both)) == "1 of 2 images still to approve; scanned text not yet proofread"
-    assert str(m.review_title(st(alts_total=1, alts_pending=1))) == "Review alt text"
+    assert str(m.review_title(st(alts_total=1, alts_pending=1))) == "Review Alt Text"
 
 
 def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
@@ -423,9 +423,9 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
         return jid
     # AI switch off for the document: no math reading
     off = run()
-    assert not webapp.jobs.load_math(webapp.db.get(off)) and "Check formulas" not in client.get(f"/jobs/{off}").text
+    assert not webapp.jobs.load_math(webapp.db.get(off)) and "Check Formulas (Optional)" not in client.get(f"/jobs/{off}").text
     job_id = run(ai_allowed="1")
-    assert "Check formulas" in client.get(f"/jobs/{job_id}").text
+    assert "Check Formulas (Optional)" in client.get(f"/jobs/{job_id}").text
     log = client.get(f"/jobs/{job_id}/ai-log").text
     assert "math reading by Marker with the Surya formula model, on this server" in log and "1 formula matched" in log
     fp = client.get(f"/jobs/{job_id}/formulas").text
@@ -551,7 +551,7 @@ def test_check_form_boxes_page(app_env):
     job = webapp.db.get(job_id)
     assert job["status"] == "review", job["error"]
     jp = client.get(f"/jobs/{job_id}").text
-    assert "Check form boxes" in jp and "1 box name to check" in jp
+    assert "Check Form Boxes" in jp and "1 name to check" in jp
     assert "1 form box name still to check" in client.get(f"/jobs/{job_id}/download").text
     rep = client.get(f"/jobs/{job_id}/report").text
     assert "Fill-in boxes have spoken names" in rep and "Passed: 2 of 2" in rep and "1 name to check" in rep

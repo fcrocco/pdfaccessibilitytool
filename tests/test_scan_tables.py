@@ -121,7 +121,7 @@ def test_job_and_review_pages_list_numbers_to_check(app_env):  # noqa: F811
                             "changed_to": "1", "page": 8, "key": "t2-r1-c3", "r": 1, "c": 3}]
     json.dump(r, open(p, "w"))
     page = client.get(f"/jobs/{job_id}").text
-    assert "Check 1 number in scanned tables." in page and "changed to 1" in client.get(f"/jobs/{job_id}/review").text
+    assert "1 table number that may be misread" in page and "changed to 1" in client.get(f"/jobs/{job_id}/review").text
     review = client.get(f"/jobs/{job_id}/review").text
     assert "Check Numbers in Scanned Tables" in review and 'name="table_key_0" value="t2-r1-c3"' in review
     tok = csrf(client)

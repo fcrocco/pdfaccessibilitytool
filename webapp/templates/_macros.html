@@ -19,11 +19,25 @@
   </tbody>
 </table>
 {%- endmacro %}
-{# What the review step covers, e.g. "Review alt text" or "Proofread the scanned text". #}
+{# What the review step covers, e.g. "Review Alt Text" or "Review Scanned Text". #}
 {% macro review_title(status) -%}
-{%- if status.alts_total and status.scanned -%}Review alt text and proofread the scanned text
-{%- elif status.scanned -%}Proofread the scanned text
-{%- else -%}Review alt text{%- endif -%}
+{%- if status.alts_total and status.scanned -%}Review Alt Text and Scanned Text
+{%- elif status.scanned -%}Review Scanned Text
+{%- else -%}Review Alt Text{%- endif -%}
+{%- endmacro %}
+{# What the review page still needs, for the document page's first step: "5 images to approve, and 2 scanned pages to
+   proofread". Differences the content check found belong to the check report's step. #}
+{% macro review_todo(status, result) -%}
+{%- set parts = [] -%}
+{%- set n = status.alts_pending or status.alts_missing -%}
+{%- if n -%}{%- set _ = parts.append(n ~ " image" ~ ("" if n == 1 else "s") ~ (" to approve" if status.alts_pending else (" needs alt text" if n == 1 else " need alt text"))) -%}{%- endif -%}
+{%- if status.ocr_pending -%}
+{%- set p = ((result.page_readers or {}).scanned or []) | length -%}
+{%- set _ = parts.append(p ~ " scanned page" ~ ("" if p == 1 else "s") ~ " to proofread" if p else "scanned text to proofread") -%}
+{%- set t = (result.table_suspects or []) | length -%}
+{%- if t -%}{%- set _ = parts.append(t ~ " table number" ~ ("" if t == 1 else "s") ~ " that may be misread") -%}{%- endif -%}
+{%- endif -%}
+{{- (parts[0] if parts | length == 1 else (parts[:-1] | join(", ")) ~ ", and " ~ parts[-1]) | capitalize_first if parts else "Done" -}}
 {%- endmacro %}
 {# What is still left to do in the review, as one sentence part. Only names images when there are some. #}
 {% macro review_left(status, fields=True) -%}

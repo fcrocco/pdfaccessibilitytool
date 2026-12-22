@@ -26,7 +26,7 @@ by itself when it's done; you can leave and come back.
 
 ## 2. Review
 
-Open the review step from the document's page. It is called **Review alt text**, or **Proofread the scanned text** for a scan with no images.
+Open the review step from the document's page. It is called **Review Alt Text**, **Review Scanned Text**, or both.
 
 - **Images.** For each image, check the alt text against the image and the text around it. Alt text should say
   what the image *means here*, in 120 characters or fewer ("Bar chart: enrollment doubled from 2020 to 2024",
@@ -36,7 +36,7 @@ Open the review step from the document's page. It is called **Review alt text**,
 - **Scans: proofread the scanned text.** A scan's words were read from page images by text recognition (OCR), which can misread them, so a person confirms the text. The list shows words that aren't in the dictionary. Compare each with the page.
   If it's a misread, type what is printed. Use **Other corrections** for misreads that happen to be real words.
   Only restore what's printed: don't fix the author's spelling or reword anything. Then tick
-  **I have proofread the OCR text**.
+  the box that says you have proofread the scanned text.
 
 **Save review.** If you changed any text, the document is rebuilt with your changes (about a minute). You can
 save partway through and come back.
@@ -46,7 +46,7 @@ save partway through and come back.
 If your administrator has turned on math reading (from the article's own LaTeX on arXiv, the Marker model on the
 server, or both) and you turn on the document's AI switch, formulas inside
 sentences become real math, so screen readers
-say "X sub t" instead of "X t". The document page then shows **Check formulas**. Checking is optional: a formula is
+say "X sub t" instead of "X t". The document page then shows **Check Formulas (Optional)**. Checking is optional: a formula is
 used only when it matches the printed characters exactly, and the rest stay as they were. The page lists first the
 formulas that didn't match and stay as printed (if you know LaTeX, **Edit** lets you correct one). Next come the
 formulas whose letter style (script, double-struck, bold, or fraktur) or accents and fractions can't be compared

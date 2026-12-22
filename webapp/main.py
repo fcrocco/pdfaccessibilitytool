@@ -470,8 +470,8 @@ def _review_items(job, result, review):
 def _review_label(status) -> str:
     """Name of the review step; matches review_title in _macros.html."""
     if status["scanned"]:
-        return "Review alt text and proofread the scanned text" if status["alts_total"] else "Proofread the scanned text"
-    return "Review alt text"
+        return "Review Alt Text and Scanned Text" if status["alts_total"] else "Review Scanned Text"
+    return "Review Alt Text"
 
 
 LOOKALIKE = "OCR correction (look-alike characters)"

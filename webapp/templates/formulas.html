@@ -6,7 +6,7 @@
 {% macro edit_box(i, latex, opened=false) -%}
 <details class="formula-edit"{% if opened %} open{% endif %}>
   <summary>Edit<span class="visually-hidden"> the LaTeX of this formula</span></summary>
-  <p class="hint">For people who know LaTeX. The formula is used only if your LaTeX matches the printed characters.</p>
+  <p class="hint">Your LaTeX must match the printed characters.</p>
   <label for="latex_{{ i }}">LaTeX</label>
   <textarea id="latex_{{ i }}" name="latex_{{ i }}" rows="2" class="mono" spellcheck="false">{{ latex }}</textarea>
   <button type="submit" class="button button-outline" name="do" value="edit:{{ i }}">Save Edit</button>
@@ -23,11 +23,11 @@
     {% if flagged and f.check %}<dt>Worth a look</dt><dd>{% for c in f.check %}{{ check_words[c] }}{% if not loop.last %} {% endif %}{% endfor %}</dd>{% endif %}
   </dl>
   {% if f.state == 'text' %}
-  <p class="formula-note">You chose to leave this as styled text. It changes when you rebuild the document.</p>
+  <p class="formula-note">You chose to leave this as text.</p>
   <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="math:{{ i }}">Use as Math Again</button></div>
   {% else %}
-  {% if f.pending_edit %}<p class="formula-note">Your edit is saved. It changes the document when you rebuild it.</p>{% endif %}
-  {% if f.suggested %}<p class="formula-note">Suggested from an earlier review: a reviewer corrected this same formula, with the same words around it, in another upload. Their LaTeX is in the Edit box. Check it against the page, then choose <strong>Save Edit</strong> to use it{% if flagged %}, or <strong>Approve</strong> to keep what the tool read{% endif %}.</p>{% endif %}
+  {% if f.pending_edit %}<p class="formula-note">Your edit is saved.</p>{% endif %}
+  {% if f.suggested %}<p class="formula-note">Suggested from an earlier review of the same formula. Check it against the page, then choose <strong>Save Edit</strong> to use it{% if flagged %}, or <strong>Approve</strong> to keep what the tool read{% endif %}.</p>{% endif %}
   <div class="actions-inline">
     {% if flagged %}<button type="submit" class="button" name="do" value="right:{{ i }}">Approve</button>{% endif %}
     <button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Text</button>
@@ -54,7 +54,7 @@
 {% else %}
 {% if notice %}<p class="panel" role="status">{{ notice }}</p>{% endif %}
 <p class="summary-line">{{ math.counts.used }} formula{{ '' if math.counts.used == 1 else 's' }} read as math; {{ math.counts.not_matched + math.counts.not_converted + (math.counts.kept_as_text or 0) + (math.counts.held or 0) }} left as styled text.</p>
-<p>Checking is optional. Every formula was compared with the page, character by character, and is used only when its characters are exactly the ones printed and sit where the reading puts them. The formulas that didn’t match are listed first: readers get them as printed, and if you know LaTeX you can correct one with <strong>Edit</strong>. Where only the layout differs, you can compare the reading with the page and choose <strong>Use as Math</strong>. Next come the formulas with things that can’t be compared that way. For each of those, choose <strong>Approve</strong> or <strong>Leave as Text</strong>. Leaving one as text gives readers the printed characters, just as before.</p>
+<p>Checking is optional. Compare each formula with the printed page, then choose <strong>Approve</strong> or <strong>Leave as Text</strong>. If you know LaTeX, you can correct one with <strong>Edit</strong>.</p>
 
 <form method="post" action="/jobs/{{ job.id }}/formulas" novalidate>
   {{ csrf_field(csrf) }}
@@ -62,7 +62,7 @@
   {{ rebuild_panel() }}
   {% if start == 0 and unmatched %}
   <h2>Left as Styled Text ({{ unmatched | length }})</h2>
-  <p>Readers get these as printed. Most didn’t match the printed characters, often because the model misread an accent or a letter style. Others have a root, a fraction, or stacked parts that couldn’t be read for certain, or parts that sit somewhere else on the page than the reading says, so they were left exactly as printed.</p>
+  <p>The tool couldn’t read these for certain, so students get them as printed.</p>
   {% for u in unmatched %}
   {% set i = 'u' ~ loop.index0 %}
   <fieldset class="review-item formula-item" id="row-{{ i }}">
@@ -77,16 +77,16 @@
     </dl>
     {% endif %}
     {% if u.use_math %}
-    <p class="formula-note">It will be read as math, as shown here, when you rebuild the document.</p>
+    <p class="formula-note">It will be read as math after you rebuild the document.</p>
     <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Printed</button></div>
     {% elif u.back_to_math %}
-    <p class="formula-note">It will be read as math again when you rebuild the document, if it still matches the page.</p>
+    <p class="formula-note">It will be read as math after you rebuild the document, if it matches the page.</p>
     <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Text</button></div>
     {% elif u.kept %}
     <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="math:{{ i }}">Use as Math Again</button></div>
     {% else %}
-    {% if u.pending_edit %}<p class="formula-note">Your edit is saved. It changes the document when you rebuild it.</p>{% endif %}
-    {% if u.suggested %}<p class="formula-note">Suggested from an earlier review: a reviewer corrected this same formula, with the same words around it, in another upload. Their LaTeX is in the Edit box. Check it against the page, then choose <strong>Save Edit</strong> to use it.</p>{% endif %}
+    {% if u.pending_edit %}<p class="formula-note">Your edit is saved.</p>{% endif %}
+    {% if u.suggested %}<p class="formula-note">Suggested from an earlier review of the same formula. Check it against the page, then choose <strong>Save Edit</strong> to use it.</p>{% endif %}
     {% if u.layout and u.mathml and not u.pending_edit %}<div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="use:{{ i }}">Use as Math</button></div>{% endif %}
     {{ edit_box(i, u.edit_latex, u.suggested) }}
     {% endif %}
