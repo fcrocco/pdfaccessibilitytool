@@ -1,13 +1,13 @@
 {# The accessibility report, shared by its page and its downloadable copy (standalone). #}
-{% from "_macros.html" import csrf_field, review_title %}
+{% from "_macros.html" import review_title %}
 {# What to do about a problem, one line for each kind in fixes: "review" or "fields" (the person fixes it on that page;
    the downloaded copy names the page without a link), "original" (the author's own words, which the tool doesn't
-   change), or "tool" (only the people who run the tool can fix it). #}
+   change: nobody is sent back to the original to fix it), or "tool" (only the people who run the tool can fix it). #}
 {% macro next_step(fixes) %}
 {% for fix in fixes %}<p class="next-step">
 {%- if fix in ("review", "fields") %}{% set name = review_title(status) if fix == "review" else "Review Form Boxes" -%}
 Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{{ fix }}">{{ name }}</a>{% endif %}.
-{%- elif fix == "original" -%}This comes from the original. To fix it, correct the original and upload it again.
+{%- elif fix == "original" -%}This comes from the original.
 {%- else -%}This is a problem in the tool. Please tell the tool’s administrator.{% endif %}</p>{% endfor %}
 {% endmacro %}
 {% set cc = result.content_check %}{% set pt = result.pdf_text_check %}
@@ -16,25 +16,25 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 {% set ac = result.allowed_changes_check %}{% set at = result.attribution_check %}
 {% set viol = ((ac.violations or []) if ac else []) + ((at.violations or []) if at else []) %}
 {% set ic = result.image_check %}
+{# as many as the table of differences lists: one row can hold several words #}
+{% set n_text = cc.differences | length if cc.differences and cc.differences | length < 300 else cc.unexplained_count %}
 {% macro allowed(counts) %}{% for name, n in counts | allowed_differences %}{{ name }}: {{ '{:,}'.format(n) }}{% if not loop.last %}<br>{% endif %}{% else %}None{% endfor %}{% endmacro %}
 {# every comparison reports in the words the accessibility tests use. n: differences that aren't allowed ones; absent:
-   there was nothing to compare; confirmable: a person may confirm them (never a lost title, author, or notice);
-   text: a scan's words were compared as the tool read them, so they match the original once a person approves them #}
-{% macro result_of(ok, n, absent=False, confirmable=True, text=False) %}{% set count = '{:,}'.format(n) ~ ' difference' ~ ('' if n == 1 else 's') %}
+   there was nothing to compare; text: a scan's words were compared as the tool read them, so they match the original once a person approves them #}
+{% macro result_of(ok, n, absent=False, text=False) %}{% set count = '{:,}'.format(n) ~ ' difference' ~ ('' if n == 1 else 's') %}
 {%- if ok and text and status.ocr_pending %}Waiting for the scanned text to be approved
 {%- elif ok %}{{ "Not applicable" if absent else "Passed" }}
-{%- elif confirmable and status.diffs_confirmed %}Passed: a person confirmed {{ count }}
-{%- else %}<strong>Not passed:</strong> {{ count }}, listed below{% endif %}{% endmacro %}
+{%- else %}<strong>Not passed:</strong> {{ count }}, listed below{% if text and result.kind == "scanned" %}{{ next_step(["review"]) }}{% endif %}{% endif %}{% endmacro %}
 <table class="data">
   <caption>Content Check Results</caption>
   <thead><tr><th scope="col">Check</th><th scope="col">Allowed differences</th><th scope="col">Result</th></tr></thead>
   <tbody>
-    <tr><th scope="row">Text in the HTML page matches the original</th><td>{{ allowed(cc.allowed_differences) }}</td><td>{{ result_of(cc.identical, cc.unexplained_count, text=True) }}</td></tr>
+    <tr><th scope="row">Text in the HTML page matches the original</th><td>{{ allowed(cc.allowed_differences) }}</td><td>{{ result_of(cc.identical, n_text, text=True) }}</td></tr>
     {# the PDF is compared with the HTML page, so it matches the original only when the HTML page does too, and a
        difference between the HTML page and the original is in the PDF as well #}
-    <tr><th scope="row">Text in the PDF matches the original</th><td>{{ 'Same as the HTML page' if cc.allowed_differences else 'None' }}</td><td>{{ result_of(cc.identical and pt.identical, cc.unexplained_count + pt.differences | sum(attribute="count"), text=True) }}</td></tr>
+    <tr><th scope="row">Text in the PDF matches the original</th><td>{{ 'Same as the HTML page' if cc.allowed_differences else 'None' }}</td><td>{{ result_of(cc.identical and pt.identical, n_text + pt.differences | length, text=True) }}</td></tr>
     {% if ic %}<tr><th scope="row">Images in the HTML page and PDF match the original</th><td>{{ allowed(ic.allowed) }}</td><td>{{ result_of(ic.ok, ic.missing | length, not (ic.kept or ic.allowed)) }}</td></tr>{% endif %}
-    {% if at %}<tr><th scope="row">Title, author, and copyright notices match the original</th><td>None</td><td>{{ result_of(at.ok, (at.violations or []) | length, not (at.title or at.author or at.notices), confirmable=False) }}</td></tr>{% endif %}
+    {% if at %}<tr><th scope="row">Title, author, and copyright notices match the original</th><td>None</td><td>{{ result_of(at.ok, (at.violations or []) | length, not (at.title or at.author or at.notices)) }}</td></tr>{% endif %}
   </tbody>
 </table>
 {% if standalone %}
@@ -46,38 +46,34 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 {% if ac and not ac.ok %}<p>The tool made a change that is not on its list of allowed changes.</p>
 {% elif ac and status.content_ok %}<p>The tool made only changes that accessibility or copyright rules call for.</p>{% endif %}
 {% if viol %}
-<h3>Changes That Are Not on the List (These Fail the Check)</h3>
+<h3>Changes That Are Not on the List</h3>
 <ul>{% for v in viol %}<li>{{ v.what }}: “{{ v.text }}”</li>{% endfor %}</ul>
 {% endif %}
 {% if ic and ic.missing %}
-<h3>Images Missing or Changed (These Fail the Check)</h3>
+<h3>Images Missing or Changed</h3>
 <ul>{% for m in ic.missing %}<li>Page {{ m.page }}: an image of {{ m.size }} is missing or changed in {{ m.where }}.</li>{% endfor %}</ul>
 {% endif %}
 
 {% if cc.unexplained or pt.differences %}
-<h3>Text Differences (These Fail the Check)</h3>
-<ul>{% for u in cc.unexplained %}<li>{{ u.type[:1] | upper }}{{ u.type[1:] }}: “{{ u.token }}”. Context: {{ u.context }}</li>{% endfor %}
-{% for d in pt.differences %}<li>{{ d.type[:1] | upper }}{{ d.type[1:] }}: “{{ d.token }}”{% if d.count > 1 %} ({{ '{:,}'.format(d.count) }} times){% endif %}</li>{% endfor %}</ul>
+{# older results list each word on its own, without its page #}
+{% macro side(words, blank) %}{% if words %}{{ words[0] }} <strong>{{ words[1] }}</strong> {{ words[2] }}{% else %}{{ blank }}{% endif %}{% endmacro %}
+{% macro times(d) %}<strong>{{ d.token }}</strong>{% if d.count > 1 %} ({{ '{:,}'.format(d.count) }} times){% endif %}{% endmacro %}
+<h3 id="text-differences">Differences Between the Original and the Accessible Version</h3>
+<table class="data" aria-labelledby="text-differences">
+  <thead><tr><th scope="col">Page</th><th scope="col">Original</th><th scope="col">Accessible version</th></tr></thead>
+  <tbody>
+  {% if cc.differences is defined %}{% for d in cc.differences %}<tr><td>{{ d.page or 'Not known' }}</td><td>{{ side(d.original, 'Not in the original') }}</td><td>{{ side(d.accessible, 'Missing') }}</td></tr>
+  {% endfor %}{% else %}{% for u in cc.unexplained %}{% set new = u.type == 'not in original' %}<tr><td>Not known</td><td>{{ 'Not in the original' if new else u.context }}</td><td>{{ u.context if new else 'Missing: ' ~ u.token }}</td></tr>
+  {% endfor %}{% endif %}
+  {% for d in pt.differences %}{% set new = d.type == 'only in PDF' %}<tr><td>Not known</td><td>{% if new %}Not in the original{% else %}{{ times(d) }}{% endif %}</td><td>{% if new %}{{ times(d) }}, in the PDF only{% else %}Missing from the PDF{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
 {% endif %}
-
-{% if not status.content_ok %}
+{% if not status.allowed_ok %}
 <div class="panel panel-warn">
-  <h3>{{ 'Check These Differences Before Using the Files' if status.allowed_ok else 'The Files Stay Locked' }}</h3>
-  {% if not status.allowed_ok %}
+  <h3>The Files Stay Locked</h3>
   {{ next_step(["tool"]) }}
-  {% elif status.diffs_confirmed %}
-  <p>You confirmed that you compared each difference above with the original and the author’s words are unchanged. The confirmation applies to this version only; a rebuild is checked again.</p>
-  {% if not standalone %}<form method="post" action="/jobs/{{ job.id }}/report/confirm">{{ csrf_field(csrf) }}<button class="button button-plain" type="submit">Withdraw my confirmation</button></form>{% endif %}
-  {% else %}
-  <p>The files stay locked until a person looks at each difference. {% if result.kind == 'scanned' %}For a scan, most differences are OCR misreads: fix them on the {% if standalone %}review page{% else %}<a href="/jobs/{{ job.id }}/review">review page</a>{% endif %} and the document is checked again. {% endif %}If a difference is only a quirk of the comparison and the author’s words are unchanged, confirm it {{ "on the report page" if standalone else "here" }}.</p>
-  {% if not standalone %}
-  <form method="post" action="/jobs/{{ job.id }}/report/confirm" class="stack">{{ csrf_field(csrf) }}
-    <div class="checkbox"><input type="checkbox" id="confirmed" name="confirmed" value="1" required>
-      <label for="confirmed">I compared each difference with the original document, and the author’s words are unchanged</label></div>
-    <div class="actions"><button class="button" type="submit">Confirm</button></div>
-  </form>
-  {% endif %}
-  {% endif %}
 </div>
 {% endif %}
 {# a full-page image with text needs a person to check its alt text: approving the alt text settles it #}
@@ -178,7 +174,7 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 <div class="panel panel-warn" role="note" aria-labelledby="found-here">
   <h3 id="found-here">Found in This Document</h3>
   <ul>
-    {% if ff.xfa == 'dynamic' %}<li>This is a dynamic Adobe form, so the copies hold only its “Please wait” page. Save it as a standard PDF in Adobe Acrobat, and upload that instead.</li>
+    {% if ff.xfa == 'dynamic' %}<li>This is a dynamic Adobe form, which the tool can’t convert. The copies hold only its “Please wait” page.</li>
     {% elif lost %}<li>{{ lost }} of the form’s {{ ff.count }} fill-in box{{ '' if ff.count == 1 else 'es' }} can’t be filled in on the accessible copies, so students need the original form as well.</li>
     {% elif ff.count and ff.count >= 40 %}<li>This is a dense form, so its boxes may sit apart from their printed labels. Give students the original form as well.</li>{% endif %}
     {% if unread %}<li>The formula reading didn’t finish, so the formulas stay as printed text.</li>{% endif %}

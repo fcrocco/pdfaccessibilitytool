@@ -299,9 +299,9 @@ list may only name the document's own headings, a derived table caption must quo
 link text must have been a raw web address, labels are a fixed set ("Margin note:", "Handwritten note:",
 "(highlighted)"), and text left out or corrected must carry an allowed reason (OCR corrections only for scans).
 Anything else fails (`allowed_changes_check` in the result JSON), so marking
-text can never slip a change past the content check. In the web app such a failure keeps the files as drafts
-and cannot be confirmed away; an ordinary content-check difference can be confirmed by a person on the report
-page, for that run only.
+text can never slip a change past the content check. In the web app such a failure keeps the files
+locked. An ordinary content-check difference doesn't: the report lists it, with its page and both versions
+(`content_check.differences`).
 
 ### Attribution (`allowed_changes.attribution_check`)
 

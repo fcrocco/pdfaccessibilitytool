@@ -130,12 +130,12 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     assert "2 of 3 done" in todo and "Ready to download" in todo and webapp.db.get(job_id)["status"] == "ready"
     client.get(f"/jobs/{job_id}/files/pdf")
     assert "All done" in client.get(f"/jobs/{job_id}").text
-    # a rebuild makes new files to download; the report stays read unless the new version's checks find something
+    # a rebuild makes new files to download; the report, once read, stays read
     later, result, review = {**job, "run_no": 3}, webapp.jobs.load_result(job), webapp.jobs.load_review(job_id)
     assert webapp.jobs.seen(later) == {"report": False, "download": False, "report_before": True}
     assert webapp.jobs.review_status(later, result, review)["report_read"]
     result["axe"]["violations"] = [{"help": "x", "impact": "minor", "nodes": 1}]
-    assert not webapp.jobs.review_status(later, result, review)["report_read"]
+    assert webapp.jobs.review_status(later, result, review)["report_read"]
     html = open(webapp.jobs.outputs(job)["html"]).read()
     assert 'alt="Gray placeholder box"' in html
 
@@ -756,7 +756,7 @@ def test_dynamic_xfa_form_warning(app_env):
     job_id = r.headers["location"].split("/jobs/")[1].split("?")[0]
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)
-    assert "dynamic form made in Adobe LiveCycle" in client.get(f"/jobs/{job_id}").text
+    assert "dynamic Adobe form" in client.get(f"/jobs/{job_id}").text
     assert "Found in This Document" in (page := client.get(f"/jobs/{job_id}/report").text) and "dynamic Adobe form" in page
 
 
@@ -903,25 +903,21 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
             assert words in text, (path, words)
         assert "call for" not in text
     assert "The tool made only" not in text and "The tool made a change that" not in text      # a lost notice, not a change
-    # text that differs: the count is the result, each difference is listed, and a person's confirmation shows
+    # text that differs: the count is the result, each difference is listed
     saved_result = p.read_text()
     r2 = json.loads(saved_result)
     r2["attribution_check"].update(ok=True, violations=[])
     r2["pdf_text_check"].update(identical=False, differences=[{"type": "only in PDF", "token": "zeta", "count": 2}])
     p.write_text(json.dumps(r2))
     flat = lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/report").text))
-    assert "PDF matches the original None Not passed: 2 differences, listed below" in flat() and "Only in PDF: “zeta” (2 times)" in flat()
+    assert "PDF matches the original None Not passed: 1 difference, listed below" in flat() and "Not in the original zeta (2 times), in the PDF only" in flat()
     assert "The tool made only" not in flat()
-    csrf = re.search(r'name="csrf" value="([^"]+)"', client.get(f"/jobs/{job_id}/report").text)[1]
     # words the HTML page lost are lost in the PDF too: it is compared with the original through the HTML page
     r3 = json.loads(saved_result)
     r3["attribution_check"].update(ok=True, violations=[])
     r3["content_check"].update(identical=False, unexplained_count=1, unexplained=[{"type": "missing from copy", "token": "eta", "context": "eta"}])
     p.write_text(json.dumps(r3))
     assert flat().count("matches the original None Not passed: 1 difference, listed below") == 2
-    p.write_text(json.dumps(r2))
-    client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": csrf, "confirmed": "1"})
-    assert "PDF matches the original None Passed: a person confirmed 2 differences" in flat()
     p.write_text(saved_result)
     # a scan was compared as the tool read it, so its text matches the original once a person has approved the text
     r3 = json.loads(saved_result) | {"kind": "scanned"}
@@ -934,7 +930,7 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     webapp.jobs.save_review(job_id, review)
     p.write_text(saved_result)
     # each failure says what to do: the page links to the page that fixes it, and the downloaded copy names it
-    ORIGINAL, TOOL = "This comes from the original. To fix it, correct the original and upload it again.", \
+    ORIGINAL, TOOL = "This comes from the original.", \
         "This is a problem in the tool. Please tell the tool’s administrator."
     page, saved = client.get(f"/jobs/{job_id}/report").text, client.get(f"/jobs/{job_id}/files/report").text
     assert f'Fix this on <a href="/jobs/{job_id}/review">Review Alt Text</a>.' in page

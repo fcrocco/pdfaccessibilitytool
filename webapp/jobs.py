@@ -293,14 +293,9 @@ def review_status(job, result, review) -> dict:
                       and result.get("pdf_text_check", {}).get("identical")
                       and (result.get("image_check") or {"ok": True}).get("ok"))     # older results have no image check
     # every change is on the itemized list of allowed accessibility changes (pdfa11y/allowed_changes.py);
-    # a change outside the list can't be confirmed away: the files stay drafts
+    # a change outside the list keeps the files locked. A text or image difference doesn't: the report lists it
     allowed_ok = bool(result) and (result.get("allowed_changes_check") or {"ok": True}).get("ok") \
         and (result.get("attribution_check") or {"ok": True}).get("ok")     # title, author, copyright kept
-    # The text must match the original. If the check found differences, the files stay drafts until a person
-    # has compared each one with the original and confirmed it on the report page (for this run only).
-    diffs_confirmed = bool(result) and allowed_ok and not content_ok \
-        and review.get("differences_confirmed_run") == job["run_no"]
-    content_pending = bool(result) and (not allowed_ok or (not content_ok and not diffs_confirmed))
     content_ok = content_ok and allowed_ok
     axe = (result or {}).get("axe") or {}
     axe_ok = isinstance(axe, dict) and "violations" in axe and not axe["violations"]
@@ -314,12 +309,12 @@ def review_status(job, result, review) -> dict:
     # a change that isn't in the built files yet (the page it was made on, or Review Formulas, rebuilds them)
     unbuilt = bool(result) and inputs_hash(review) != job["inputs_hash"]
     s = seen(job)
-    # after a rebuild the report counts as read, unless the new version's checks found something
-    report_read = s["report"] or (s["report_before"] and content_ok and axe_ok)
-    review_done = not pending and not missing and not ocr_pending and not content_pending
+    # read once: the report informs, and the other steps are where things get fixed, so a rebuild asks for no second look
+    report_read = s["report_before"]
+    review_done = not pending and not missing and not ocr_pending and allowed_ok
     return {"pdf_ok": pdf_ok, "fields_pending": fields_left, "alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
             "scanned": scanned, "ocr_pending": ocr_pending, "content_ok": content_ok, "axe_ok": axe_ok,
-            "content_pending": content_pending, "diffs_confirmed": diffs_confirmed, "allowed_ok": allowed_ok,
+            "allowed_ok": allowed_ok,
             "formulas_total": math["total"], "formulas_left": math["left"], "formulas_flagged": math["flagged"], "unbuilt": unbuilt,
             "report_read": report_read, "review_done": review_done,
             "complete": review_done and not fields_left and not math["left"] and not unbuilt and report_read}

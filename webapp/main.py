@@ -50,7 +50,6 @@ MESSAGES = {
     "math_saved": "Math equation settings saved. They apply to new uploads and rebuilds whose AI switch is on.",
     "folder_saved": "Folder saved.",
     "rebuilding_notice": "Saved. The document is being rebuilt with your change to the cover page; this page updates when it is done.",
-    "confirmed": "Your confirmation was saved. It applies to this version of the files only.",
     "approved_all": "Approved {approved} image(s).{missing_note}",
     "signed_out": "You are signed out.",
     "password_changed": "Your password was changed.",
@@ -386,6 +385,9 @@ def _job_page(request, job, errors=None, status_code=200):
     result = jobs.load_result(job)
     review = jobs.load_review(job_id)
     status = jobs.review_status(job, result, review) if result else None
+    if status and status["complete"] and job["status"] == "review":       # what it waited for is no longer a step
+        db.update(job_id, status="ready")
+        job = db.get(job_id)
     extra = {}
     left = _review_left(status, review) if status else {}
     if left and request.query_params.get("msg") == "rebuilding":
@@ -1133,28 +1135,6 @@ def report_page(request: Request, job_id: str):
         job = db.get(job_id)
     return page(request, "report.html", title=f"Accessibility Report: {job['original_name']}", job=job,
                 **_report_context(job, result))
-
-
-@app.post("/jobs/{job_id}/report/confirm")
-def report_confirm(request: Request, job_id: str, csrf: str = Form(""), confirmed: str = Form("")):
-    """A person compared each difference the content check found with the original and confirms the author's
-    words are unchanged. Applies to this run only: a rebuild needs a new check."""
-    check_csrf(request, csrf)
-    job = get_job(request, job_id)
-    result = jobs.load_result(job)
-    if not result or job["status"] in ("queued", "running"):
-        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
-    review = jobs.load_review(job_id)
-    if not jobs.review_status(job, result, review)["allowed_ok"]:
-        raise HTTPException(409, "A change outside the list of allowed accessibility changes can’t be confirmed.")
-    review["differences_confirmed_run"] = job["run_no"] if confirmed else None
-    jobs.save_review(job_id, review)
-    jobs.log_change(job_id, "review", by=who(request), changes=[
-        f"Content check differences in run {job['run_no']} confirmed as not changing the author’s words"
-        if confirmed else f"Confirmation of the content check differences in run {job['run_no']} withdrawn"])
-    _settle(job, result, review, left=not confirmed)
-    return RedirectResponse(f"/jobs/{job_id}/report?msg=confirmed" if confirmed else f"/jobs/{job_id}/report",
-                            status_code=303)
 
 
 def _ai_runs(job) -> list:

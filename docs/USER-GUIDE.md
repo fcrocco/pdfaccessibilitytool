@@ -24,7 +24,16 @@ license allows AI tools. With it off, nothing leaves the server and you write th
 A born-digital document takes about a minute. A scanned reading takes a few minutes. The document's page updates
 by itself when it's done; you can leave and come back.
 
-## 2. Review
+## 2. Review the accessibility report
+
+**Document Integrity Check** shows whether the accessible document keeps the original's text, images, title, author,
+and copyright notices (only allowed accessibility changes, such as alt text and table captions, may differ).
+**Accessibility Problems Found and Fixed** lists the problems in the original, and **Accessibility Test Results** shows
+whether the accessible document passed each test. A line beside each test that says "Not passed" says where to fix it,
+or that it comes from the original or from the tool. Text differences are listed for your information. You can still
+finish the steps and download. Opening the report completes the step.
+
+## 3. Review
 
 Open the review step from the document's page. It is called **Review Alt Text**, **Review Scanned Text**, or both.
 
@@ -61,15 +70,6 @@ with the page. Choose **Approve** on each (no typing needed), or **Approve All F
 gives readers the printed characters, just as before. Formulas that match the page need no approval. If you know LaTeX, **Edit** opens the formula's LaTeX
 so you can correct it. The document is rebuilt with your choices when the last formula is
 approved, or when you choose **Rebuild the Document**.
-
-## 3. Review the accessibility report
-
-**Document Integrity Check** shows whether the accessible document keeps the original's text, images, title, author,
-and copyright notices (only allowed accessibility changes, such as alt text and table captions, may differ).
-**Accessibility Problems Found and Fixed** lists the problems in the original, and **Accessibility Test Results** shows
-whether the accessible document passed each test. A line beside each test that says "Not passed" tells you what to do: fix it on the page it names, correct the
-original and upload it again, or tell the tool's administrator. You can still finish the steps and download when an
-accessibility test isn't passed. Opening the report completes the step.
 
 ## 4. Download
 

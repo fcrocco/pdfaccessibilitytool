@@ -70,7 +70,8 @@ def _edit_result(webapp, job_id, fn):
         json.dump(r, f)
 
 
-def test_content_check_differences_keep_files_locked(app_env):
+def test_content_check_differences_inform_and_do_not_lock(app_env):
+    """The report lists text that differs, with its page and both versions; nobody has to confirm anything (owner, 12-22)."""
     client, webapp, pdfdir = app_env
     job_id = _job(client, webapp, pdfdir, "diff.pdf")
     tok = csrf(client)
@@ -80,30 +81,27 @@ def test_content_check_differences_keep_files_locked(app_env):
     client.get(f"/jobs/{job_id}/report")
     job = webapp.db.get(job_id)
     assert webapp.jobs.review_status(job, webapp.jobs.load_result(job), webapp.jobs.load_review(job_id))["complete"]
-    webapp.db.update(job_id, status="review")
+    webapp.db.update(job_id, status="review")       # as a document that waited for a confirmation
 
     def fail(r):
-        r["content_check"]["identical"] = False
-        r["content_check"]["unexplained_count"] = 1
-        r["content_check"]["unexplained"] = [{"type": "changed", "token": "schedule", "context": "the weekly reading"}]
+        r["content_check"].update(identical=False, unexplained_count=2, unexplained=[
+            {"type": "missing from copy", "token": "schedule", "context": "x"}, {"type": "not in original", "token": "schedules", "context": "x"}],
+            differences=[{"page": 4, "original": ["the weekly", "schedule", "of readings"], "accessible": ["the weekly", "schedules", "of readings"]},
+                         {"page": 5, "original": ["a", "lost", "word"], "accessible": None}])
     _edit_result(webapp, job_id, fail)
-    st = lambda: webapp.jobs.review_status(webapp.db.get(job_id), webapp.jobs.load_result(webapp.db.get(job_id)),
-                                           webapp.jobs.load_review(job_id))
-    assert not st()["complete"] and st()["content_pending"]
-    assert "Not Ready Yet" in client.get(f"/jobs/{job_id}/download").text
-    page = client.get(f"/jobs/{job_id}/report").text
-    assert "Check These Differences Before Using the Files" in page and "words are unchanged" in page
-
-    # a person confirms, for this version only
-    r = client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": tok, "confirmed": "1"}, follow_redirects=False)
-    assert r.status_code == 303
-    assert st()["complete"] and st()["diffs_confirmed"]
+    client.get(f"/jobs/{job_id}")
     assert webapp.db.get(job_id)["status"] == "ready"
-    # a confirmation from an earlier version doesn't carry over to a rebuild
-    review = webapp.jobs.load_review(job_id)
-    review["differences_confirmed_run"] = webapp.db.get(job_id)["run_no"] - 1
-    webapp.jobs.save_review(job_id, review)
-    assert st()["content_pending"] and not st()["complete"]
+    assert "These are the final files" in client.get(f"/jobs/{job_id}/download").text
+    for path in ("report", "files/report"):
+        page = client.get(f"/jobs/{job_id}/{path}").text
+        flat = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page))
+        assert "Differences Between the Original and the Accessible Version Page Original Accessible version" in flat
+        assert "4 the weekly schedule of readings the weekly schedules of readings 5 a lost word Missing" in flat
+        assert "<form" not in page.split('id="content-check"')[1] and "Not passed: 2 differences, listed below" in flat
+    assert client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": tok}).status_code == 404
+    # a result from before pages were recorded still lists its words
+    _edit_result(webapp, job_id, lambda r: r["content_check"].pop("differences"))
+    assert "Missing: schedule" in client.get(f"/jobs/{job_id}/report").text
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
 
 
@@ -198,7 +196,7 @@ def test_born_digital_text_corrections_and_unknown_removals_fail():
     assert r["ok"] and r["counts"]["ocr_restoration"] == 1
 
 
-def test_change_outside_the_list_cannot_be_confirmed(app_env):
+def test_change_outside_the_list_keeps_the_files_locked(app_env):
     client, webapp, pdfdir = app_env
     job_id = _job(client, webapp, pdfdir, "outside.pdf")
 
@@ -208,13 +206,25 @@ def test_change_outside_the_list_cannot_be_confirmed(app_env):
     _edit_result(webapp, job_id, bad)
     job = webapp.db.get(job_id)
     st = webapp.jobs.review_status(job, webapp.jobs.load_result(job), webapp.jobs.load_review(job_id))
-    assert not st["content_ok"] and not st["allowed_ok"] and st["content_pending"]
+    assert not st["content_ok"] and not st["allowed_ok"] and not st["review_done"]
     page = client.get(f"/jobs/{job_id}/report").text
     assert "Please tell the tool’s administrator" in page
     assert "added p that is not on the list" in page
-    r = client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": csrf(client), "confirmed": "1"})
-    assert r.status_code == 409
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
+
+
+def test_differences_say_the_page_and_both_versions():
+    from pdfa11y import verify
+    lines = [(1, 100, 110, 800, "The first page has a well-"), (1, 112, 122, 800, "known opening sentence (it is short)."),
+             (2, 100, 110, 800, "The second page tells how the experiment was measured by hand."), (3, 100, 110, 800, "Then it ends quietly.")]
+    page = "<main><p>The first page has a well-known opening sentence (it is short).</p>" \
+           "<p>The second page tells how the experiment was weighed by hand.</p><p>Then it ends very quietly.</p></main>"
+    r = verify.content_check(lines, page)
+    assert r["unexplained_count"] == 3 and r["differences"] == [
+        {"page": 2, "original": ["tells how the experiment was", "measured", "by hand. Then it"],
+         "accessible": ["tells how the experiment was", "weighed", "by hand. Then it"]},
+        {"page": 3, "original": None, "accessible": ["hand. Then it ends", "very", "quietly."]}]
+    assert verify.content_check(lines, page.replace("weighed", "measured").replace("very ", ""))["differences"] == []
 
 
 # ---------------------------------------------------------------- attribution, cover page, change log

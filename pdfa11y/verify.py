@@ -743,6 +743,54 @@ def _char_reconcile(a, b, hy=False):
     return [(k, w) for k, w in left_a], [(k, w) for k, w in left_b]
 
 
+def _tokens_page(lines: list, pages: list, toks: list) -> list:
+    """The page each token of the joined original text is printed on. Joining a word hyphenated at a line end changes
+    the tokens but never the other characters, so counting those finds each token's line."""
+    size = lambda ts: sum(len(t) - t.count("-") for t in ts)
+    out, line, end = [], -1, 0
+    at = 0
+    for t in toks:
+        while line + 1 < len(lines) and end <= at:
+            line += 1
+            end += size(tokens(lines[line]))
+        out.append(pages[line] if line >= 0 else None)
+        at += size([t])
+    return out
+
+
+def _differences(opcodes, orig_tok, out_tok, left_d, left_i, page_of, around=5) -> list:
+    """The unexplained differences as a reader meets them: [{"page", "original", "accessible"}], each side
+    [words before, the words that differ, words after], or None where that side has nothing. Neighbouring words are one
+    difference. A word of one side is set beside one of the other only when the comparison replaced one by the other."""
+    def pieces(left, toks, lo, hi):
+        out = []
+        for _, i in left:
+            if lo <= i < hi:
+                if out and i - out[-1][1] <= 2:
+                    out[-1][1] = i
+                else:
+                    out.append([i, i])
+        return [(a, [_words_text(toks[max(0, a - around):a]), _words_text(toks[a:b + 1]),
+                     _words_text(toks[b + 1:b + 1 + around])]) for a, b in out]
+    rows = []
+    for op, i1, i2, j1, j2 in opcodes:
+        if op == "equal":
+            continue
+        gone, new = pieces(left_d, orig_tok, i1, i2), pieces(left_i, out_tok, j1, j2)
+        if len(gone) != len(new):                # which goes with which isn't known: each on its own
+            pairs = [(g, None) for g in gone] + [(None, n) for n in new]
+        else:
+            pairs = list(zip(gone, new))
+        for g, n in pairs:
+            at = g[0] if g else min(i1, len(orig_tok) - 1)
+            rows.append({"page": page_of[at] if page_of else None, "original": g and g[1], "accessible": n and n[1]})
+    return rows
+
+
+def _words_text(toks: list) -> str:
+    return re.sub(r"([(\[“‘]) ", r"\1", re.sub(r" ([.,;:!?)\]”’])", r"\1", " ".join(toks)))
+
+
 def content_check(original_lines: list, html_str: str, explained: list | None = None,
                   corrections: list | None = None) -> dict:
     """Word-for-word comparison of the remediated copy with the original (case and punctuation count).
@@ -962,8 +1010,11 @@ def content_check(original_lines: list, html_str: str, explained: list | None = 
                     for w, i in left_d] +
                    [{"type": "not in original", "token": w, "context": " ".join(out_tok[max(0, i - 7):i + 8])}
                     for w, i in left_i])
+    pages = [l[0] for i, l in enumerate(original_lines) if i not in art]
     return {
         "identical": not unexplained,
+        "differences": _differences(sm.get_opcodes(), orig_tok, out_tok, left_d, left_i,
+                                    _tokens_page(kept, pages, orig_tok))[:300] if unexplained else [],
         "original_tokens": len(orig_tok), "copy_tokens": len(out_tok),
         "unexplained_count": sum(dc.values()) + sum(ic.values()),
         "unexplained": unexplained[:300],
