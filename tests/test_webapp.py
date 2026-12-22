@@ -241,7 +241,8 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     page = client.get("/settings").text
     assert 'id="p-online" name="provider" value="online" aria-describedby="p-online-hint" checked' in page
     assert "Claude" not in page
-    assert "online AI service (openrouter.ai)" in client.get("/").text
+    home = client.get("/").text                 # an outside service: the page says so, and makes no privacy promise
+    assert "sent to an outside company: an online AI service (openrouter.ai)" in home and "our own system" not in home
     # save a self-hosted provider
     r = client.post("/settings", follow_redirects=False, data={"csrf": tok, "provider": "openai-compatible",
                     "base_url": "http://127.0.0.1:9/v1", "model": "vision-test", "api_key": "secret-key-1234"})
@@ -251,6 +252,8 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     assert "secret-key-1234" not in page and "•••• 1234" in page
     home = client.get("/").text
     assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0]
+    assert "AI suggests picture descriptions. It doesn’t change your words. It runs on our own system" in home
+    assert "Your files are deleted after 30 days, so download your finished copies before then." in home
     about = client.get("/about").text           # the model is named, the server address is not
     assert "vision-test" in about and "127.0.0.1" not in about
     env = ais.env_for_jobs()
@@ -394,7 +397,7 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
 
     # math reading is AI: with only math reading on, the document's AI switch can be turned on, and it says so
     home = client.get("/").text
-    assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0] and "formulas are read as math" in home
+    assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0] and "AI helps read formulas." in home
 
     points = make_math_pdf(str(pdfdir / "points.pdf"))     # one file, uploaded several times
 

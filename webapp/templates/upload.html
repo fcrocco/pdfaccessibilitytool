@@ -60,7 +60,10 @@
       <span class="switch-state" aria-hidden="true"><span class="on">On</span><span class="off">Off</span></span>
     </div>
     {% if ai_available %}
-    <p class="hint" id="ai-hint">Off by default. When on, {% if alt_available %}AI drafts alt text: each image and the text around it is sent to {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}, and a person still approves every description{% endif %}{% if alt_available and math_on %}. Also, {% endif %}{% if math_on %}the formulas are read as math{% if math_arxiv %} (from the article’s LaTeX on arXiv, found by its title{% if math_marker or math_free %}, and by a math-reading model on this server{% endif %}){% else %} by a math-reading model on this server{% endif %}, and a formula is used only when it matches the printed page exactly{% endif %}. Everything else stays on this server.</p>
+    {# Kept short on purpose (UI review, 12-22): what AI does, privacy, and accuracy. The details are on the About page.
+       The privacy sentence must follow the settings: an admin can choose an outside AI service. #}
+    {% set outside = alt_available and (ai.provider == 'anthropic' or ai.where == 'online') %}
+    <p class="hint" id="ai-hint">AI {% if alt_available %}suggests picture descriptions{% endif %}{% if alt_available and math_on %} and {% endif %}{% if math_on %}helps read formulas{% endif %}. It doesn’t change your words. {% if outside %}Each picture and the text near it are sent to an outside company: {{ ai.label }}.{% else %}It runs on our own system, and your document isn’t sent to an outside AI company or used to train AI.{% endif %} AI can make mistakes, so please review its suggestions before you share the file.</p>
     {% else %}
     <p class="hint" id="ai-hint"><strong>Not available yet:</strong> no AI service is set up, and math reading is off, so nothing can be sent to one. {% if settings.allow_ai and (not settings.multi_user or user.is_admin) %}<a href="/settings">Set one up in AI settings</a>, then come back to this page.{% elif settings.allow_ai %}The tool’s administrators can set one up.{% else %}Your IT administrator has turned AI off on this server.{% endif %} Without AI, you write each image’s alt text on the review screen.</p>
     {% endif %}
@@ -72,7 +75,7 @@
     </div>
     <p class="hint" id="notice-hint">Optional. Adds “About this accessible copy” as a separate first page: it says the text is unchanged, the copy is for students in this course only, and cites fair use (17 U.S.C. § 107) and § 121. You can remove it later from the document’s page.</p>
   </div>
-  <p class="hint">This file, its accessible copies, and its change log are deleted automatically {{ settings.retention_days }} days after upload.</p>
+  {% if settings.retention_days > 0 %}<p class="hint">Your files are deleted after {{ settings.retention_days }} days, so download your finished copies before then.</p>{% endif %}
   <button type="submit" class="button">Upload and remediate</button>
 </form>
 
