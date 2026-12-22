@@ -441,7 +441,9 @@ def structure(pm, st: Stream, gl: list, a: int, b: int, bold_names: bool = False
         # set sideways: a line drawn among its characters (a fraction's bar) can't be placed along the line
         X0, Y0 = min(r[0] for r in turned) - 1, min(r[1] for r in turned) - 1
         X1, Y1 = max(r[2] for r in turned) + 1, max(r[3] for r in turned) + 1
-        if any(d[0] < X1 and d[2] > X0 and d[1] < Y1 and d[3] > Y0 for d in pm.drawings(gl[chars[0]].page)):
+        # (a rule of the table running on past the formula, along its edge, is not one of its lines)
+        if any(d[0] < X1 and d[2] > X0 and d[1] < Y1 and d[3] > Y0 and d[0] >= X0 - 2 and d[2] <= X1 + 2
+               and d[1] >= Y0 - 2 and d[3] <= Y1 + 2 for d in pm.drawings(gl[chars[0]].page)):
             return None, "turned"
     idx = list(chars)
     main = max(gl[i].size for i in idx)

@@ -98,6 +98,8 @@ def test_speech_says_labels_marks_and_signs_plainly():
         r"\int_0^1 f": "the integral from 0 to 1 of f",
         r"\|u\|": "the norm of u",
         r"\vec{J}_{s}": "vector J sub s",
+        r"\tilde{T}_{it}(m)": "T tilde sub i t of m",
+        r"x_{1}(a+b)": "x sub 1 times open paren a plus b close paren",
         r"\overrightarrow{AB}": "vector A B",
         r"a\rightarrow b": "a right arrow b",
         r"\mathfrak{s}(\boldsymbol{x})": "fraktur s of bold x",

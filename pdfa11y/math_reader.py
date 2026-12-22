@@ -625,8 +625,9 @@ def cut(stream: Stream, a: int, b: int, mid: int):
         piece = piece[:m.start()] + m.group(2)
     new = before + closes(open_a) + lead + PLACEHOLDER.format(mid) + trail + opens(open_b) + after
     orig = opens(open_a) + piece + closes(open_b)
-    new = re.sub(r"<(em|strong|sub|sup|i|b|mark)>(\s*)</\1>", r"\2", new)
-    orig = re.sub(r"<(em|strong|sub|sup|i|b|mark)>(\s*)</\1>", r"\2", orig)
+    empty = re.compile(r"<(em|strong|sub|sup|i|b|mark)>(\s*)</\1>")
+    for _ in range(4):                   # (tags left empty inside each other: <sub><em></em></sub>)
+        new, orig = empty.sub(r"\2", new), empty.sub(r"\2", orig)
     return new, orig
 
 
