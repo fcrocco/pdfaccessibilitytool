@@ -6,7 +6,7 @@
 <p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/report">Download this report as a file</a></p>
 
 <h2 id="content-check">Document Integrity Check</h2>
-<p>Compares the remediated HTML page and PDF with the original to confirm that no text or images were changed, added, or removed beyond what accessibility requires. Allowed differences, such as page numbers marked as decoration, text reordered for screen readers, and decorative images hidden from screen readers, are counted below. Any other difference fails this check.</p>
+<p>Confirms that no text or images were changed, added, or removed beyond what accessibility requires.</p>
 {% set ic = result.image_check %}
 <table class="data">
   <caption>Content Check Results</caption>
@@ -17,17 +17,7 @@
     {% if ic %}<tr><th scope="row">Images in the original vs. HTML page and PDF</th><td>{% if ic.ok %}{{ 'Identical' if ic.kept else 'No images to compare' }}{% else %}Changed{% endif %}</td><td>{{ ic.missing|length }}</td></tr>{% endif %}
   </tbody>
 </table>
-<p>{{ '{:,}'.format(cc.original_tokens) }} words and marks compared{% if ic %}, and {{ ic.kept }} image{{ '' if ic.kept == 1 else 's' }} found unchanged in both copies{% endif %}.</p>
 {% set allowed_rows = (cc.allowed_differences or {}).items() | list + ((ic.allowed or {}).items() | list if ic else []) %}
-{% if allowed_rows %}
-<table class="data">
-  <caption>Allowed Differences</caption>
-  <thead><tr><th scope="col">Difference</th><th scope="col">Times in this document</th></tr></thead>
-  <tbody>
-  {% for k, v in allowed_rows %}<tr><th scope="row">{{ k }}</th><td>{{ '{:,}'.format(v) }}</td></tr>{% endfor %}
-  </tbody>
-</table>
-{% endif %}
 {% if ic and ic.missing %}
 <h3>Images Missing or Changed (These Fail the Check)</h3>
 <ul>{% for m in ic.missing %}<li>Page {{ m.page }}: an image of {{ m.size }} is missing or changed in {{ m.where }}.</li>{% endfor %}</ul>
@@ -38,15 +28,24 @@
 <ul>{% for u in cc.unexplained %}<li>{{ u.type }}: “{{ u.token }}”. Context: {{ u.context }}</li>{% endfor %}</ul>
 {% endif %}
 
+{% if allowed_rows %}
+<details><summary>Allowed differences ({{ '{:,}'.format(allowed_rows | sum(attribute=1)) }})</summary>
+<table class="data">
+  <caption>Allowed Differences</caption>
+  <thead><tr><th scope="col">Difference</th><th scope="col">Times in this document</th></tr></thead>
+  <tbody>
+  {% for k, v in allowed_rows %}<tr><th scope="row">{{ k }}</th><td>{{ '{:,}'.format(v) }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+</details>
+{% endif %}
 {% if result.dispositions %}
-<h3>Text Left Out Because It Is Page Layout, Not Content ({{ result.dispositions|length }})</h3>
-<details><summary>Show what was left out, page by page</summary>
+<details><summary>Page layout text left out, such as page numbers ({{ result.dispositions|length }})</summary>
 <ul>{% for d in result.dispositions %}<li>{% if d.page %}Page {{ d.page }}, {% endif %}{{ d.category }}: “{{ d.text }}”</li>{% endfor %}</ul>
 </details>
 {% endif %}
 {% if result.kind == 'scanned' and result.corrections %}
-<h3 id="corrections">OCR Corrections to Spot-Check Against the Page ({{ result.corrections|length }})</h3>
-<details><summary>Show every correction with its before and after</summary>
+<details id="corrections"><summary>Scanned text corrections to compare with the page ({{ result.corrections|length }})</summary>
 <ul>{% for c in result.corrections %}<li>{{ c.category }}: “{{ c.before }}” → “{{ c.after }}”</li>{% endfor %}</ul>
 </details>
 {% endif %}
@@ -54,13 +53,15 @@
 {% set ac = result.allowed_changes_check %}
 {% if ac %}
 <h2 id="accessibility-checklist">Accessibility Check</h2>
-<p>The tool may only make the changes below. Any other change fails this check. {% if ac.ok %}<strong>Passed: nothing outside this list was changed.</strong>{% else %}<strong>Failed: see the changes that are not on the list.</strong>{% endif %}</p>
+<p>{% if ac.ok %}<strong>Passed.</strong> The tool made only changes that accessibility or copyright rules call for.{% else %}<strong>Failed.</strong> The tool made a change that is not on its list of allowed changes.{% endif %}</p>
+<details><summary>Allowed changes made in this document</summary>
 <table class="data" aria-labelledby="accessibility-checklist">
-  <thead><tr><th scope="col">Change the tool may make</th><th scope="col">Required by</th><th scope="col">Rule</th><th scope="col">Times in this document</th></tr></thead>
+  <thead><tr><th scope="col">Change</th><th scope="col">Required by</th><th scope="col">Rule</th><th scope="col">Times in this document</th></tr></thead>
   <tbody>
-  {% for id, desc, src, req in allowed_list %}<tr><th scope="row">{{ desc }}</th><td>{{ src }}</td><td>{{ req }}</td><td>{{ '{:,}'.format(ac.counts.get(id, 0)) }}</td></tr>{% endfor %}
+  {% for id, desc, src, req in allowed_list if ac.counts.get(id, 0) %}<tr><th scope="row">{{ desc }}</th><td>{{ src }}</td><td>{{ req }}</td><td>{{ '{:,}'.format(ac.counts.get(id, 0)) }}</td></tr>{% endfor %}
   </tbody>
 </table>
+</details>
 {% set at = result.attribution_check %}
 {% set viol = (ac.violations or []) + ((at.violations or []) if at else []) %}
 {% if viol %}
@@ -87,13 +88,12 @@
 </div>
 {% endif %}
 <h2 id="remediated-checklist">Remediated Document Check</h2>
-<p id="remediated-checklist-desc">Checks run on the finished HTML page and PDF.</p>
 {% set axe = result.axe %}
 {% set ps = result.pdf_structure %}
 {% set lms = (result.lms or []) | rejectattr("rule", "equalto", "content-length") | list %}{# older results may still hold the dropped length note #}
 {% macro lms_row(rule, label, source) %}{% set f = lms | selectattr("rule", "equalto", rule) | first %}
     <tr><th scope="row">{{ label }}</th><td>{{ source }}</td><td>{% if f %}{{ f.severity | capitalize }}: {{ f.count }} found{% else %}No problems{% endif %}</td></tr>{% endmacro %}
-<table class="data" aria-labelledby="remediated-checklist" aria-describedby="remediated-checklist-desc">
+<table class="data" aria-labelledby="remediated-checklist">
   <thead><tr><th scope="col">What is checked</th><th scope="col">Required by</th><th scope="col">Result</th></tr></thead>
   <tbody>
     {% set img_bad = (ic.missing|length) if ic else 0 %}
@@ -169,19 +169,20 @@
   <p>The audit found no problems in the original PDF.</p>
   {% endif %}
   {% if result.notes %}
-  <h3>Changes Made</h3>
-  <ul>{% for n in result.notes %}<li>{{ n }}</li>{% endfor %}</ul>
+  <details><summary>Changes made</summary>
+  <ul>{% for n in result.notes if not n.startswith("Removed 0 ") %}<li>{{ n }}</li>{% endfor %}</ul>
+  </details>
   {% endif %}
 
 <h2>Manual Review Required</h2>
 <ul>
-  {% if status.alts_total %}<li>Whether each image’s alt text is accurate: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>{% endif %}
+  {% if status.alts_total %}<li>Alt text for each image: {{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} approved.</li>{% endif %}
   {% if not status.content_ok %}<li>Whether the differences the Document Integrity Check found change the author’s text or images: {{ 'confirmed unchanged' if status.diffs_confirmed else 'not yet checked' }}.</li>{% endif %}
-  {% if status.scanned %}<li>Whether the scanned text matches the printed page (text recognition can misread words): {{ 'proofread' if not status.ocr_pending else 'not yet proofread' }}.</li>{% endif %}
+  {% if status.scanned %}<li>Scanned text compared with the page: {{ 'proofread' if not status.ocr_pending else 'not yet proofread' }}.</li>{% endif %}
   {% if result.form_fields and result.form_fields.xfa == 'dynamic' %}<li>This PDF is a dynamic Adobe form, which only Adobe Acrobat or Reader can draw: the copies hold only its "Please wait" page. Save it as a standard PDF in Adobe Acrobat and upload that instead.</li>{% endif %}
-  {% if result.form_fields and result.form_fields.count %}<li>{% if result.form_fields.kept %}Whether each fill-in box of the form sits under the right question and is named by it: {{ result.form_fields.kept }} of {{ result.form_fields.count }} boxes kept fillable.{% if result.form_fields.count >= 40 %} On a dense form like a tax form, the boxes may sit apart from their printed labels, so students should get the original form as well.{% endif %}{% else %}This PDF is a fillable form with {{ result.form_fields.count }} fill-in box{{ '' if result.form_fields.count == 1 else 'es' }}. The accessible copies can’t keep them, so students need the original form as well, or a version made in a form tool.{% endif %}</li>{% endif %}
+  {% if result.form_fields and result.form_fields.count %}<li>{% if result.form_fields.kept %}Form boxes: check that each one sits by the right question. {{ result.form_fields.kept }} of {{ result.form_fields.count }} were kept fillable.{% if result.form_fields.count >= 40 %} On a dense form like a tax form, the boxes may sit apart from their printed labels, so students should get the original form as well.{% endif %}{% else %}This PDF is a fillable form with {{ result.form_fields.count }} fill-in box{{ '' if result.form_fields.count == 1 else 'es' }}. The accessible copies can’t keep them, so students need the original form as well, or a version made in a form tool.{% endif %}</li>{% endif %}
   {% if result.table_suspects %}<li>Whether the numbers in scanned tables match the printed page: {{ result.table_suspects|length }} number{{ '' if result.table_suspects|length == 1 else 's' }} may be misread (listed on the <a href="/jobs/{{ job.id }}/review">review page</a>).</li>{% endif %}
-  <li>Whether the reading order and headings make sense. Open the <a href="/jobs/{{ job.id }}/preview">HTML preview</a> and skim it.</li>
-  <li>A second opinion on the PDF from PAC or veraPDF, and Panorama after you upload to Moodle.</li>
+  <li>Reading order and headings: skim the <a href="/jobs/{{ job.id }}/preview">HTML preview</a>.</li>
+  <li>Panorama: check its results after you upload to Moodle.</li>
 </ul>
 {% endblock %}
