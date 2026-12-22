@@ -106,7 +106,7 @@ def _log_run(job_id, n, result):
                         changes={ALLOWED[k][0]: v for k, v in (ac.get("counts") or {}).items() if k in ALLOWED},
                         corrections=[f"{c.get('category')}: “{c.get('before')}” → “{c.get('after')}”"
                                      for c in result.get("corrections") or []],
-                        left_out=[f"{d.get('category')}: “{d.get('text')}”" for d in result.get("dispositions") or []],
+                        left_out=[(f"Page {d['page']}, " if d.get("page") else "") + f"{d.get('category')}: “{d.get('text')}”" for d in result.get("dispositions") or []],
                         text_unchanged=bool(cc.get("identical")), only_allowed_changes=bool(ac.get("ok", True)),
                         attribution_kept=bool(at.get("ok", True)), ai_requests=(result.get("ai") or {}).get("requests", 0))
     except Exception as e:  # the log must never fail a job

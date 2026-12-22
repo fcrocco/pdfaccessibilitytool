@@ -77,9 +77,10 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     report = client.get(f"/jobs/{job_id}/report").text
     assert "Accessibility Problems Found and Fixed" in report
     for text in (report, client.get(f"/jobs/{job_id}/files/report").text):
-        # two parts, and every test says how it went in the same words
-        assert text.index("<h2>Copyright</h2>") < text.index("Document Integrity Check") < text.index("<h2>Accessibility</h2>") \
-            < text.index("Accessibility Problems Found and Fixed") < text.index("Accessibility Test Results")
+        # three main headings, and every test says how it went in the same words
+        assert [re.sub(r"<[^>]+>", "", h) for h in re.findall(r"<h2[ >].*?</h2>", text)] == [
+            "Document Integrity Check", "Accessibility Problems Found and Fixed", "Accessibility Test Results"]
+        assert "To respect copyright, the tool checks that" in text and ">Allowed differences</th>" in text and "<details" not in text.split('id="found-and-fixed"')[0].split('id="content-check"')[1]
         results = re.findall(r"<td>([^<]*(?:<strong>[^<]*</strong>[^<]*)?)</td></tr>", text[text.index("Accessibility Test Results"):])
         assert len(results) > 15 and all(re.match(r"\s*(<strong>Not passed:</strong> .|Passed|Doesn’t apply: no |Didn’t run)", r)
                                          for r in results), results
@@ -896,6 +897,17 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
                       "copyright notice missing: “© 2021 Example”", "The formula reading didn’t finish"):
             assert words in text, (path, words)
         assert "call for" not in text
+    # each failure says what to do: the page links to the page that fixes it, and the downloaded copy names it
+    ORIGINAL, TOOL = "This comes from the original. To fix it, correct the original and upload it again.", \
+        "This is a problem in the tool. Please tell the tool’s administrator."
+    page, saved = client.get(f"/jobs/{job_id}/report").text, client.get(f"/jobs/{job_id}/files/report").text
+    assert f'Fix this on <a href="/jobs/{job_id}/review">Review Alt Text</a>.' in page
+    assert "Fix this on Review Alt Text." in saved and f"/jobs/{job_id}/" not in saved
+    for text in (page, saved):
+        flat = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text))
+        assert f"2 vague links {ORIGINAL}" in flat and f"1 empty tag {TOOL}" in flat
+        assert f"The Files Stay Locked {TOOL}" in flat
+        assert flat.count(ORIGINAL) == 1 and flat.count("Fix this on") == 1
     # a full-page image waits for its alt text to be approved, and then passes
     r["after_pdf"]["issues"] = [{"check": "image-of-text-review", "wcag": "1.4.5", "severity": "minor", "message": "Needs a person"}]
     p.write_text(json.dumps(r))
@@ -906,11 +918,26 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     webapp.jobs.save_review(job_id, review)
     text = client.get(f"/jobs/{job_id}/report").text
     assert re.search(r"A second audit of the PDF finds no problems</th><td>[^<]*</td><td>Passed</td>", text) and "Needs a person" not in text
+    # the alt text is approved and the document rebuilt with it, but its tag has none: only the tool can fix that
+    webapp.db.update(job_id, inputs_hash=webapp.jobs.inputs_hash(review))
+    text = client.get(f"/jobs/{job_id}/report").text
+    assert "2 figures have no alt text" in text and "Fix this on" not in text
     # every image decorative: no figure tags, which must not read as if the document had no images
     r["pdf_structure"].update(figures=0, figures_with_alt=0)
     r["alts"] = {"k": {"alt": "", "decorative": True}}
     p.write_text(json.dumps(r))
     assert "Doesn’t apply: every image is marked decorative" in client.get(f"/jobs/{job_id}/report").text
+
+
+def test_report_names_every_allowed_difference_plainly():
+    """The report's one table of check results shows allowed differences in plain words, never the checks' own names."""
+    from pdfa11y import allowed_changes as ac, verify
+    from webapp.wording import allowed_differences
+    names = ac.LAYOUT_DISPOSITIONS | ac.SCAN_CORRECTIONS | ac._LAYOUT_CATS | set(verify.IMAGE_ALLOWED.values())
+    assert not {n for n, _ in allowed_differences(dict.fromkeys(names, 1))} & names
+    assert allowed_differences({"moved (reading order)": 7, "dot leaders (layout)": 4, "list bullet → list markup": 5}) == [
+        ("Spacing, hyphens, and list marks", 9), ("Put in reading order", 7)]
+    assert allowed_differences(None) == []
 
 
 def test_repeated_formula_that_needs_a_look_only_once_can_be_approved(app_env):

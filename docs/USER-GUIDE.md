@@ -64,10 +64,12 @@ approved, or when you choose **Rebuild the Document**.
 
 ## 3. Review the accessibility report
 
-The **Copyright** part shows whether the accessible document keeps the original's text, images, title, author, and
-copyright notices (only allowed accessibility changes, such as alt text and table captions, may differ). The
-**Accessibility** part lists the problems found in the original and shows whether the accessible document passed each
-test. Opening it completes the step.
+**Document Integrity Check** shows whether the accessible document keeps the original's text, images, title, author,
+and copyright notices (only allowed accessibility changes, such as alt text and table captions, may differ).
+**Accessibility Problems Found and Fixed** lists the problems in the original, and **Accessibility Test Results** shows
+whether the accessible document passed each test. A line beside each test that says "Not passed" tells you what to do: fix it on the page it names, correct the
+original and upload it again, or tell the tool's administrator. You can still finish the steps and download when an
+accessibility test isn't passed. Opening the report completes the step.
 
 ## 4. Download
 

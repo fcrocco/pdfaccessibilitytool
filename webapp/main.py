@@ -24,7 +24,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from pdfa11y import remembered
 from . import ai_settings, db, jobs, math_settings, users, worker
-from .wording import title_case
+from .wording import allowed_differences, title_case
 from .config import settings
 from pdfa11y.providers import _norm as _norm_provider, guess_where
 
@@ -87,6 +87,7 @@ def _fmt_time(ts):
 templates.env.filters["when"] = _fmt_time
 templates.env.filters["day"] = lambda ts: datetime.datetime.fromtimestamp(ts).strftime("%B %d, %Y").replace(" 0", " ") if ts else ""
 templates.env.filters["titlecase"] = title_case
+templates.env.filters["allowed_differences"] = allowed_differences
 templates.env.filters["capitalize_first"] = lambda t: t[:1].upper() + t[1:] if t else t
 templates.env.globals["STATUS_LABELS"] = db.STATUS_LABELS
 templates.env.globals["status_label"] = db.status_label
