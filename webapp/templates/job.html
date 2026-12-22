@@ -1,130 +1,106 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_badge, csrf_field, review_title, review_left %}
+{% from "_macros.html" import status_badge, csrf_field, review_title, review_todo, locked_panel, tell_admin %}
 {% block content %}
 <h1>{{ job.original_name }}</h1>
-<dl class="meta">
+<dl class="meta meta-row">
   <div><dt>Status</dt><dd><span id="job-status" data-poll="/jobs/{{ job.id }}/status.json" data-status="{{ job.status }}">{{ status_badge(job) }}</span></dd></div>
-  <div><dt>Uploaded</dt><dd>{{ job.created_at | when }}{% if job.submitter %} by {{ job.submitter }}{% endif %}</dd></div>
+  <div><dt>Uploaded</dt><dd>{{ job.created_at | day }}{% if job.submitter %} by {{ job.submitter }}{% endif %}</dd></div>
   <div><dt>Folder</dt><dd>{% if job.course %}<a href="/jobs?folder={{ job.course | urlencode }}">{{ job.course }}</a>{% else %}None{% endif %}</dd></div>
-  <div><dt>AI</dt><dd>{{ 'Allowed for this document (alt text drafts and, when your administrator has turned it on, math reading)' if job.ai_allowed else 'Off: nothing was sent to an AI model' }}</dd></div>
-  <div><dt>Fair use cover page</dt><dd>{{ 'Added' if notice else 'None' }}</dd></div>
-  {% if delete_on %}<div><dt>Deleted automatically</dt><dd>{{ delete_on | day }}, with all its files and its change log</dd></div>{% endif %}
+  <div><dt>AI</dt><dd>{{ 'Allowed' if job.ai_allowed else 'Off' }} for this document</dd></div>
+  {% if delete_on %}<div><dt>Deleted automatically</dt><dd>{{ delete_on | day }}</dd></div>{% endif %}
 </dl>
 <p id="live-status" class="visually-hidden" aria-live="polite"></p>
 
 {% if job.status in ('queued', 'running') %}
   <div class="panel">
-    <h2>{{ (status_label(job) if job.run_no else ('Waiting in line' if job.status == 'queued' else 'Remediating now')) | titlecase }}</h2>
+    <h2>{{ status_label(job) | titlecase }}</h2>
     {% if job.status == 'queued' and position %}<p>Position in line: {{ position }}.</p>{% endif %}
     {% if job.run_no %}
-    <p>Your review is saved. Some of your changes (for example approving an equation) change the finished file, so the tool is building it again with them. Rebuilds go ahead of your new uploads in the line.</p>
-    <p>Until it finishes, the downloads below are the earlier version, from before these changes.</p>
-    {% else %}
-    <p>The tool is reading the PDF, fixing its structure, and running its checks.</p>
+    <p>Your review is saved, and the tool is adding your changes to the files. </p>
     {% endif %}
-    <p>This page updates by itself when it’s done. You can also leave and come back.</p>
+    <p>This page will update by itself.</p>
     <p class="no-js-only"><a href="/jobs/{{ job.id }}">Check again</a></p>
   </div>
 {% elif job.status == 'failed' %}
   <div class="panel panel-error">
-    <h2>Remediation Failed</h2>
-    <p>The tool couldn’t finish this document. You can try again; if it fails again, send the details below to whoever maintains the tool.</p>
+    <h2>Processing Failed</h2>
+    <p>The tool couldn’t finish this document. Try again. If it fails again, report it.</p>
+    <p>{{ tell_admin("The tool couldn’t finish this document.", job.id, request.base_url | string) }}</p>
     <details><summary>Technical details</summary><pre>{{ job.error }}</pre></details>
     <form method="post" action="/jobs/{{ job.id }}/retry">{{ csrf_field(csrf) }}<button class="button" type="submit">Try again</button></form>
   </div>
 {% endif %}
 
-{% if result and status %}
-  <h2>Next Steps</h2>
-  <ol class="steps">
-    <li class="{{ 'done' if status.review_done else 'todo' }}">
-      <a href="/jobs/{{ job.id }}/review">{{ review_title(status) }}</a>
-      <span class="step-state">{% if status.review_done %}Done{% else %}{{ review_left(status, fields=False) }}{% endif %}</span>
-      {% if status.scanned and not status.complete %}<span class="hint">{% if result.page_readers %}{{ result.page_readers.scanned_words | capitalize_first }} {{ 'is a scan' if result.page_readers.scanned | length == 1 else 'are scans' }}, so {{ 'its' if result.page_readers.scanned | length == 1 else 'their' }} words were read from page images by text recognition (OCR), which can misread them. The typed pages were read from their own text. A person checks the scanned text before it goes to students.{% else %}This is a scan, so its words were read from page images by text recognition (OCR), which can misread them. A person checks the text before it goes to students.{% endif %}</span>{% endif %}
-    </li>
-    {% set boxes = (result.form_fields or {}).boxes or [] %}
-    {% if boxes %}
-    <li class="{{ 'todo' if status.fields_pending else 'done' }}">
-      <a href="/jobs/{{ job.id }}/fields">Check form boxes</a>
-      <span class="step-state">{% if status.fields_pending %}{{ status.fields_pending }} box name{{ '' if status.fields_pending == 1 else 's' }} to check: the tool couldn’t name {{ 'it' if status.fields_pending == 1 else 'them' }} for sure{% else %}Done: {{ boxes | length }} fill-in box{{ '' if boxes | length == 1 else 'es' }} named; looking at the names is optional{% endif %}</span>
-    </li>
-    {% endif %}
-    {% if math and (math.used or math.kept_as_text) %}
-    <li>
-      <a href="/jobs/{{ job.id }}/formulas">Check formulas</a>
-      <span class="step-state">{% if math_pending %}Your formula choices aren’t in the document yet: open Check formulas and choose Rebuild the Document{% else %}Optional: {{ math.used }} formula{{ '' if math.used == 1 else 's' }} read as math, {{ math.not_matched + math.not_converted + (math.kept_as_text or 0) + (math.held or 0) }} left as styled text{% endif %}</span>
-    </li>
-    {% endif %}
-    <li class="{{ 'done' if status.content_ok and status.axe_ok else 'todo' }}">
-      <a href="/jobs/{{ job.id }}/report">Read the check report</a>
-      <span class="step-state">{{ 'Content check passed: the text matches the original' if status.content_ok else ('Content check found a change outside the allowed list: the files stay drafts' if not status.allowed_ok else ('Content check found differences, which you confirmed' if status.diffs_confirmed else 'Content check found differences: check them before using the files')) }}; {{ 'no automated accessibility violations' if status.axe_ok else 'automated accessibility check needs attention' }}</span>
-    </li>
-    <li><a href="/jobs/{{ job.id }}/download">Download the accessible files</a>
-      <span class="step-state">{{ 'Final' if status.complete else 'Drafts until the review is done' }}</span></li>
-  </ol>
+{% if result and status and job.status == 'locked' %}
+  {# no steps: reviewing can't unlock the files #}
+  {{ locked_panel(result, job.id, request.base_url | string) }}
+{% elif result and status %}
+  {# The to-do list. The boxes are marks the tool sets by itself, not controls; the first step still to do gets a button.
+     A finished document from before a step was added counts as finished until its next rebuild. #}
+  {% set steps = [] %}
+  {% set problems = 'No problems found' if status.content_ok and status.axe_ok else 'Some checks were not passed' %}
+  {% set _ = steps.append({'url': 'report', 'name': 'Review the Accessibility Report', 'done': status.report_read, 'state': 'Done' if status.report_read else problems}) %}
+  {% set todo = review_todo(status, result) %}
+  {% set _ = steps.append({'url': 'review', 'name': review_title(status), 'done': todo == 'Done', 'state': todo}) %}
+  {% if (result.form_fields or {}).boxes %}
+  {% set _ = steps.append({'url': 'fields', 'name': 'Review Form Boxes', 'done': not status.fields_pending,
+                           'state': status.fields_pending ~ ' name' ~ ('' if status.fields_pending == 1 else 's') ~ ' to review' if status.fields_pending else 'Done'}) %}
+  {% endif %}
+  {% if status.formulas_total %}
+  {% set _ = steps.append({'url': 'formulas', 'name': 'Review Formulas', 'done': not status.formulas_left and not math_pending,
+                           'state': status.formulas_left ~ ' formula' ~ ('' if status.formulas_left == 1 else 's') ~ ' to review' if status.formulas_left
+                           else 'Your choices aren’t in the document yet. Open this page and choose Rebuild the Document' if math_pending
+                           else ('Done' if status.formulas_flagged else 'All of them match the printed page')}) %}
+  {% endif %}
+  {% set _ = steps.append({'url': 'download', 'name': 'Download the Accessible Files', 'done': seen.download and not locked, 'locked': locked,
+                           'state': ('Locked until the rebuild finishes' if job.status in ('queued', 'running') else 'Finish the steps above to download') if locked
+                           else ('Downloaded' if seen.download else 'Ready to download')}) %}
+  {% if not locked %}{% for s in steps if s.url != 'download' and not s.done %}{% set _ = s.update({'done': True, 'state': 'Done'}) %}{% endfor %}{% endif %}
+  {% set n_done = steps | selectattr('done') | list | length %}
+  {% set next = steps | rejectattr('done') | rejectattr('locked') | first %}
+  <section class="todo-panel" aria-labelledby="todo-heading">
+    <div class="todo-head"><h2 id="todo-heading">Steps to Finish Your Document</h2>
+      <p class="todo-count">{{ 'All done' if n_done == steps | length else n_done ~ ' of ' ~ steps | length ~ ' done' }}</p></div>
+    <ol class="todo-list">
+    {% for s in steps %}
+      <li class="{{ 'is-done' if s.done }}{{ ' is-next' if s is sameas next }}{{ ' is-locked' if s.locked }}">
+        <span class="todo-box" aria-hidden="true"></span>
+        <div class="todo-text"><span class="visually-hidden">{{ 'Done: ' if s.done else ('Locked: ' if s.locked else 'To do: ') }}</span>{% if s is sameas next %}<strong class="todo-name">{{ s.name }}</strong>{% elif s.locked %}<span class="todo-name">{{ s.name }}</span>{% else %}<a class="todo-name" href="/jobs/{{ job.id }}/{{ s.url }}">{{ s.name }}</a>{% endif %}
+          <span class="todo-state">{{ s.state }}</span></div>
+        {% if s is sameas next %}<a class="button" href="/jobs/{{ job.id }}/{{ s.url }}">{{ 'Download' if s.url == 'download' else 'Start' }}<span class="visually-hidden">: {{ s.name }}</span></a>{% endif %}
+      </li>
+    {% endfor %}
+    </ol>
+  </section>
 
-  <h2>What the Tool Found and Fixed</h2>
-  {% set before = result.before.issues %}
-  {% if before %}
-  <table class="data">
-    <caption>Problems in the original PDF ({{ before|length }})</caption>
-    <thead><tr><th scope="col">Problem</th><th scope="col">WCAG criterion</th><th scope="col">Severity</th><th scope="col">After remediation</th></tr></thead>
-    <tbody>
-    {% set after_checks = result.after_pdf.issues | map(attribute='check') | list %}
-    {% for i in before %}
-      <tr><th scope="row">{{ i.message }}</th><td>{{ i.wcag }}</td><td>{{ i.severity | capitalize }}</td>
-        <td>{{ 'Still flagged' if i.check in after_checks else 'Fixed' }}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p>The audit found no problems in the original PDF.</p>
-  {% endif %}
   {% if result.form_fields and result.form_fields.xfa == 'dynamic' %}
-  <div class="panel panel-warn" role="note"><p><strong>This PDF is a dynamic form made in Adobe LiveCycle or Designer.</strong> Its pages are drawn only by Adobe Acrobat or Reader. Every other program, this tool included, sees a "Please wait" page instead, so the copies hold only that message. To make it accessible, open it in Adobe Acrobat, save it as a standard PDF, and upload that file instead. Give students the original form as well.</p></div>
-  {% elif result.form_fields and result.form_fields.count %}
+  <div class="panel panel-warn" role="note"><p><strong>The tool can’t read this form.</strong> It’s a dynamic Adobe form, so the accessible copies hold only its “Please wait” page.</p></div>
+  {% elif result.form_fields and result.form_fields.count and (result.form_fields.kept < result.form_fields.count or result.form_fields.count >= 40) %}{# all boxes kept: nothing to tell #}
   {% set ff = result.form_fields %}
-  <div class="panel panel-warn" role="note"><p><strong>This PDF is a fillable form.</strong> {% if ff.kept %}The accessible copies keep {{ ff.kept }} of its {{ ff.count }} fill-in box{{ '' if ff.count == 1 else 'es' }} fillable, each named by the text printed beside or above it{% if ff.kept < ff.count %}. Boxes in the page margins or not printed on the page were left out{% endif %}. Screen readers speak each box’s name, so check the names on <a href="/jobs/{{ job.id }}/fields">Check Form Boxes</a>, and open the <a href="/jobs/{{ job.id }}/preview">HTML preview</a> to see that each box sits under the right question.{% if ff.count >= 40 %} On a dense form like a tax form, the boxes may sit apart from their printed labels, so give students the original form as well.{% endif %}{% else %}It has {{ ff.count }} fill-in box{{ '' if ff.count == 1 else 'es' }}, but none is printed on the page in a way the tool can keep, so students can’t fill in the copies. Give students the original form as well, or a version made in a form tool.{% endif %}</p></div>
+  <div class="panel panel-warn" role="note"><p><strong>This PDF is a fillable form.</strong> {% if ff.kept %}{{ ff.kept }} of its {{ ff.count }} fill-in box{{ '' if ff.count == 1 else 'es' }} can be filled in on the accessible copies.{% if ff.count >= 40 %} Share the original form as well.{% endif %}{% else %}Readers can’t fill in the accessible copies, so give them the original form as well.{% endif %}</p></div>
   {% endif %}
-  {% if result.table_suspects %}
-  {% set ts = result.table_suspects %}
-  <div class="panel panel-warn" role="note"><p><strong>Check {{ ts|length }} number{{ '' if ts|length == 1 else 's' }} in scanned tables.</strong> The tool read the scanned tables into rows and columns. These numbers may be misread, so compare each one with the printed page and fix it on the <a href="/jobs/{{ job.id }}/review">review page</a> if needed.</p>
-  <details><summary>Show the numbers to check</summary>
-  <table class="data">
-    <caption>Numbers to Check in Scanned Tables</caption>
-    <thead><tr><th scope="col">Table</th><th scope="col">Row</th><th scope="col">Column</th><th scope="col">Read as</th><th scope="col">Page</th></tr></thead>
-    <tbody>
-    {% for t in ts %}
-      <tr><td>{{ t.table }}</td><th scope="row">{{ t.row or '(no label)' }}</th><td>{{ t.column }}</td>
-        <td>{{ t.read_as }}{% if t.changed_to %}, changed to {{ t.changed_to }}{% endif %}{% if t.checked_as %} (checked: printed {{ t.checked_as }}){% endif %}</td><td>{{ t.page }}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  </details></div>
-  {% endif %}
-  {% if result.notes %}
-  <h3>Changes Made</h3>
-  <ul>{% for n in result.notes %}<li>{{ n }}</li>{% endfor %}</ul>
-  {% endif %}
-  <p><a href="/jobs/{{ job.id }}/ai-log">See what, if anything, was sent to an AI model</a></p>
 {% endif %}
-<p><a href="/jobs/{{ job.id }}/changes">Change log: every change made to this document</a></p>
+<h2>Records</h2>
+<ul>
+  <li><a href="/jobs/{{ job.id }}/changes">Change log</a></li>
+  {% if job.status == 'locked' %}<li><a href="/jobs/{{ job.id }}/report">Accessibility Report</a></li>{% endif %}
+  {% if result %}<li><a href="/jobs/{{ job.id }}/ai-log">AI use log</a></li>{% endif %}
+</ul>
 
 <h2>Fair Use Cover Page</h2>
 <form method="post" action="/jobs/{{ job.id }}/notice" class="stack">
   {{ csrf_field(csrf) }}
-  <p>An optional first page, “About this accessible copy”, saying the author’s text is unchanged, the copy is for students enrolled in this course only, and citing fair use (17 U.S.C. § 107) and § 121. {{ 'This document has one.' if notice else 'This document has none.' }} Changing it rebuilds the files.</p>
+  <p>{{ 'This document has a cover page.' if notice else 'Optional. It says that the author and publisher still own the work, and that only accessibility features were added. Use it for work that someone else owns, such as a journal article or book chapter.' }} {{ 'Removing' if notice else 'Adding' }} it rebuilds the files.</p>
   <input type="hidden" name="notice" value="{{ '' if notice else '1' }}">
-  <div class="actions"><button type="submit" class="button button-plain" {% if job.status in ('queued', 'running') %}disabled{% endif %}>{{ 'Remove the cover page' if notice else 'Add the cover page' }}</button></div>
+  <div class="button-row"><button type="submit" class="button button-plain" {% if job.status in ('queued', 'running') %}disabled{% endif %}>{{ 'Remove the cover page' if notice else 'Add the cover page' }}</button></div>
 </form>
 
 <h2>Folder</h2>
 <form method="post" action="/jobs/{{ job.id }}/folder" class="inline-form">
   {{ csrf_field(csrf) }}
   <label for="folder">Folder for this document</label>
-  <p class="hint" id="folder-hint">Type an existing folder name or a new one. Used to filter the All documents page. Leave empty for none.</p>
   <div class="actions-inline">
-    <input type="text" id="folder" name="folder" maxlength="100" autocomplete="off" value="{{ job.course or '' }}" aria-describedby="folder-hint"{% if folders %} list="folder-list"{% endif %}>
+    <input type="text" id="folder" name="folder" maxlength="100" autocomplete="off" value="{{ job.course or '' }}"{% if folders %} list="folder-list"{% endif %}>
     <button type="submit" class="button button-plain">Save folder</button>
   </div>
   {% if folders %}<datalist id="folder-list">{% for c, n in folders %}<option value="{{ c }}">{% endfor %}</datalist>{% endif %}
@@ -134,7 +110,7 @@
 <h2>Delete</h2>
 <form method="post" action="/jobs/{{ job.id }}/delete" class="stack" novalidate data-confirm-delete>
   {{ csrf_field(csrf) }}
-  <p>Deleting removes the uploaded PDF, every output, and the review. It can’t be undone.</p>
+  <p>This deletes the document and all its files. It can’t be undone.</p>
   {% set e = (errors | selectattr(0, 'equalto', 'confirm') | list) %}
   <div class="field {% if e %}has-error{% endif %}">
     {% if e %}<p class="field-error" id="confirm-error"><span class="visually-hidden">Error:</span> {{ e[0][1] }}</p>{% endif %}

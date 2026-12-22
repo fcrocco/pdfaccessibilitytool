@@ -121,7 +121,8 @@ def test_job_and_review_pages_list_numbers_to_check(app_env):  # noqa: F811
                             "changed_to": "1", "page": 8, "key": "t2-r1-c3", "r": 1, "c": 3}]
     json.dump(r, open(p, "w"))
     page = client.get(f"/jobs/{job_id}").text
-    assert "Check 1 number in scanned tables." in page and "changed to 1" in page
+    assert "1 table number that may be misread" in page and "changed to 1" in client.get(f"/jobs/{job_id}/review").text
+    assert "1 number in scanned tables may be misread" in client.get(f"/jobs/{job_id}/report").text
     review = client.get(f"/jobs/{job_id}/review").text
     assert "Check Numbers in Scanned Tables" in review and 'name="table_key_0" value="t2-r1-c3"' in review
     tok = csrf(client)
@@ -129,4 +130,9 @@ def test_job_and_review_pages_list_numbers_to_check(app_env):  # noqa: F811
     form.update({"csrf": tok, "table_fix_0": "11"})
     client.post(f"/jobs/{job_id}/review", data=form)
     assert webapp.jobs.load_review(job_id)["table_fixes"] == {"t2-r1-c3": "11"}
-    assert webapp.db.get(job_id)["status"] == "queued"            # the printed number goes into a rebuild
+    # the printed number goes into a rebuild once the last item on the page is approved
+    for i, k in enumerate(webapp.jobs.load_review(job_id)["alts"]):
+        client.post(f"/jobs/{job_id}/review", data={**form, f"key_{i}": k, f"alt_{i}": "A picture", "action": f"approve:{i}"})
+    client.post(f"/jobs/{job_id}/review", data={**form, **{f"alt_{i}": "A picture" for i in range(len(webapp.jobs.load_review(job_id)["alts"]))},
+                                                "action": "approve:ocr"})
+    assert webapp.db.get(job_id)["status"] == "queued"

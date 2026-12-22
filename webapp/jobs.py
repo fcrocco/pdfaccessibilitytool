@@ -16,6 +16,7 @@ import re
 import shutil
 
 from .config import settings
+from .wording import lock_reason
 
 
 def job_dir(job_id: str) -> str:
@@ -83,6 +84,14 @@ def review_changes(before: dict, after: dict) -> list:
     for w in sorted(set(fa) | set(fb)):
         if fa.get(w) != fb.get(w):
             out.append(f"OCR correction: “{w}” → “{fb[w]}”" if w in fb else f"OCR correction removed: “{w}” → “{fa[w]}”")
+    ra, rb = before.get("text_review") or {}, after.get("text_review") or {}
+    for k in sorted(rb):
+        a, b = ra.get(k) or {}, rb[k]
+        where = f"Text difference on page {b.get('page')}" if b.get("page") else "Text difference"
+        if b.get("changes") and b.get("text") != a.get("text"):
+            out.append(f"{where}: text set to “{b['text']}”")
+        if bool(a.get("approved")) != bool(b.get("approved")):
+            out.append(f"{where}: {'approved' if b.get('approved') else 'approval withdrawn'}")
     ta, tb = before.get("table_fixes") or {}, after.get("table_fixes") or {}
     for k in sorted(set(ta) | set(tb)):
         if ta.get(k) != tb.get(k):
@@ -105,6 +114,9 @@ def review_changes(before: dict, after: dict) -> list:
     ca, cb = set(before.get("math_checked") or []), set(after.get("math_checked") or [])
     for fid in sorted(ca ^ cb):
         out.append(f"Formula {fid}: approved" if fid in cb else f"Formula {fid}: approval withdrawn")
+    ta, tb = set(before.get("math_text_ok") or []), set(after.get("math_text_ok") or [])
+    for fid in sorted(ta ^ tb):
+        out.append(f"Formula {fid}: approved as printed" if fid in tb else f"Formula {fid}: approval withdrawn")
     la, lb = before.get("field_labels") or {}, after.get("field_labels") or {}
     for k in sorted(set(la) | set(lb)):
         if la.get(k) != lb.get(k):
@@ -139,6 +151,31 @@ def load_review(job_id) -> dict:
         with open(p) as f:
             return json.load(f)
     return {"alts": {}, "fixes": {}, "ocr_reviewed": False}
+
+
+def _seen_runs(job) -> dict:
+    try:
+        with open(os.path.join(job_dir(job["id"]), "seen.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def seen(job) -> dict:
+    """Which of the to-do list's "read" and "download" steps are done for the current version of the files.
+    "report_before": the report of this or an earlier version was read."""
+    runs = _seen_runs(job)
+    return {**{k: runs.get(k) == job["run_no"] for k in ("report", "download")}, "report_before": bool(runs.get("report"))}
+
+
+def mark_seen(job, step: str) -> None:
+    runs = _seen_runs(job)
+    if runs.get(step) == job["run_no"]:
+        return
+    p = os.path.join(job_dir(job["id"]), "seen.json")
+    with open(p + ".tmp", "w") as f:
+        json.dump({**runs, step: job["run_no"]}, f)
+    os.replace(p + ".tmp", p)
 
 
 def save_review(job_id, review: dict):
@@ -185,6 +222,10 @@ def inputs_hash(review: dict) -> str:
         content["math_keep_text"] = sorted(review["math_keep_text"])
     if review.get("math_layout_ok"):
         content["math_layout_ok"] = sorted(review["math_layout_ok"])
+    # approving text as it stands changes nothing in the files; only an approved wording that differs does
+    changed_text = {k: v["text"] for k, v in (review.get("text_review") or {}).items() if v.get("approved") and v.get("changes")}
+    if changed_text:
+        content["text_review"] = dict(sorted(changed_text.items()))
     if review.get("field_labels"):
         content["field_labels"] = dict(sorted(review["field_labels"].items()))
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
@@ -213,8 +254,12 @@ def write_sidecars(job_id, review: dict, rdir: str):
         # numbers in scanned tables, checked against the page one cell at a time
         fixes["__table_cells__"] = dict(review["table_fixes"])
     if review.get("field_labels"):
-        # names the reviewer gave a form's fill-in boxes (Check Form Boxes)
+        # names the reviewer gave a form's fill-in boxes (Review Form Boxes)
         fixes["__field_labels__"] = dict(review["field_labels"])
+    if any(v.get("approved") for v in (review.get("text_review") or {}).values()):
+        # approved text of the places where the accessible version differs (pdfa11y/text_review.py)
+        fixes["__text_review__"] = {k: {"text": v["text"], "approved": True}
+                                    for k, v in review["text_review"].items() if v.get("approved")}
     fixes_path = None
     if fixes:
         fixes_path = os.path.join(rdir, "fixes.json")
@@ -254,6 +299,28 @@ def write_math_sidecar(job_id, job, review: dict, rdir: str):
     return p
 
 
+def text_items(result, review) -> list:
+    """The places where the accessible version's text differs from the original, for the review step (none for older
+    results): each with what the person has written and approved. Formulas the tool left as printed are approved in
+    Review Formulas, so they aren't asked about twice."""
+    answers = (review or {}).get("text_review") or {}
+    out = []
+    for it in ((result or {}).get("content_check") or {}).get("review_items") or []:
+        if it.get("formulas_page"):
+            continue
+        a = answers.get(it["id"]) or {}
+        out.append({**it, "text": a.get("text", it["text"]), "approved": bool(a.get("approved"))})
+    return out
+
+
+def text_matches(result, review, formulas_left: int) -> bool:
+    """Whether the accessible version's text is the original's, or a person approved each place where it differs."""
+    cc = (result or {}).get("content_check") or {}
+    places = cc.get("review_items") or []
+    return bool(cc.get("identical")) or bool(places) and all(it["approved"] for it in text_items(result, review)) \
+        and not (formulas_left and any(it.get("formulas_page") for it in places))
+
+
 def review_status(job, result, review) -> dict:
     """What still needs a person before the files can be called final."""
     alts = review.get("alts", {})
@@ -261,19 +328,18 @@ def review_status(job, result, review) -> dict:
     missing = [k for k, v in alts.items() if not v.get("decorative") and not (v.get("alt") or "").strip()]
     scanned = bool(result and result.get("kind") == "scanned")
     ocr_pending = scanned and not review.get("ocr_reviewed")
-    content_ok = bool(result and result.get("content_check", {}).get("identical")
+    texts = text_items(result, review)
+    text_left = sum(not it["approved"] for it in texts)
+    math = formulas_status(load_math(job), review)
+    text_ok = text_matches(result, review, math["left"])
+    content_ok = bool(text_ok
                       and result.get("pdf_text_check", {}).get("identical")
                       and (result.get("image_check") or {"ok": True}).get("ok"))     # older results have no image check
     # every change is on the itemized list of allowed accessibility changes (pdfa11y/allowed_changes.py);
-    # a change outside the list can't be confirmed away: the files stay drafts
-    allowed_ok = bool(result) and (result.get("allowed_changes_check") or {"ok": True}).get("ok") \
-        and (result.get("attribution_check") or {"ok": True}).get("ok")     # title, author, copyright kept
-    # The text must match the original. If the check found differences, the files stay drafts until a person
-    # has compared each one with the original and confirmed it on the report page (for this run only).
-    diffs_confirmed = bool(result) and allowed_ok and not content_ok \
-        and review.get("differences_confirmed_run") == job["run_no"]
-    content_pending = bool(result) and (not allowed_ok or (not content_ok and not diffs_confirmed))
-    content_ok = content_ok and allowed_ok
+    # a change outside the list keeps the files locked. A text or image difference doesn't: the report lists it
+    # and neither does a lost title or author in the file's properties. A lost copyright notice does
+    allowed_ok = bool(result) and not lock_reason(result)
+    content_ok = content_ok and allowed_ok and (result.get("attribution_check") or {"ok": True}).get("ok")
     axe = (result or {}).get("axe") or {}
     axe_ok = isinstance(axe, dict) and "violations" in axe and not axe["violations"]
     # tag checks on the PDF that LMS checkers such as YuJa Panorama run (older results lack these keys)
@@ -282,32 +348,62 @@ def review_status(job, result, review) -> dict:
         and not ps.get("mcid_order_pages") and not ps.get("nested_link_pages")
     axe_ok = axe_ok and pdf_ok
     fields_left = len(fields_pending(result, review))
+    # a change that isn't in the built files yet (the page it was made on, or Review Formulas, rebuilds them)
+    unbuilt = bool(result) and inputs_hash(review) != job["inputs_hash"]
+    s = seen(job)
+    # read once: the report informs, and the other steps are where things get fixed, so a rebuild asks for no second look
+    report_read = s["report_before"]
+    review_done = not pending and not missing and not ocr_pending and not text_left and allowed_ok
     return {"pdf_ok": pdf_ok, "fields_pending": fields_left, "alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
             "scanned": scanned, "ocr_pending": ocr_pending, "content_ok": content_ok, "axe_ok": axe_ok,
-            "content_pending": content_pending, "diffs_confirmed": diffs_confirmed, "allowed_ok": allowed_ok,
-            "review_done": not pending and not missing and not ocr_pending and not content_pending,
-            "complete": not pending and not missing and not ocr_pending and not content_pending and not fields_left}
+            "allowed_ok": allowed_ok,
+            "formulas_total": math["total"], "formulas_left": math["left"], "formulas_flagged": math["flagged"], "unbuilt": unbuilt,
+            "text_total": len(texts), "text_pending": text_left, "text_ok": text_ok,
+            "report_read": report_read, "review_done": review_done,
+            "complete": review_done and not fields_left and not math["left"] and not unbuilt and report_read}
+
+
+def settled_status(status: dict) -> str:
+    """The document's status once its files are built: finished, waiting for a review, or locked because of a problem
+    in the tool that no review can settle."""
+    return "ready" if status["complete"] else "review" if status["allowed_ok"] else "locked"
+
+
+def formulas_status(math: dict, review: dict) -> dict:
+    """How many formulas the document has, and how many a person still has to approve: those whose style or layout
+    couldn't be compared with the page, and those left as printed. The rest match the page character for character.
+    A formula used several times counts once. A choice waiting for a rebuild doesn't count: the rebuild settles it."""
+    formulas, unmatched = math.get("formulas") or [], math.get("unmatched") or []
+    checked, keep = set(review.get("math_checked") or []), set(review.get("math_keep_text") or [])
+    text_ok, layout_ok = set(review.get("math_text_ok") or []), set(review.get("math_layout_ok") or [])
+    edits = review.get("math_edits") or {}
+    left = {(f.get("latex"), f.get("orig_text")) for f in formulas
+            if f.get("check") and f["id"] not in checked and f["id"] not in keep}
+    n = sum(1 for u in unmatched if not u.get("kept") and u["id"] not in text_ok and u["id"] not in layout_ok
+            and edits.get(u["id"], u.get("read_latex", u.get("latex"))) == u.get("latex"))
+    return {"total": len(formulas) + len(unmatched), "left": len(left) + n,
+            "flagged": bool(unmatched) or any(f.get("check") for f in formulas)}
 
 
 def fields_pending(result, review) -> list:
     """A fillable form's boxes whose spoken name is doubtful (no printed words found, only the form program's own
-    name, a bare line number, or the same name as another box) and that the reviewer hasn't named or approved yet.
+    name, a bare line number, or the same name as another box) and that the reviewer hasn't approved yet (typing a new
+    name approves it).
     These must be settled before the files are final; other boxes are optional to look at."""
-    named = review.get("field_labels") or {}
     checked = set(review.get("fields_checked") or [])
     boxes = ((result or {}).get("form_fields") or {}).get("boxes") or []
-    return [b for b in boxes if b.get("flag") and b["key"] not in checked and not (named.get(b["key"]) or "").strip()]
+    return [b for b in boxes if b.get("flag") and b["key"] not in checked]
 
 
 def outputs(job) -> dict:
-    """Downloadable files of the latest run: label -> path."""
+    """Downloadable files of the latest run: label -> path (the report is made from the result when it's asked for)."""
     if not job["run_no"]:
         return {}
     d = run_dir(job["id"], job["run_no"])
     n = job["short_name"]
     out = {}
     for label, fn in (("html", f"{n}_accessible.html"), ("pdf", f"{n}_accessible.pdf"),
-                      ("report", "content_check_report.html")):
+                      ("report", f"{n}_result.json")):
         p = os.path.join(d, fn)
         if os.path.exists(p):
             out[label] = p

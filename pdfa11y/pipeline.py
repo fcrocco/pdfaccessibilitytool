@@ -140,6 +140,23 @@ def _dictionary(lang: str):
     return _DICTS[lang]
 
 
+def proof_pictures(suspects, doc) -> dict:
+    """What the scan prints where the reviewer has something to proofread, so nobody has to open the original:
+    {"word:<as read>" | "fix:<as read>" | "table:<cell key>": PNG}. Adds each suspect word's page to its entry."""
+    from . import extract_scan
+    fixed = list(dict.fromkeys([c["before"] for c in doc.corrections or []
+                                if c.get("category") == "OCR correction (look-alike characters)" and c.get("before")]
+                               + sorted(extract_scan.KEEP_AS_READ)))
+    wanted = [(s["word"], s["context"]) for s in suspects] + [(max(w.split() or [""], key=len), "") for w in fixed]
+    found = extract_scan.word_pictures(wanted)
+    out = {f"table:{k}": png for k, png in extract_scan.TABLE_PNG.items()}
+    for s, hit in zip(suspects, found):
+        if hit:
+            s["page"], out["word:" + s["word"]] = hit
+    out.update({"fix:" + w: hit[1] for w, hit in zip(fixed, found[len(suspects):]) if hit})
+    return out
+
+
 def suspect_words(doc, limit: int = 200):
     """Words OCR produced that are not in the dictionary: a proofreading list for the reviewer. A passage in
     another language (a French letter quoted in an English article) is checked against that language's
@@ -638,7 +655,7 @@ def read_scan_math(doc, outdir, name, prev, adding=False) -> dict | None:
     """Scanned pages: the formulas the layout model found (each a paragraph of its own, extract_scan) are read
     from their pictures by the free formula model, and placed as math with the OCR'd text kept as the original.
     There are no printed characters to prove a reading against, so each one is marked for a person to look at
-    on Check Formulas ("scanned"), and plainly wrong readings stay as text (scan_reading_ok). A rebuild reuses the
+    on Review Formulas ("scanned"), and plainly wrong readings stay as text (scan_reading_ok). A rebuild reuses the
     saved readings, with the reviewer's edits and "leave as text" choices.
     adding=True (a file of typed and scanned pages): the typed pages' formulas are already placed; these are added
     to them, and the reading is returned under "_info" for read_mixed_math to save with the typed one."""
@@ -738,7 +755,7 @@ def read_scan_math(doc, outdir, name, prev, adding=False) -> dict | None:
     if blocks:
         doc.notes.append(f"Read {counts['used']} of {len(blocks)} formulas on the scanned pages as math, from their "
                          "pictures. A scan has no printed characters to compare them with, so each is listed on "
-                         "Check Formulas for a person to look at; the rest stay as the scanned text.")
+                         "Review Formulas for a person to look at; the rest stay as the scanned text.")
     out = {"counts": counts if blocks else None, "error": info.get("error"),
            "reading": {"this_run": bool(todo)}, "models": info["log"][-1:], "arxiv": {"id": None, "log": []}}
     if adding:
@@ -873,7 +890,7 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_
                 doc.notes.append(f"{off} formula{'' if off == 1 else 's'} matched the printed characters, but "
                                  "the parts sit somewhere else on the page than the reading says (a raised or "
                                  "lowered part, a fraction, an accent, or a bar). They stay as printed and are "
-                                 "listed first on Check Formulas.")
+                                 "listed first on Review Formulas.")
             if dsp["used"]:
                 doc.notes.append(f"Read {dsp['used']} numbered display equations as math. {dsp['not_matched']} didn’t "
                                  "match the printed characters exactly and stay as a picture with spoken text.")
@@ -943,8 +960,9 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     math_started = start_math_reading(math_src, outdir, math_json, math_scanned)
 
     fixes = json.load(open(fixes_json)) if fixes_json else {}
-    # names the reviewer gave a form's fill-in boxes (Check Form Boxes page), by box
+    # names the reviewer gave a form's fill-in boxes (Review Form Boxes page), by box
     field_labels = fixes.pop("__field_labels__", {}) if isinstance(fixes, dict) else {}
+    text_answers = fixes.pop("__text_review__", {}) if isinstance(fixes, dict) else {}      # text_review.apply
     scan_raw_lines = None
     if split:
         from . import extract_digital, extract_scan
@@ -957,7 +975,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         scan_raw_lines = list(sdoc.raw_lines)
         extract_digital.ICON_STORE.clear()
         extract_digital.FIELD_LABELS = dict(field_labels) if isinstance(field_labels, dict) else {}
-        tdoc = extract_digital.build_document(typed_copy, os.path.basename(src))
+        tdoc = extract_digital.build_document(typed_copy, os.path.basename(src), outdir)
         icons = dict(extract_digital.ICON_STORE)
         doc = mixed.merge(sdoc, tdoc, typed_pages, scan_pages)
         scanned = True                     # it has scanned pages: proofreading, and the scan rules of the checks
@@ -971,7 +989,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         from . import extract_digital
         extract_digital.ICON_STORE.clear()
         extract_digital.FIELD_LABELS = dict(field_labels) if isinstance(field_labels, dict) else {}
-        doc = extract_digital.build_document(src, os.path.basename(src))
+        doc = extract_digital.build_document(src, os.path.basename(src), outdir)
         icons = dict(extract_digital.ICON_STORE)
     if ours:
         carried.drop_added(doc)          # its contents list and table names: added again, not read twice
@@ -982,6 +1000,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     if applied_fixes:
         doc.notes.append(f"Applied {applied_fixes} proofreading corrections from the reviewer’s fixes file.")
     suspects = suspect_words(doc) if scanned else []
+    printed = proof_pictures(suspects, doc) if scanned else {}
 
     # ---- attribution: author/subject/keywords from the source, and copyright notices kept in the text
     if own is not None:
@@ -1010,7 +1029,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     notices = keep_attribution(doc, orig_lines)
     lap("independent reading for the checks")
     # optional cover page "About this accessible copy" (fair use notice), only when asked for
-    doc.notice = allowed_changes.fair_use_notice(scanned) if notice else None
+    doc.notice = allowed_changes.fair_use_notice() if notice else None
     if ours:
         doc.notes.append("This file is this tool’s own accessible copy of an earlier upload, whose original is no "
                          "longer here. Its cover page was left out"
@@ -1102,6 +1121,10 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
 
     # ---- render
     html_str = render.render_html(doc, alts, icons)
+    # the tool fixes what it finds wrong before a person sees it: a lost notice, title, or author is put back
+    html_str, restored = allowed_changes.restore_attribution(html_str, doc, notices)
+    if restored:
+        doc.notes.append(f"Put back from the original: {', '.join(dict.fromkeys(restored))}.")
     from . import language
     lang_note = f"Marked the document’s language as {language.NAMES.get(doc.lang, doc.lang)}"
     parts = getattr(doc, "lang_parts", {}) or {}
@@ -1113,17 +1136,57 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     lap("build the web page")
     html_path = os.path.join(outdir, f"{name}_accessible.html")
     pdf_path = os.path.join(outdir, f"{name}_accessible.pdf")
-    with open(html_path, "w") as f:
-        f.write(html_str)
-    # ---- content fidelity: the copy must say what the original says (see verify.content_check)
-    content = verify.content_check(orig_lines, html_str, doc.dispositions, doc.corrections)
-    lap("content check")
-
-    # ---- final check: every change is on the itemized list of allowed accessibility changes
-    allowed = allowed_changes.check(html_str, doc.dispositions, doc.corrections, scanned, content, notice=doc.notice)
-
     has_math = any(b.kind == "equation" for b in doc.blocks) or bool(getattr(doc, "math", None))
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
+    if has_math and restored:
+        pdf_html, _ = allowed_changes.restore_attribution(pdf_html, doc, notices)
+    # ---- content fidelity: the copy must say what the original says (see verify.content_check), and every change is
+    # on the itemized list of allowed accessibility changes. What isn't, the tool puts right itself; what it can't
+    # goes to a person, one place at a time (text_review)
+    from . import text_review
+    explained = [d for d in doc.dispositions if d.get("category") in allowed_changes.LAYOUT_DISPOSITIONS]
+    corrected = [c for c in doc.corrections if scanned and c.get("category") in allowed_changes.SCAN_CORRECTIONS]
+
+    def compare():
+        return verify.content_check(orig_lines, html_str, explained, corrected)
+
+    def judge():
+        return allowed_changes.check(html_str, explained, corrected, scanned, content, notice=doc.notice)
+    content = compare()
+    html_str, put_back = text_review.put_back(html_str, content)
+    if put_back:
+        if has_math:
+            pdf_html, _ = text_review.put_back(pdf_html, content)
+        doc.notes.append(f"Put back from the original: {', '.join(put_back)}.")
+        content = compare()
+    lap("content check")
+    allowed = judge()
+    if not allowed["ok"]:
+        undone = [v["text"] for v in allowed["violations"] if "mark" in v]
+        html_str = allowed_changes.undo(html_str, allowed["violations"])
+        if has_math:
+            pdf_html = allowed_changes.undo(pdf_html, allowed_changes.check(
+                pdf_html, explained, corrected, scanned, None, notice=doc.notice)["violations"])
+        if undone:
+            doc.notes.append("Took back changes that aren’t allowed: " + "; ".join(undone) + ".")
+            content = compare()
+            allowed = judge()
+    # what is left for a person, with a picture of each place; approved answers go into both files
+    to_review = text_review.items(html_str, content)
+    printed.update(text_review.pictures(src, to_review))
+    html_str, edited = text_review.apply(html_str, to_review, text_answers)
+    if has_math:
+        pdf_html, _ = text_review.apply(pdf_html, to_review, text_answers)
+    else:
+        pdf_html = html_str
+    for d in content["differences"]:
+        d.pop("spot", None)
+    for it in to_review:
+        it.pop("lines", None)
+        it["formulas_page"] = it["formula"] and any(u.get("page") == it["page"] for u in (math_info or {}).get("unmatched") or [])
+    content["review_items"], content["edited"] = to_review, edited
+    with open(html_path, "w") as f:
+        f.write(html_str)
     lap("allowed-changes check")
     from .scan_cache import fingerprint
     render.render_pdf(pdf_html, pdf_path, doc.title, fingerprint(upload),
@@ -1131,7 +1194,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     lap("build the PDF")
     pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
     lap("PDF text check")
-    attribution = allowed_changes.attribution_check(src, doc, html_str, pdf_path, notices)
+    attribution = allowed_changes.attribution_check(src, doc, html_str, pdf_path, notices, pdf_text["identical"])
     # every picture on the original's pages is in both copies, unchanged (or an allowed page-layout difference)
     images_kept = verify.image_check(src, html_str, pdf_path, set(scan_pages) if split else scanned,
                                      getattr(doc, "composite_figures", ()))
@@ -1168,6 +1231,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "low_conf_count": len(getattr(doc, "low_conf_words", [])),
         "outputs": {"html": html_path, "pdf": pdf_path},
         "lms": verify.lms_checks(html_str),
+        "html_counts": verify.html_counts(html_str),
         "seconds": round(time.time() - t0, 1),
         "step_seconds": steps,
         "ai": {"allowed": ai, "provider": provider.name, "requests": len(ai_log)},
@@ -1185,7 +1249,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     imgdir = os.path.join(outdir, "images")
     os.makedirs(imgdir, exist_ok=True)
     manifest = {}
-    for key, png in images.items():
+    for key, png in {**images, **printed}.items():
         if not png:
             continue
         fn = hashlib.sha1(key.encode()).hexdigest()[:16] + ".png"

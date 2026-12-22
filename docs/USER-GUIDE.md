@@ -13,7 +13,7 @@ On your own computer there is no sign-in.
 
 ## 1. Upload
 
-Go to **Upload**, drag the PDF into the large dashed box (or click **Choose a file**), and optionally pick one of your **folders** from the menu, or choose **New folder…** and type a name (a course, department, project, or anything else), so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; you can change a document's folder on its page.
+Go to **Upload**, drag the PDF into the large dashed box (or click **Choose a file**), and optionally pick one of your **folders** from the menu, or choose **New folder…** and type a name (a department, project, or anything else), so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; you can change a document's folder on its page.
 
 **AI-drafted alt text**: turn on the switch to have AI write a first draft of each image's alt text. The switch
 is greyed out until an AI service is set up on the **AI settings** page (choose an online AI service and enter its API address, model, and key, or
@@ -24,60 +24,73 @@ license allows AI tools. With it off, nothing leaves the server and you write th
 A born-digital document takes about a minute. A scanned reading takes a few minutes. The document's page updates
 by itself when it's done; you can leave and come back.
 
-## 2. Review
+## 2. Review the accessibility report
 
-Open the review step from the document's page. It is called **Review alt text**, or **Proofread the scanned text** for a scan with no images.
+**Document Integrity Check** shows whether the accessible document keeps the original's text, images, title, author,
+and copyright notices (only allowed accessibility changes, such as alt text and table captions, may differ).
+**Accessibility Problems Found and Fixed** lists the problems in the original, and **Accessibility Test Results** shows
+whether the accessible document passed each test. A line beside each test that says "Not passed" says where to fix it,
+or that it comes from the original or from the tool. If the problem is in the tool, **Report This Problem** opens an
+email to the administrator, who can open that document until the problem is fixed. Opening the report completes the step.
 
+## 3. Review
+
+Open the review step from the document's page. It is named for what the
+document needs: **Review Text**, **Review Alt Text**, **Review Scanned Text**, or a combination.
+
+- **Check the Text** appears only when the tool isn't sure that a place matches the original. Each place has a picture of
+  the original and a box with the accessible version, already mended where the original shows how. Change it if needed,
+  then choose **Approve**, or **Approve All Text** for every place at once.
 - **Images.** For each image, check the alt text against the image and the text around it. Alt text should say
   what the image *means here*, in 120 characters or fewer ("Bar chart: enrollment doubled from 2020 to 2024",
   not "chart"). Put the detail of a chart or diagram in **Longer description**. Tick **Decorative** for images
-  that add nothing (a repeated logo, an ornament). Then tick **Approved**.
+  that add nothing (a repeated logo, an ornament). Then choose **Approve** (**Undo** takes it back).
 - **Equations** show a spoken form (what a screen reader says) and the LaTeX (which becomes MathML).
-- **Scans: proofread the scanned text.** A scan's words were read from page images by text recognition (OCR), which can misread them, so a person confirms the text. The list shows words that aren't in the dictionary. Compare each with the page.
+- **Scans: proofread the scanned text.** A scan's words were read from page images by text recognition (OCR), which can misread them, so a person confirms the text. The list shows words that aren't in the dictionary. Each has a picture of the printed word beside it.
   If it's a misread, type what is printed. Use **Other corrections** for misreads that happen to be real words.
-  Only restore what's printed: don't fix the author's spelling or reword anything. Then tick
-  **I have proofread the OCR text**.
+  Only restore what's printed: don't fix the author's spelling or reword anything. Then choose
+  **Approve Scanned Text**, which also covers the table numbers and the tool's own corrections.
 
-**Save review.** If you changed any text, the document is rebuilt with your changes (about a minute). You can
-save partway through and come back.
+**Approve All Images** approves every image that has alt text; the ones without it are left for you.
+
+Every button saves the whole page, so you can stop partway through and come back. When the last item is approved,
+the document is rebuilt with any changes you made (about a minute).
+
+### Form boxes (when the PDF is a fillable form)
+
+**Review Form Boxes** lists first the boxes whose spoken name the tool isn't sure of. Type a better name, or choose
+**Approve** if the name is right. **Approve All Names** skips boxes that need a better name from you.
 
 ### Formulas (when math reading is on)
 
 If your administrator has turned on math reading (from the article's own LaTeX on arXiv, the Marker model on the
 server, or both) and you turn on the document's AI switch, formulas inside
 sentences become real math, so screen readers
-say "X sub t" instead of "X t". The document page then shows **Check formulas**. Checking is optional: a formula is
+say "X sub t" instead of "X t". The document page then shows **Review Formulas**. A formula is
 used only when it matches the printed characters exactly, and the rest stay as they were. The page lists first the
 formulas that didn't match and stay as printed (if you know LaTeX, **Edit** lets you correct one). Next come the
 formulas whose letter style (script, double-struck, bold, or fraktur) or accents and fractions can't be compared
-with the page. For each of those, choose **Approve** or **Leave as Text** (no typing needed). Leaving one as
-text gives readers the printed characters, just as before. If you know LaTeX, **Edit** opens the formula's LaTeX
-so you can correct it. Your choices are saved as you go; choose **Rebuild the Document** when you are done to put
-them in the files.
-
-## 3. Check report
-
-Shows whether the remediated text is identical to the original (it must be, apart from allowed accessibility
-changes such as alt text, table captions, and descriptive link names), the automated WCAG results, and what
-still needs a person. Use **Preview** to skim the HTML and check that headings and reading order make sense.
+with the page. Choose **Approve** on each (no typing needed), or **Approve All Formulas** after the list. **Leave as Text** on one of these
+gives readers the printed characters, just as before. Formulas that match the page need no approval. If you know LaTeX, **Edit** opens the formula's LaTeX
+so you can correct it. The document is rebuilt with your choices when the last formula is
+approved, or when you choose **Rebuild the Document**.
 
 ## 4. Download
 
-- **Accessible HTML page**: one file. Upload to Moodle as a File, or paste into a Page.
+- **Accessible HTML page**: one file. Upload it to your LMS as a file, or paste it into a page.
 - **Tagged PDF**: same content as the HTML, as a single-column PDF/UA file.
 
-Under **Reports** (for your records, not for students), each as one HTML file that opens in any browser:
+Under **Reports** (for your records), each as one HTML file that opens in any browser:
 
-- **Content check report**: a snapshot of the latest version, comparing its text word for word with the
+- **Accessibility report**: a snapshot of the latest version, comparing its text word for word with the
   original PDF. Keep it as evidence that the text is unchanged.
 - **Change log**: the dated history of everything that happened to the document (upload, each run of the
-  tool, AI drafts, every edit and approval in the review, and who made it). The server deletes its copy with
+  tool with its accessibility changes and the rule behind each, AI drafts, every edit and approval in the review, and who made it). The server deletes its copy with
   the document's files, so download it if you want to keep it.
 - **AI use log**: every request the document sent to an AI model, with the exact text sent with each image.
 
-Until every image is approved (and, for scans, the OCR is confirmed), downloads are marked as drafts.
-
-After uploading to Moodle, let Panorama re-check the file as a second opinion.
+The two accessible files are locked until every step on the document's page is done, including opening the
+accessibility report. Until then, the preview says "Draft: Not Yet Reviewed." The reports are always open.
 
 Share the tagged PDF just as you downloaded it. Print or Save as PDF makes a new file without the tags, form
 boxes, picture descriptions, and formula readings. If such a printed copy is uploaded, the tool says so and
@@ -88,4 +101,4 @@ documents takes you back to that document.
 
 - The output is reflowed into one column. Content and order are kept; the original page design isn't.
 - Documents and their files are deleted automatically after 30 days (or whatever your server is set to).
-- Post remediated copies only to the course's enrolled students, and keep the original copyright notice.
+- Share accessible documents only with the people they were made for, and keep the original copyright notice.

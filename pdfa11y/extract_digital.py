@@ -764,10 +764,11 @@ def _sideways_pages(doc) -> dict:
     return out
 
 
-def _upright_copy(path: str):
+def _upright_copy(path: str, workdir: str | None = None):
     """A copy of the PDF in which sideways pages are turned upright (as a reader turns the page), so their text
     and tables are read like any other page. Returns (path to read, {page: rotation}) — the original path when no
-    page is sideways. The copy is only read from; the original stays the reference for every check."""
+    page is sideways. The copy is only read from; the original stays the reference for every check. It is written to
+    workdir (the run's own folder, deleted with the document), and build_document removes it after reading."""
     import tempfile
     src = pymupdf.open(path)
     turn = _sideways_pages(src)
@@ -786,7 +787,7 @@ def _upright_copy(path: str):
         out.set_toc(src.get_toc())
     except Exception:                                # noqa: BLE001 - an odd outline: headings are found anyway
         pass
-    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix="upright-")
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix="upright-", dir=workdir)
     os.close(fd)
     out.save(tmp)
     out.close()
@@ -794,9 +795,19 @@ def _upright_copy(path: str):
     return tmp, turn
 
 
-def build_document(path: str, source_name: str) -> Document:
-    orig_path = path
-    path, turned = _upright_copy(path)
+def build_document(path: str, source_name: str, workdir: str | None = None) -> Document:
+    read, turned = _upright_copy(path, workdir)
+    try:
+        return _build_document(read, source_name, path, turned)
+    finally:
+        if read != path:
+            try:
+                os.remove(read)                          # a copy of the whole PDF: never left behind
+            except OSError:
+                pass
+
+
+def _build_document(path: str, source_name: str, orig_path: str, turned: dict) -> Document:
     doc = pymupdf.open(path)
     global PLACED_OBJECTS
     # slides and notes that Mac OS X (Quartz) printed from PowerPoint or Word: their formulas are separate
@@ -1432,6 +1443,7 @@ def build_document(path: str, source_name: str) -> Document:
     blocks = _classify_headings(blocks, body, mastheads)
     blocks = _join_across_page_notes(blocks)
     blocks = _join_across_footnotes(blocks)
+    blocks = _join_broken_words(blocks)
     blocks = _group_lists(blocks)
     blocks = _continue_refs(blocks)
     from . import language
@@ -3185,7 +3197,7 @@ def _row_tick_label(page_words, r, label, widgets, lines, body):
     return re.sub(r"[\s:]+$", "", text)
 
 
-# names a reviewer gave form boxes on the Check Form Boxes page: {box key: name} (pipeline sets it for a rebuild)
+# names a reviewer gave form boxes on the Review Form Boxes page: {box key: name} (pipeline sets it for a rebuild)
 FIELD_LABELS: dict = {}
 # the tool's own accessible copy uploaded again (pipeline, carried.py): its boxes are kept as they are, named by
 # the spoken names the copy gave them (a reviewer's names included)
@@ -3193,7 +3205,7 @@ OWN_COPY = False
 
 
 def _flag_form_fields(specs):
-    """Boxes whose spoken name is doubtful, for the review page and the check report ("flag"): no printed words
+    """Boxes whose spoken name is doubtful, for the review page and the accessibility report ("flag"): no printed words
     were found ("none"), the name is only the form program's own ("form"), a bare line number or code ("number"),
     or another box on the same page got the same name ("same"; option buttons of one group share a question, and
     "(continued)" lines are told apart). A name the reviewer gave is never flagged."""
@@ -3350,6 +3362,34 @@ def _join_across_page_notes(blocks):
                         a.text = ta + " " + b.text
                         a.html = (a.html or "").rstrip() + " " + (b.html or "")
                     out = out[:i + 1] + out[i + 1:k] + out[k + 1:]      # the notes now follow the paragraph
+        i += 1
+    return out
+
+
+def _join_broken_words(blocks, reach=15):
+    """A paragraph cut in the middle of a word by a sidebar, map, or margin note read in between ("the court reli-",
+    the sidebar, "gion of the large empire"): the two halves are joined, and what stood between follows them. Only
+    when the halves make a word (in the dictionary, or printed elsewhere in the document) and the second half is
+    the start of a paragraph, so nothing is guessed."""
+    from .audit import _SPELL
+    printed = {w.lower() for b in blocks for w in re.findall(r"[^\W\d_]{4,}(?![\w-])", b.text or "")}
+    out = list(blocks)
+    i = 0
+    while i < len(out):
+        a = out[i]
+        m = re.search(r"([^\W\d_]{2,})-$", (a.text or "").rstrip()) if a.kind == "para" else None
+        for k in range(i + 1, min(i + 1 + reach, len(out))) if m else ():
+            b = out[k]
+            m2 = re.match(r"[a-z]{2,}", b.text or "") if b.kind == "para" and b.page in (a.page, a.page + 1) else None
+            word = (m.group(1) + m2.group(0)).lower() if m2 else ""
+            if not m2 or _keep_hyphen(m.group(1), m2.group(0)) or not (word in _SPELL or word in printed):
+                continue
+            ta, ha, hb = a.text.rstrip(), a.html or html.escape(a.text), b.html or html.escape(b.text)
+            a.text = ta[:-1] + b.text
+            a.html = re.sub(r"-\s*((?:</[a-z]+>)*)\s*$", r"\1", ha.rstrip()) + hb
+            del out[k]
+            i -= 1                                        # (the joined paragraph may break off again)
+            break
         i += 1
     return out
 

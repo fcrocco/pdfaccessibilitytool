@@ -24,7 +24,7 @@ This is every operation a document goes through, in order, with the program that
 12. **Build the web page.** It writes the HTML with headings, landmarks, MathML, tables with headers, and form controls.
 13. **Build the PDF.** WeasyPrint turns the page into a tagged PDF. Then the tool’s own fixes (pikepdf) add table header links, block placement, link text, and form names.
 14. **Check everything.** The checks are: word-for-word content against the original, PDF text against HTML, images, allowed changes, attribution, PDF structure (empty tags, reading order, nested links), axe on the web page, and the LMS checker rules.
-15. **Write the reports.** These are the check report, the change log, and the AI use log.
+15. **Write the reports.** These are the accessibility report, the change log, and the AI use log.
 16. **Review and rebuild.** People can review alt text, formulas, and OCR fixes, and the document is rebuilt with their choices.
 17. **Clean up.** Files, caches, and logs are deleted after 30 days, or when the last copy of the document is deleted.
 

@@ -234,7 +234,7 @@ root, overline, underline, or fraction. A formula with a drawn or stacked part t
 (a root sign with no bar found, a fraction the text stores out of order or with a lost index, limits whose sum
 sign the text left out, signs from an extension font) is held
 back: it stays the page's own styled text, never a formula that leaves the root or the bar out, and is listed on
-the Check Formulas page with the reason. When Granite is set up, the held formulas that stand whole on one text
+the Review Formulas page with the reason. When Granite is set up, the held formulas that stand whole on one text
 line are read from their pictures too, and used only when the reading shows exactly the printed characters and
 says how they are set. An equation set on lines of its own inside a paragraph is sent whole, as one picture, and
 checked like a display equation (the same marks, the same number of times). A picture reading must also agree

@@ -57,7 +57,7 @@ PDFs store them before or after the letter, √ ignored because it's drawn) must
 with no character added or missing, raised and lowered characters in the same places, and no plain word cut. Only
 then the text is replaced by a placeholder; the renderer writes MathML with the original text in
 `data-a11y-original` (HTML), or the original styled text inside a span that `render._tag_inline_formulas` tags as
-`<Formula>` with `/Alt` (PDF). Unmatched formulas stay as styled text and are listed on the Check Formulas page.
+`<Formula>` with `/Alt` (PDF). Unmatched formulas stay as styled text and are listed on the Review Formulas page.
 
 **The layout check** (`pdfa11y/math_layout.py`, with every reading). The character check can't see where a
 character sits: a display equation's layout, a fraction, an accent, a script inside a script. So a formula that
@@ -288,7 +288,7 @@ After every run the pipeline compares, word for word and mark for mark (case inc
 Differences are sorted into the allowed categories above (plus reading-order moves and spacing such as
 `β1` vs `β<sub>1</sub>`). Anything else is reported as an unexplained difference and the check fails. A lost space
 between two words ("Correspondingauthors") also fails. Results go in `content_check` and
-`pdf_text_check` in the result JSON; `pdfa11y.report.build()` writes a readable report.
+`pdf_text_check` in the result JSON; the web app shows them on the accessibility report (`_report_body.html`).
 
 ### The final check: only allowed changes (`allowed_changes.check`)
 
@@ -299,9 +299,24 @@ list may only name the document's own headings, a derived table caption must quo
 link text must have been a raw web address, labels are a fixed set ("Margin note:", "Handwritten note:",
 "(highlighted)"), and text left out or corrected must carry an allowed reason (OCR corrections only for scans).
 Anything else fails (`allowed_changes_check` in the result JSON), so marking
-text can never slip a change past the content check. In the web app such a failure keeps the files as drafts
-and cannot be confirmed away; an ordinary content-check difference can be confirmed by a person on the report
-page, for that run only.
+text can never slip a change past the content check. In the web app such a failure keeps the files
+locked. An ordinary content-check difference doesn't.
+
+**What happens to a difference** (`pdfa11y/text_review.py`), in this order, before anyone sees the document:
+
+1. The tool puts back what it can prove: a form box's printed words that were only its spoken name, and a word whose
+   halves ended up apart. A change that isn't allowed is undone (`allowed_changes.undo`), and text left out or corrected
+   for a reason that isn't on the list isn't explained to the comparison, so it comes up as a difference.
+2. Each place that is left becomes one item of `content_check.review_items`, with a picture of the original lines and the
+   copy's passage, mended with the original's own words where their place is known. `how` is `edit` (a passage), `add`
+   (a paragraph the copy lacks), or `look` (formula pieces of a page, or a lone number: nothing to retype).
+3. A person approves each item in the review (review key `text_review`, sent as the fixes file's `__text_review__`), and
+   approved text is written into the page and the PDF on the rebuild (`content_check.edited`). The report says how many are
+   left and links to them. Formulas that Review Formulas already lists aren't asked about twice.
+
+The comparison itself first settles what isn't a real difference (`verify._same_after_all`): words the copy holds as often
+as the original, page numbers it kept, letter-spaced words, a formula's characters in another order, and single letters
+set apart (map and compass letters), which are counted under "letters set apart".
 
 ### Attribution (`allowed_changes.attribution_check`)
 
@@ -309,7 +324,10 @@ Title, author and copyright notices are never stripped or altered. The source PD
 go into the HTML (`<meta>`) and the PDF's metadata unchanged; a meaningful source title stays the copy's title or
 appears in its text; and a copyright, licence or permission notice that repeats in the page margin
 (`verify.attribution_notices`) is content, not a running footer: one copy stays in the text (added back word for
-word at the end if extraction left it out). Any failure fails the final check (`attribution_check`).
+word at the end if extraction left it out). Before the checks run, `allowed_changes.restore_attribution` puts back,
+word for word, a notice, title, or author the page lost. Any failure left shows as “Not passed” on the report (`attribution_check`). A lost
+copyright notice also locks the files, as does a change outside the allowed list. A lost title or author in the
+file’s properties doesn’t lock them (the owner’s decision, December 22, 2026).
 
 ### Optional fair use cover page
 

@@ -458,6 +458,10 @@ def ocr_document(path: str, workers: int = 4):
                                      Image.open(io.BytesIO(bands[k][0])))
     pages = pages[:len(jobs)]
     ocr_document.bands = len(order)
+    # where each word was read, kept before the lines are cleaned up and joined (word_pictures)
+    ocr_document.read_lines = [{"page": L["page"], "half": L["half"], "W": L["W"], "words": list(L["words"]),
+                                "wx": list(L["wx"]), "y0": L["y0"], "y1": L["y1"], "noise": bool(L.get("noise"))}
+                               for p in pages for L in p if L.get("wx") and len(L["wx"]) == len(L["words"])]
     ocr_document.rotated = rotated
     return pages, spreads, len(doc) - len(SKIP_PAGES & set(range(1, len(doc) + 1)))
 
@@ -800,6 +804,63 @@ def _table_title(lines, at):
     return top
 
 
+TABLE_PNG: dict = {}          # a doubtful table number's key -> a picture of it as printed
+
+
+def _cut(img, box, pad_x, pad_y) -> bytes:
+    """A small picture of what is printed in box, with a little of what stands around it, and the box outlined."""
+    from PIL import ImageDraw
+    x0, y0, x1, y1 = max(0, box[0]), max(0, box[1]), min(img.width, box[2]), min(img.height, box[3])
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return b""                                        # nothing of it is on this picture
+    left, top = max(0, int(x0 - pad_x)), max(0, int(y0 - pad_y))
+    out = img.crop((left, top, min(img.width, int(x1 + pad_x)), min(img.height, int(y1 + pad_y))))
+    out = ImageOps.autocontrast(out.convert("L"), cutoff=1).convert("RGB")
+    f = 44 / max(1, y1 - y0)                              # every picture shows its words at about the same size
+    out = out.resize((max(1, round(out.width * f)), max(1, round(out.height * f))), Image.LANCZOS)
+    ImageDraw.Draw(out).rectangle([round(v * f) for v in (x0 - left - 3 / f, y0 - top - 3 / f, x1 - left + 3 / f, y1 - top + 3 / f)],
+                                  outline=(200, 0, 0), width=2)
+    buf = io.BytesIO()
+    out.quantize(32).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def word_pictures(wanted) -> list:
+    """For each (word, the text around it), (page, picture of the word as printed), or None when the word can't be
+    found where the OCR read it. A word can stand on several lines: the one whose neighbors fit best is shown."""
+    halves, lines = getattr(ocr_document, "halves", {}), getattr(ocr_document, "read_lines", [])
+    squash = lambda t: re.sub(r"[^\w']", "", t.replace("’", "'"))
+    line_words = [[squash(w) for w in L["words"]] for L in lines]
+    where = {}
+    for i, ws in enumerate(line_words):
+        for k, w in enumerate(ws):
+            where.setdefault(w, []).append((i, k))
+        # a word broken at the end of a line ("connex-" / "ion"): shown where it starts
+        if i + 1 < len(lines) and lines[i]["words"][-1][-1:] in ("-", "¬") and lines[i + 1]["page"] == lines[i]["page"]:
+            where.setdefault(ws[-1] + line_words[i + 1][0], []).append((i, len(ws) - 1))
+    out = []
+    for word, context in wanted:
+        key = squash(word)
+        found = where.get(key) or [(i, k) for w, at in where.items() if len(key) > 2 and key in w for i, k in at]
+        near = {squash(t) for t in str(context or "").split()} - {key, ""}
+
+        def fit(at):
+            i, k = at
+            around = {w for j in range(max(0, i - 1), min(len(lines), i + 2)) for w in line_words[j]}
+            return (not lines[i]["noise"], len(near & around))
+        best = max(found, key=fit, default=None)
+        L = lines[best[0]] if best else None
+        img = halves.get((L["page"], L["half"])) if L else None
+        if img is None:
+            out.append(None)
+            continue
+        s = img.width / L["W"]
+        a, b = L["wx"][best[1]]
+        h = (L["y1"] - L["y0"]) * s
+        out.append((L["page"], _cut(img, (a * s, L["y0"] * s, b * s, L["y1"] * s), 5 * h, 0.35 * h)))
+    return out
+
+
 def _second_reading(crop, boxes):
     """A doubtful table cell read a second time on its own: (kind, value, confidence). A dash is told by its
     shape (one short flat stroke); a number is read again as one line of digits."""
@@ -968,6 +1029,10 @@ def _place_table(lines, tb, s, img, other=None, other_scale=1, number=1):
                 if agrees:
                     confirmed[0] += 1
                     continue
+                if cell and cell["ids"]:
+                    bx = [tokens[i]["bbox"] for i in cell["ids"]]
+                    at = (min(b["l"] for b in bx), min(b["t"] for b in bx), max(b["r"] for b in bx), max(b["b"] for b in bx))
+                    TABLE_PNG[f"t{number}-r{ri}-c{col}"] = _cut(crop, at, 3 * (at[3] - at[1]), 0.35 * (at[3] - at[1]))
                 suspects.append({"row": labels[ri], "column": heads.get(col, f"column {col + 1}"), "read_as": fixed.get((ri, col), v),
                                  "changed_to": v if (ri, col) in fixed else "", "page": inside[0]["page"],
                                  "key": f"t{number}-r{ri}-c{col}", "r": ri, "c": col})
@@ -1002,7 +1067,7 @@ def build_document(path: str, source_name: str) -> Document:
     from . import scan_cache
     scan_cache.start(path)                                # the same PDF read before: its OCR is reused
     pages, spreads, npages = ocr_document(path)
-    CORRECTIONS.clear(); DISPOSITIONS.clear()
+    CORRECTIONS.clear(); DISPOSITIONS.clear(); TABLE_PNG.clear()
     nmodel = _place_model_pictures(list(getattr(ocr_document, "halves", {}).keys()), pages)
     FORMULA_PNG.clear()
     if _read_formulas():
@@ -1068,6 +1133,28 @@ def build_document(path: str, source_name: str) -> Document:
     top_keys = [top_key(p) for p in pages]
     first_y = st.median([p[0]["y0"] / p[0]["H"] for p in pages]) if pages else 0
 
+    from .verify import DOWNLOAD_STAMP_RE
+
+    def runs_on(L, p):
+        """A line at the edge of a page or column that is plainly part of the text, not a running head: it breaks off
+        in the middle of a word, starts in the middle of a sentence, is a numbered section heading, or the next line
+        carries it on at the ordinary distance (a caption that starts with its number, "4 The radiation counter on
+        Pioneer III recorded two radi-")."""
+        t = L["text"].strip()
+        if re.match(r"\d{1,2}\.\s+[A-Z][A-Za-z]{2,}.*[A-Za-z]$", t):
+            return True
+        if len(p) < 2 or len(re.findall(r"[A-Za-z]{2,}", t)) < 4 or DOWNLOAD_STAMP_RE.search(t):
+            return False
+        if re.search(r"[a-z]{2,}-$", t) or re.match(r"[a-z]{2,}", t):
+            return True
+        if L is not p[0]:
+            return False
+        nxt = p[1]
+        gap = nxt["y0"] - L["y1"]
+        usual = st.median([b["y0"] - a["y1"] for a, b in zip(p[1:6], p[2:7])]) if len(p) > 3 else 0
+        return bool(re.match(r"[a-z]", nxt["text"].strip()) or re.match(r"\d{1,2}\s+[A-Z]", t)) and 0.8 < nxt["h"] / max(1, L["h"]) < 1.25 \
+            and gap <= max(usual, 0) + 0.35 * L["h"] and abs(nxt["x0"] - L["x0"]) < 4 * L["h"]
+
     def is_running_head(L, p):
         if L is not p[0] and L is not (p[1] if len(p) > 1 else None) and L is not p[-1]:
             return False
@@ -1084,6 +1171,9 @@ def build_document(path: str, source_name: str) -> Document:
         # running heads live in the page margins; a chapter title lower on the page is kept even if it repeats
         if L is p[0] and L["y0"] / L["H"] > first_y + 0.08 and L["y1"] < 0.85 * L["H"]:
             return False
+        key = re.sub(r"[^a-z]", "", L["text"].lower())[:30]
+        if runs_on(L, p) and not any(SequenceMatcher(None, key, k).ratio() > 0.75 for k in repeat_keys):
+            return False
         # misread running heads still resemble the heads on other pages ("A Mopbesrt PROPOSAL" ~ "A MODEST PROPOSAL")
         if L is p[0]:
             k = top_key(p)
@@ -1094,7 +1184,6 @@ def build_document(path: str, source_name: str) -> Document:
         if len(L["text"]) < 60 and (L["y1"] / L["H"] < first_y + 0.06 or L["y0"] > 0.9 * L["H"]) and \
                 re.search(r"(^\s*\d{1,3}\b|\b\d{1,3}\s*$)", L["text"]) and len(p) > 3:
             return True
-        key = re.sub(r"[^a-z]", "", L["text"].lower())[:30]
         if any(SequenceMatcher(None, key, k).ratio() > 0.75 for k in repeat_keys):
             return True
         # one-off running head (e.g. previous chapter's): short first line, separated, small type

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
+{# What people see from an upload until its first result (UI review, 12-22): only what's happening, how they'll know it's
+   ready, and where to go next. The document's own page replaces it when the run ends, or fails. #}
+{% block content %}
+{% set docs_name = 'My Documents' if settings.multi_user else 'All Documents' %}
+<h1>Your Document Is Being Processed</h1>
+<div class="panel processing">
+  <p class="processing-file"><strong>{{ job.original_name }}</strong> <span id="job-status" data-poll="/jobs/{{ job.id }}/status.json" data-status="{{ job.status }}">{{ status_badge(job) }}</span></p>
+  <p><span id="job-detail">{{ detail }}</span> Most documents take a few minutes. Long documents and scans can take longer.</p>
+  <p class="no-js-only"><a href="/jobs/{{ job.id }}">Check again</a></p>
+</div>
+<p id="live-status" class="visually-hidden" aria-live="polite"></p>
+<h2>How You’ll Know It’s Ready</h2>
+<ul>
+  <li><strong>If you stay on this page,</strong> it will change by itself to show what to do next.</li>
+  <li><strong>If you leave,</strong> open {{ docs_name }} later. The status next to your document will change to “Needs review,” or to “Reviewed and ready” if there’s nothing to review.</li>
+</ul>
+<p>You can close this page. Your document will keep processing.</p>
+<p class="button-row"><a class="button" href="/jobs">Go to {{ docs_name }}</a> <a class="button button-plain" href="/">Upload another PDF</a></p>
+{% endblock %}

@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
   original_name TEXT NOT NULL,
   short_name TEXT NOT NULL,
-  status TEXT NOT NULL,          -- queued | running | review | ready | failed
+  status TEXT NOT NULL,          -- queued | running | review | locked | ready | failed
   ai_allowed INTEGER NOT NULL DEFAULT 0,
   submitter TEXT DEFAULT '',
   course TEXT DEFAULT '',        -- shown as "Folder" in the app (kept as course so existing data carries over)
@@ -32,8 +32,9 @@ CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, created_at);
 
 STATUS_LABELS = {
     "queued": "Waiting in line",
-    "running": "Being remediated",
+    "running": "Being processed",
     "review": "Needs review",
+    "locked": "Locked",             # the tool lost a notice or made a change it isn't allowed to (jobs.settled_status)
     "ready": "Reviewed and ready",
     "failed": "Failed",
 }
@@ -56,6 +57,7 @@ def status_label(job):
 def connect():
     con = sqlite3.connect(settings.db_path, timeout=30)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA secure_delete=ON")      # a deleted document's file name is overwritten, not left in unused space
     try:
         yield con
         con.commit()
@@ -175,6 +177,15 @@ def queue_position(job_id):
         if q["id"] == job_id:
             return i + 1
     return None
+
+
+def documents_ahead(job_id) -> int:
+    """How many documents run before a waiting one: those running now, and those ahead of it in line."""
+    with connect() as con:
+        order, _ = _queue_order(con)
+        running = con.execute("SELECT COUNT(*) FROM jobs WHERE status='running'").fetchone()[0]
+    ids = [q["id"] for q in order]
+    return running + (ids.index(job_id) if job_id in ids else 0)
 
 
 def waiting_count(owner_id):

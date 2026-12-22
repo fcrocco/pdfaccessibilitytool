@@ -12,8 +12,12 @@
         fetch(el.getAttribute('data-poll'), { headers: { 'Accept': 'application/json' } })
           .then(function (r) { return r.json(); })
           .then(function (s) {
+            var detail = document.getElementById('job-detail');   // the place in line, on the processing page
+            if (detail && (s.status === 'queued' || s.status === 'running') && detail.textContent !== s.detail) detail.textContent = s.detail;
             if (s.status !== status) {
               status = s.status;
+              var badge = el.querySelector('.badge');
+              if (badge) { badge.textContent = s.label; badge.className = 'badge badge-' + s.status; }
               if (live) live.textContent = 'Status: ' + s.label;
               if (status !== 'queued' && status !== 'running') {
                 clearInterval(timer);

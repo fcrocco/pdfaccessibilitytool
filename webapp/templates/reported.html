@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field %}
+{% block content %}
+<h1>Reported Problem: {{ job.original_name }}</h1>
+<h2>What Went Wrong</h2>
+<ul>{% for w in what %}<li>{{ w }}</li>{% else %}<li>The tool’s own checks found no problem.</li>{% endfor %}</ul>
+<h2>Files</h2>
+{% set at = "/reported/" ~ job.id ~ "/" ~ code ~ "/" %}
+<ul>
+  <li><a href="{{ at }}original">Original PDF</a></li>
+  {% if files.html %}<li><a href="{{ at }}html">Accessible HTML page</a></li>{% endif %}
+  {% if files.pdf %}<li><a href="{{ at }}pdf">Accessible PDF</a></li>{% endif %}
+  {% if files.html %}<li><a href="{{ at }}report">Accessibility Report</a></li>{% endif %}
+</ul>
+{% if job.status == "failed" and job.error %}<details><summary>Technical details</summary><pre>{{ job.error }}</pre></details>{% endif %}
+<h2>When It’s Fixed</h2>
+<p>Marking the problem fixed ends your access to this document.</p>
+<form method="post" action="{{ at }}fixed">{{ csrf_field(csrf) }}<button type="submit" class="button">Mark as Fixed</button></form>
+{% endblock %}

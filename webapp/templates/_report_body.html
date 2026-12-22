@@ -1,0 +1,188 @@
+{# The accessibility report, shared by its page and its downloadable copy (standalone). #}
+{% from "_macros.html" import review_title, locked_panel, tell_admin %}
+{# What to do about a problem, one line for each kind in fixes: "review" or "fields" (the person fixes it on that page;
+   the downloaded copy names the page without a link), "original" (the author's own words, which the tool doesn't
+   change: nobody is sent back to the original to fix it), or "tool" (only the people who run the tool can fix it). #}
+{% macro next_step(fixes, problem="") %}
+{% for fix in fixes %}<p class="next-step">
+{%- if fix == "text" -%}
+Resolve {{ "it" if status.text_pending == 1 else "them" }} in {% if standalone %}{{ review_title(status) }}{% else %}<a href="/jobs/{{ job.id }}/review#text-heading">{{ review_title(status) }}</a>{% endif %}.
+{%- elif fix == "formulas" -%}Resolve this in {% if standalone %}Review Formulas{% else %}<a href="/jobs/{{ job.id }}/formulas">Review Formulas</a>{% endif %}.
+{%- elif fix in ("review", "fields") %}{% set name = review_title(status) if fix == "review" else "Review Form Boxes" -%}
+Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{{ fix }}">{{ name }}</a>{% endif %}.
+{%- elif fix == "original" -%}This comes from the original.
+{%- else -%}This is a problem in the tool. {{ tell_admin("Not passed: " ~ (problem or "a check in the Accessibility Report"), job.id, "" if standalone else request.base_url | string) }}{% endif %}</p>{% endfor %}
+{% endmacro %}
+{% set cc = result.content_check %}{% set pt = result.pdf_text_check %}
+<h2 id="content-check">Document Integrity Check</h2>
+<p>To respect copyright, the tool checks that the accessible document keeps the original’s text, images, title, author, and copyright notices.</p>
+{% set ac = result.allowed_changes_check %}{% set at = result.attribution_check %}
+{% set viol = (ac.violations or []) if ac else [] %}
+{% set lost = result | lost_details %}{% set notices = result | lost_notices %}{% set images = result | lost_images %}
+{% set ic = result.image_check %}
+{# as many as the table of differences lists: one row can hold several words #}
+{# places a person settles in the review steps aren't listed again here; older results have none, and list their differences #}
+{% set placed = cc.review_items is defined and cc.review_items %}
+{% set text_ok = status.text_ok %}
+{% set n_text = (status.text_pending or cc.review_items | length) if placed else cc.differences | length if cc.differences and cc.differences | length < 300 else cc.unexplained_count %}
+{% macro allowed(counts) %}{% for name, n in counts | allowed_differences %}{{ name }}: {{ '{:,}'.format(n) }}{% if not loop.last %}<br>{% endif %}{% else %}None{% endfor %}{% endmacro %}
+{# every comparison reports in the words the accessibility tests use. n: differences that aren't allowed ones; absent:
+   there was nothing to compare; text: a scan's words were compared as the tool read them, so they match the original once a person approves them #}
+{% macro result_of(ok, n, absent=False, text=False, only_text=False) %}{% set count = '{:,}'.format(n) ~ ' difference' ~ ('' if n == 1 else 's') %}
+{%- if ok and text and status.ocr_pending %}Waiting for the scanned text to be approved
+{%- elif ok %}{{ "Not applicable" if absent else "Passed" }}
+{%- else %}<strong>Not passed:</strong> {{ count }}{% if only_text %}.{{ next_step(["text"] if status.text_pending else ["formulas"]) }}{% else %}, listed below{% endif %}{% if not only_text and text and result.kind == "scanned" %}{{ next_step(["review"]) }}{% endif %}{% endif %}{% endmacro %}
+<table class="data">
+  <caption>Content Check Results</caption>
+  <thead><tr><th scope="col">Check</th><th scope="col">Allowed differences</th><th scope="col">Result</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Text in the HTML page matches the original</th><td>{{ allowed(cc.allowed_differences) }}</td><td>{{ result_of(text_ok, n_text, text=True, only_text=placed) }}</td></tr>
+    {# the PDF is compared with the HTML page, so it matches the original only when the HTML page does too, and a
+       difference between the HTML page and the original is in the PDF as well #}
+    <tr><th scope="row">Text in the PDF matches the original</th><td>{{ 'Same as the HTML page' if cc.allowed_differences else 'None' }}</td><td>{{ result_of(text_ok and pt.identical, (0 if text_ok else n_text) + pt.differences | length, text=True, only_text=placed and pt.identical) }}</td></tr>
+    {% if ic %}<tr><th scope="row">Images in the HTML page and PDF match the original</th><td>{{ allowed(ic.allowed) }}</td><td>{{ result_of(ic.ok, ic.missing | length, not (ic.kept or ic.allowed)) }}</td></tr>{% endif %}
+    {% if at %}
+    <tr><th scope="row">Copyright notices match the original</th><td>None</td><td>{{ result_of(not notices, notices | length, not at.notices) }}</td></tr>
+    <tr><th scope="row">Title and author in the file’s properties match the original</th><td>None</td><td>{{ result_of(not lost, lost | length, not (at.title or at.author)) }}</td></tr>{% endif %}
+  </tbody>
+</table>
+{% if standalone %}
+<p>Words and marks compared: {{ '{:,}'.format(cc.original_tokens or 0) }}.</p>
+{% if at and (at.title or at.author or at.notices) %}
+<ul>{% if at.title %}<li>Title: “{{ at.title }}”</li>{% endif %}{% if at.author %}<li>Author: {{ at.author }}</li>{% endif %}{% for n in at.notices or [] %}<li>Notice: “{{ n }}”</li>{% endfor %}</ul>
+{% endif %}
+{% endif %}
+{% if ac and status.content_ok %}<p>The tool made only changes that accessibility or copyright rules call for.</p>{% endif %}
+{% if (cc.unexplained and not placed) or pt.differences or images or notices or lost %}
+{# older results list each word on its own, without its page #}
+{% macro side(words, blank) %}{% if words %}{{ words[0] }} <strong>{{ words[1] }}</strong> {{ words[2] }}{% else %}{{ blank }}{% endif %}{% endmacro %}
+{% macro times(d) %}<strong>{{ d.token }}</strong>{% if d.count > 1 %} ({{ '{:,}'.format(d.count) }} times){% endif %}{% endmacro %}
+<h3 id="text-differences">Differences Between the Original and the Accessible Version</h3>
+<table class="data" aria-labelledby="text-differences">
+  <thead><tr><th scope="col">Where</th><th scope="col">Original</th><th scope="col">Accessible version</th></tr></thead>
+  <tbody>
+  {% if placed %}{% elif cc.differences is defined %}{% for d in cc.differences %}<tr><td>{{ 'Page ' ~ d.page if d.page else 'Not known' }}</td><td>{{ side(d.original, 'Not in the original') }}</td><td>{{ side(d.accessible, 'Missing') }}</td></tr>
+  {% endfor %}{% else %}{% for u in cc.unexplained %}{% set new = u.type == 'not in original' %}<tr><td>Not known</td><td>{{ 'Not in the original' if new else u.context }}</td><td>{{ u.context if new else 'Missing: ' ~ u.token }}</td></tr>
+  {% endfor %}{% endif %}
+  {% for d in pt.differences %}{% set new = d.type == 'only in PDF' %}<tr><td>Not known</td><td>{% if new %}Not in the original{% else %}{{ times(d) }}{% endif %}</td><td>{% if new %}{{ times(d) }}, in the PDF only{% else %}Missing from the PDF{% endif %}</td></tr>
+  {% endfor %}
+  {% for d in images + notices + lost %}<tr><td>{{ d.where }}</td><td>{{ d.original }}</td><td>{{ d.accessible }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% if not status.allowed_ok %}{{ locked_panel(result, job.id, "" if standalone else request.base_url | string, 3) }}{% endif %}
+{% if viol %}
+<h3>Details for the Administrator</h3>
+<ul>{% for v in viol %}<li>{{ v.what | capitalize_first }}: “{{ v.text }}”</li>{% endfor %}</ul>
+{% endif %}
+{# a full-page image with text needs a person to check its alt text: approving the alt text settles it #}
+{% set audit_left = result.after_pdf.issues | rejectattr("check", "equalto", "image-of-text-review") | list %}
+{# missing alt text is the person's to fix while the review still has some to write or approve, or a change not built in #}
+{% set alts_open = status.alts_total and (status.alts_pending or status.alts_missing or status.unbuilt) %}
+{% macro who_fixes(ids, alt_ids, problem) %}{% set alt = ids | select("in", alt_ids) | list | length if alts_open else 0 %}
+{{ next_step((["review"] if alt else []) + (["tool"] if ids | length > alt else []), problem) }}{% endmacro %}
+{% set page_images = result.after_pdf.issues | length > audit_left | length and (status.alts_pending or status.alts_missing) %}
+<h2 id="found-and-fixed">Accessibility Problems Found and Fixed</h2>
+<p>Shows what made the original hard to use with assistive technology, and whether it was fixed.</p>
+  {% set before = result.before.issues %}
+  {% if before %}
+  <table class="data">
+    <caption>Problems in the original PDF ({{ before|length }})</caption>
+    <thead><tr><th scope="col">Problem</th><th scope="col">Criterion</th><th scope="col">Result</th></tr></thead>
+    <tbody>
+    {% set after_checks = audit_left | map(attribute='check') | list %}
+    {% for i in before %}
+      <tr><th scope="row">{{ i.message }}</th><td>{{ 'WCAG ' if i.wcag[:1].isdigit() }}{{ i.wcag }}</td>
+        <td>{{ 'Not fixed' if i.check in after_checks else 'Fixed' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>The audit found no problems in the original PDF.</p>
+  {% endif %}
+
+<h2 id="test-results">Accessibility Test Results</h2>
+<p>Shows whether the accessible document passed each test.</p>
+{% set axe = result.axe or {} %}
+{% set ps = result.pdf_structure or {} %}
+{% set size = result.html_counts %}{# how many tables, links, and so on there were to test; older results don't say #}
+{% macro test(name, source, bad, why='', extra='', fixes=("tool",)) %}
+    <tr><th scope="row">{{ name }}</th><td>{{ source }}</td><td>{% if bad %}<strong>Not passed:</strong> {{ why }}{% else %}Passed{% endif %}{{ extra }}{% if bad %}{{ caller() if caller else next_step(fixes, name) }}{% endif %}</td></tr>{% endmacro %}
+{% macro other(name, source, words) %}
+    <tr><th scope="row">{{ name }}</th><td>{{ source }}</td><td>{{ words }}</td></tr>{% endmacro %}
+{% macro n_of(n, one, many=None) %}{{ '{:,}'.format(n) }} {{ one if n == 1 else (many or one ~ 's') }}{% endmacro %}
+{% macro on_pages(pages) %}page{{ '' if pages|length == 1 else 's' }} {{ pages|join(', ') }}{% endmacro %}
+{# a test of the web page's tables, links, or images: kind says which, so a document with none isn't called passed #}
+{% macro page_test(rule, name, source, kind, one, many=None, fix="tool") %}
+{% set f = (result.lms or []) | selectattr("rule", "equalto", rule) | first %}
+{% if result.lms is not defined %}{{ other(name, source, "Didn’t run") }}
+{% elif f %}{{ test(name, source, True, n_of(f.count, one, many), fixes=[fix]) }}
+{% elif size and not size[kind] %}{{ other(name, source, "Not applicable") }}
+{% else %}{{ test(name, source, False) }}{% endif %}{% endmacro %}
+<table class="data" aria-labelledby="test-results">
+  <thead><tr><th scope="col">Test</th><th scope="col">Criterion</th><th scope="col">Result</th></tr></thead>
+  <tbody>
+    {% if axe.violations is defined %}{% call test("The HTML page follows the accessibility rules", "WCAG 2.1 A and AA", axe.violations, n_of(axe.violations|length, "problem") ~ ", listed below") %}{{ who_fixes(axe.violations | map(attribute="id") | list, ["image-alt", "role-img-alt", "svg-img-alt"], "The HTML page follows the accessibility rules") }}{% endcall %}
+    {% else %}{{ other("The HTML page follows the accessibility rules", "WCAG 2.1 A and AA", "Didn’t run") }}{% endif %}
+    {% if axe.reflow is defined %}{{ test("Text fits a phone screen (320 pixels) without sideways scrolling", "WCAG 1.4.10", axe.reflow.textOverflowing, n_of(axe.reflow.textOverflowing, "block") ~ " of text too wide") }}
+    {% else %}{{ other("Text fits a phone screen (320 pixels) without sideways scrolling", "WCAG 1.4.10", "Didn’t run") }}{% endif %}
+    {% if page_images and not audit_left %}{{ other("A second audit of the PDF finds no problems", "PDF/UA and WCAG 2.1 AA", "Waiting for the alt text to be approved") }}
+    {% else %}{% call test("A second audit of the PDF finds no problems", "PDF/UA and WCAG 2.1 AA", audit_left, audit_left | map(attribute="message") | join(" ")) %}{{ who_fixes(audit_left | map(attribute="check") | list, ["figure-alt"], "A second audit of the PDF finds no problems") }}{% endcall %}{% endif %}
+    {% set missing = (["PDF/UA identifier"] if not ps.pdfua_identifier else []) + (["title"] if not ps.title else []) + (["language"] if not ps.lang else []) %}
+    {{ test("The PDF has a PDF/UA identifier, a title, and a language", "PDF/UA; WCAG 2.4.2 and 3.1.1", missing, "no " ~ missing | join(" or ")) }}
+    {# an image marked decorative needs no alt text and has no figure tag #}
+    {% if not ps.figures %}{{ other("Figures in the PDF have alt text", "WCAG 1.1.1", "Not applicable") }}
+    {% else %}{% set bare = ps.figures - (ps.figures_with_alt or 0) %}{{ test("Figures in the PDF have alt text", "WCAG 1.1.1", bare > 0, n_of(bare, "figure has", "figures have") ~ " no alt text", fixes=["review" if alts_open else "tool"]) }}{% endif %}
+    {% if ps.form_fields and ps.form_fields.count %}{% set pf = ps.form_fields %}
+    {% set why = ([n_of(pf.unnamed, "box has", "boxes have") ~ " no name"] if pf.unnamed else []) + ([n_of(pf.untagged, "box has", "boxes have") ~ " no tag"] if pf.untagged else []) %}
+    {% set fixes = (["fields" if (result.form_fields or {}).boxes else "tool"] if pf.unnamed else []) + (["tool"] if pf.untagged else []) %}
+    {{ test("Fill-in boxes have spoken names, and each has its own tag", "WCAG 1.3.1 and 4.1.2; PDF/UA", why, why | join(", and "), (". " ~ n_of(status.fields_pending, "name") ~ " still to review") if status.fields_pending else "", fixes | unique | list) }}
+    {{ test("The Tab key moves through the fill-in boxes in reading order", "WCAG 2.4.3; PDF/UA", pf.tab_order_pages, "not set on " ~ on_pages(pf.tab_order_pages or [])) }}
+    {% endif %}
+    {% if ps.empty_tags is defined %}
+    {{ test("The PDF has no empty tags", "LMS checker rule", ps.empty_tags, n_of(ps.empty_tags or 0, "empty tag")) }}
+    {{ test("Heading levels in the PDF start at 1, and none are skipped", "LMS checker rule", ps.heading_order_problems, n_of(ps.heading_order_problems or 0, "problem")) }}
+    {% endif %}
+    {% if ps.mcid_order_pages is defined %}{{ test("Page content is numbered in tag order", "LMS checker rule", ps.mcid_order_pages, "out of order on " ~ on_pages(ps.mcid_order_pages)) }}{% endif %}
+    {% if ps.nested_link_pages is defined %}{{ test("Link text sits directly in its link tag", "LMS checker rule", ps.nested_link_pages, "not on " ~ on_pages(ps.nested_link_pages)) }}{% endif %}
+    {% if ps.reading_order_jumps is defined %}
+    {% set jumps = ps.reading_order_jumps|rejectattr('in_table')|map(attribute='page')|unique|list %}
+    {{ test("Reading order follows the page layout", "WCAG 1.3.2", jumps, "it jumps back up the page on " ~ on_pages(jumps)) }}
+    {% endif %}
+    {{ page_test("table-caption", "Every table has a caption", "LMS checker rule", "tables", "table has no caption", "tables have no caption") }}
+    {% if size %}{{ page_test("table-uneven-rows", "Every row of a table has the same number of columns", "PDF/UA", "tables", "uneven table") }}{% endif %}
+    {{ page_test("th-no-scope", "Table headers say whether they label a row or a column", "LMS checker rule; WCAG 1.3.1", "headers", "header doesn’t", "headers don’t") }}
+    {{ page_test("th-too-long", "Table headers are 120 characters or less", "LMS checker rule", "headers", "header is too long", "headers are too long", fix="original") }}
+    {{ page_test("link-empty", "Every link has text", "WCAG 2.4.4 and 4.1.2", "links", "link has no text", "links have no text") }}
+    {{ page_test("link-text-url", "Link text isn’t a raw web address", "WCAG 2.4.4", "links", "link shows its address", "links show their addresses") }}
+    {{ page_test("link-text-vague", "Link text isn’t vague (“click here”, “more”)", "WCAG 2.4.4", "links", "vague link", fix="original") }}
+    {{ page_test("adjacent-same-url", "No two links in a row go to the same address", "LMS checker rule", "links", "repeated link", fix="original") }}
+    {{ page_test("invalid-mailto", "Email links have a valid address", "LMS checker rule", "emails", "link has no valid address", "links have no valid address", fix="original") }}
+    {{ page_test("alt-too-long", "Alt text is 120 characters or less", "LMS checker rule", "images", "image’s alt text is too long", "images have alt text that is too long", fix="review" if status.alts_total else "tool") }}
+  </tbody>
+</table>
+{% if axe.violations %}
+<h3>Accessibility Problems on the HTML Page</h3>
+<ul>{% for v in axe.violations %}<li>{{ v.help }} ({{ v.impact }}, {{ v.nodes }} element{{ '' if v.nodes == 1 else 's' }})</li>{% endfor %}</ul>
+{% endif %}
+{# only when the tool found something in this document #}
+{% set ff = result.form_fields or {} %}{% set nums = (result.table_suspects or []) | length %}
+{% set unread = notes_with("Math reading didn’t finish") %}{% set lost_eqs = notes_with("not found in the copy") %}
+{% set lost = (ff.count or 0) - (ff.kept or 0) %}
+{% if ff.xfa == 'dynamic' or lost or (ff.count or 0) >= 40 or nums or unread or lost_eqs %}
+<div class="panel panel-warn" role="note" aria-labelledby="found-here">
+  <h3 id="found-here">Found in This Document</h3>
+  <ul>
+    {% if ff.xfa == 'dynamic' %}<li>This is a dynamic Adobe form, which the tool can’t convert. The copies hold only its “Please wait” page.</li>
+    {% elif lost %}<li>{{ lost }} of the form’s {{ ff.count }} fill-in box{{ '' if ff.count == 1 else 'es' }} can’t be filled in on the accessible copies, so readers need the original form as well.</li>
+    {% elif ff.count and ff.count >= 40 %}<li>This is a dense form, so its boxes may sit apart from their printed labels. Share the original form as well.</li>{% endif %}
+    {% if unread %}<li>The formula reading didn’t finish, so the formulas stay as printed text.</li>{% endif %}
+    {% for n in lost_eqs %}<li>{{ n }}</li>{% endfor %}
+    {% if nums %}<li>{{ nums }} number{{ '' if nums == 1 else 's' }} in scanned tables may be misread{% if status.ocr_pending %}. {{ 'It is' if nums == 1 else 'They are' }} listed on the {% if standalone %}review page{% else %}<a href="/jobs/{{ job.id }}/review">review page</a>{% endif %}{% else %}. A person approved the scanned text{% endif %}.</li>{% endif %}
+  </ul>
+</div>
+{% endif %}
+
+
+<p>Automated checks may not be 100% accurate. A manual review of the accessible document is always recommended.</p>

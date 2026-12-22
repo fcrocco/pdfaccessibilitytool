@@ -1,24 +1,60 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf_field, review_title %}
+{% from "_macros.html" import csrf_field, review_title, approve_row %}
 {% block content %}
 <h1>{{ review_title(status) | titlecase }}: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
 {% if busy %}
 <div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back to review.</p></div>
 {% else %}
-{% if items %}<p>Check each image’s alt text against the image and the text around it, edit it if needed, and tick <strong>Approved</strong>. Alt text says what the image means in this document, in {{ alt_max }} characters or fewer. Put longer detail, such as a chart’s data, in the description. {% if status.scanned %}Then proofread the scanned text below.{% endif %} Saving rebuilds the document if you changed any text.</p>
-{% elif status.scanned %}<p>This document has no images, so there is no alt text to review. It is a scan, so the one thing left is to proofread its text below. Saving rebuilds the document if you changed any text.</p>{% endif %}
-<p class="summary-line">{% filter capitalize_first %}{% if status.alts_total %}{{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} image{{ '' if status.alts_total == 1 else 's' }} approved{% if status.scanned %}; {% endif %}{% endif %}{% if status.scanned %}{{ 'scanned text proofread' if not status.ocr_pending else 'scanned text not yet proofread' }}{% endif %}{% if not status.alts_total and not status.scanned %}Nothing needs review{% endif %}{% endfilter %}.</p>
+{% if notice %}<div class="notice" role="status"><p>{{ notice }}{% if left %} {{ left.text }} <a href="#{{ left.anchor }}">{{ left.link }}</a>{% endif %}</p></div>{% endif %}
+{% if items and not texts %}<p>Check that each image’s alt text says what the image means here, change it if needed, and choose <strong>Approve</strong>.{% if status.scanned %} Then proofread the scanned text below.{% endif %}</p>
+{% elif status.scanned and not texts %}<p>Proofread the scanned text below.</p>{% endif %}
+<p class="summary-line">{% filter capitalize_first %}{% if status.text_total %}{{ status.text_total - status.text_pending }} of {{ status.text_total }} place{{ '' if status.text_total == 1 else 's' }} in the text approved{% if status.alts_total or status.scanned %}; {% endif %}{% endif %}{% if status.alts_total %}{{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} image{{ '' if status.alts_total == 1 else 's' }} approved{% if status.scanned %}; {% endif %}{% endif %}{% if status.scanned %}{{ 'scanned text proofread' if not status.ocr_pending else 'scanned text not yet proofread' }}{% endif %}{% if not status.alts_total and not status.scanned and not status.text_total %}Nothing needs review{% endif %}{% endfilter %}.</p>
 
 <form method="post" action="/jobs/{{ job.id }}/review" class="stack" novalidate>
   {{ csrf_field(csrf) }}
+  {# pressing Enter in a text box uses the form's first button, so that is Save #}
+  <button type="submit" class="visually-hidden" name="action" value="save" tabindex="-1" aria-hidden="true">Save</button>
+  {% if texts %}
+  <h2 id="text-heading">Check the Text ({{ texts | length }})</h2>
+  <p>The tool isn’t sure that these places match the original. Compare each one with its picture, change it if needed, and choose <strong>Approve</strong>.</p>
+  {% for t in texts %}
+  {% set terr = (errors | selectattr(0, 'equalto', 'text_' ~ t.id) | list) %}
+  {% set pic = pictures.get("text:" ~ t.id) %}
+  <fieldset id="text-{{ t.id }}" class="review-item {% if t.approved %}is-approved{% endif %} {% if terr %}has-error{% endif %}">
+    <legend>{{ 'Formulas on page ' if t.formula else 'Page ' }}{{ t.page }}</legend>
+    <div class="review-grid">
+      <div class="review-image">
+        <p class="context-label">Original</p>
+        {% if pic %}<img src="/jobs/{{ job.id }}/images/{{ pic }}" alt="{% if t.formula %}The formulas on page {{ t.page }} of the original{% else %}The original, which says: {{ (t.original | join(' ')) | trim }}{% endif %}" loading="lazy">
+        {% elif t.original[1] %}<p>{{ t.original[0] }} <strong>{{ t.original[1] }}</strong> {{ t.original[2] }}</p>{% else %}<p>No picture available.</p>{% endif %}
+      </div>
+      <div class="review-fields">
+        {% if t.formula %}<p>Some symbols in these formulas may be out of order in the accessible version.</p>
+        {% elif t.how == 'look' %}<p>“{{ t.original[1] }}” may be missing or out of place in the accessible version.</p>
+        {% else %}
+        {% if terr %}<p class="field-error" id="text_{{ t.id }}-error"><span class="visually-hidden">Error:</span> {{ terr[0][1] }}</p>{% endif %}
+        <label for="text_{{ t.id }}">Accessible version<span class="visually-hidden">, page {{ t.page }}</span></label>
+        {% if t.how == 'add' %}<p class="hint" id="text_{{ t.id }}-hint">This text was missing, so the tool will add it. Empty the box to leave it out.</p>{% endif %}
+        <textarea id="text_{{ t.id }}" name="text_{{ t.id }}" rows="{{ [2, (t.text | length) // 55 + 1] | max }}"{% if terr %} aria-invalid="true" aria-describedby="text_{{ t.id }}-error"{% elif t.how == 'add' %} aria-describedby="text_{{ t.id }}-hint"{% endif %}>{{ t.text }}</textarea>
+        {% endif %}
+        <div class="approve-row">{{ approve_row(t.id, t.approved, ('formulas on page ' if t.formula else 'text on page ') ~ t.page) }}</div>
+      </div>
+    </div>
+  </fieldset>
+  {% endfor %}
+  {% if status.text_pending %}
+  <div class="approve-all"><button type="submit" class="button button-outline" name="action" value="approve_text">Approve All Text</button></div>
+  {% endif %}
+  {% endif %}
   {% if items %}
   <h2 id="images-heading">Images ({{ items|length }})</h2>
+  {% if texts %}<p>Check that each image’s alt text says what the image means here, change it if needed, and choose <strong>Approve</strong>.</p>{% endif %}
   {% for it in items %}
   {% set err = (errors | selectattr(0, 'equalto', 'alt_' ~ it.i) | list) %}
-  <fieldset class="review-item {% if it.approved %}is-approved{% endif %} {% if err %}has-error{% endif %}">
+  <fieldset id="image-{{ it.i }}" class="review-item {% if it.approved %}is-approved{% endif %} {% if err %}has-error{% endif %}">
     <legend>Image {{ it.i + 1 }} of {{ items|length }}{% if it.kind == 'icon' %} (inline icon){% elif it.kind == 'equation' %} (equation){% endif %}
-      <span class="badge badge-src-{{ it.source or 'none' }}">{% if it.approved %}Approved{% elif it.source == 'ai-draft' %}AI draft{% elif it.source == 'remembered' %}Suggested{% elif it.source == 'carried' %}From earlier copy{% elif it.source == 'missing' %}Needs alt text{% else %}Not yet approved{% endif %}</span></legend>
+      {% if not it.approved %}<span class="badge badge-src-{{ it.source or 'none' }}">{% if it.source == 'ai-draft' %}AI draft{% elif it.source == 'remembered' %}Suggested{% elif it.source == 'carried' %}From earlier copy{% elif it.source == 'missing' %}Needs alt text{% else %}Not yet approved{% endif %}</span>{% endif %}</legend>
     <input type="hidden" name="key_{{ it.i }}" value="{{ it.key }}">
     <div class="review-grid">
       <div class="review-image">
@@ -31,18 +67,17 @@
         <label for="alt_{{ it.i }}">Spoken form (how a screen reader says the equation)</label>
         <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="3" {% if err %}aria-invalid="true" aria-describedby="alt_{{ it.i }}-error"{% endif %}>{{ it.alt }}</textarea>
         <label for="latex_{{ it.i }}">Equation in LaTeX (becomes MathML in the HTML)</label>
-        {% if not it.approved and it.source == 'ai-draft' %}<p class="hint">AI wrote this transcription. Students see the original equation image until you check the LaTeX against it and approve it.</p>{% endif %}
+        {% if not it.approved and it.source == 'ai-draft' %}<p class="hint">AI wrote this. Check it against the image. Readers see the image until you approve it.</p>{% endif %}
         <textarea id="latex_{{ it.i }}" name="latex_{{ it.i }}" rows="2" class="mono">{{ it.latex }}</textarea>
         {% else %}
         <label for="alt_{{ it.i }}">Alt text</label>
-        {% if not it.approved and it.source == 'remembered' %}<p class="hint">Suggested from an earlier review: a reviewer wrote this for the same picture in another upload. Check that it fits here, change it if needed, and approve it.</p>{% endif %}
-        {% if not it.approved and it.source == 'carried' %}<p class="hint">Taken from this tool’s earlier accessible copy of the document, which was uploaded again. Check that it fits, change it if needed, and approve it.</p>{% endif %}
-        {% if not it.approved and it.source == 'divider' %}<p class="hint">Marked decorative because it is a thin line or a single color (a divider or border). Untick Decorative if it carries meaning.</p>{% endif %}
-        <p class="hint" id="alt_{{ it.i }}-hint">{{ alt_max }} characters or fewer. Longer text is shortened automatically and the full text moves to the description.</p>
-        <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="2" data-maxlen="{{ alt_max }}" aria-describedby="alt_{{ it.i }}-hint alt_{{ it.i }}-count{% if err %} alt_{{ it.i }}-error{% endif %}" {% if err %}aria-invalid="true"{% endif %}>{{ it.alt }}</textarea>
+        {% if not it.approved and it.source == 'remembered' %}<p class="hint">Suggested from an earlier review of the same picture. Check that it fits here.</p>{% endif %}
+        {% if not it.approved and it.source == 'carried' %}<p class="hint">From your earlier accessible copy. Check that it still fits.</p>{% endif %}
+        {% if not it.approved and it.source == 'divider' %}<p class="hint">Marked decorative because it looks like a divider or border. Untick Decorative if it carries meaning.</p>{% endif %}
+        <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="2" data-maxlen="{{ alt_max }}" aria-describedby="alt_{{ it.i }}-count{% if err %} alt_{{ it.i }}-error{% endif %}" {% if err %}aria-invalid="true"{% endif %}>{{ it.alt }}</textarea>
         <p class="char-count" id="alt_{{ it.i }}-count">{{ it.alt|length }} of {{ alt_max }} characters</p>
         {% if it.kind != 'icon' %}
-        <label for="desc_{{ it.i }}">Longer description <span class="optional">(optional, for charts, diagrams, and data-heavy screenshots)</span></label>
+        <label for="desc_{{ it.i }}">Longer description <span class="optional">(optional, for charts and diagrams)</span></label>
         <textarea id="desc_{{ it.i }}" name="desc_{{ it.i }}" rows="3">{{ it.description }}</textarea>
         {% endif %}
         <div class="checkbox">
@@ -50,39 +85,41 @@
           <label for="decorative_{{ it.i }}">Decorative: screen readers should skip it</label>
         </div>
         {% endif %}
-        <div class="checkbox approve">
-          <input type="checkbox" id="approved_{{ it.i }}" name="approved_{{ it.i }}" value="1" {% if it.approved %}checked{% endif %}>
-          <label for="approved_{{ it.i }}">Approved</label>
-        </div>
+        <div class="approve-row">{{ approve_row(it.i, it.approved, 'image ' ~ (it.i + 1)) }}</div>
       </div>
     </div>
   </fieldset>
   {% endfor %}
-  {% elif not status.scanned %}
+  {% if status.alts_pending %}
+  <div class="approve-all"><button type="submit" class="button button-outline" name="action" value="approve_all" aria-describedby="approve-all-hint">Approve All Images…</button>
+    <span class="hint" id="approve-all-hint">Skips images with no alt text.</span></div>
+  {% endif %}
+  {% elif not status.scanned and not texts %}
   <p>This document has no images that need alt text.</p>
   {% endif %}
 
   {% if status.scanned %}
   <h2 id="ocr-heading">Proofread the Scanned Text</h2>
-  <p>{% if result.page_readers %}{{ result.page_readers.scanned_words | capitalize_first }} {{ 'is a scan' if result.page_readers.scanned | length == 1 else 'are scans' }}, so {{ 'its' if result.page_readers.scanned | length == 1 else 'their' }} words were read from pictures of the pages by text recognition (OCR). The typed pages were read from their own text, so only the scanned pages need proofreading.{% else %}This is a scan, so its words were read from pictures of the pages by text recognition (OCR).{% endif %} OCR sometimes misreads a word, and a misread would reach students and screen readers as if the author wrote it. The tool can’t tell a misread from the real text on its own, so a person confirms it before the files count as final.</p>
-  <p>These words aren’t in the dictionary and may be misreads. Compare each one with the original page. If it’s wrong, type what is printed; leave the box empty if it’s right. Only restore what’s printed: the content rule doesn’t allow rewording or fixing the author’s spelling.</p>
+  <p>{% if result.page_readers %}{{ result.page_readers.scanned_words | capitalize_first }} {{ 'is a scan' if result.page_readers.scanned | length == 1 else 'are scans' }}{% else %}This is a scan{% endif %}, so some words may be misread. If the tool read a word wrong, type what the picture shows. If it’s right, leave the box empty. Don’t fix the author’s spelling.</p>
+  {# the scan itself, cut out around the word (documents from before this was added have none until their next rebuild) #}
+  {% macro printed(key, word) %}{% if pictures.get(key) %}<img class="printed-word" loading="lazy" src="/jobs/{{ job.id }}/images/{{ pictures[key] }}" alt="Scan of the words “{{ word }}”">{% else %}No picture{% endif %}{% endmacro %}
   {% set fixes = review.fixes or {} %}
   {% if suspects %}
   <table class="data">
     <caption>Possible misreads ({{ suspects|length }})</caption>
-    <thead><tr><th scope="col">OCR read</th><th scope="col">In context</th><th scope="col">Printed text, if different</th></tr></thead>
+    <thead><tr><th scope="col">Tool read</th><th scope="col">Printed in the scan</th><th scope="col">Correction, if needed</th></tr></thead>
     <tbody>
     {% for s in suspects %}
       <tr>
         <th scope="row" id="sw_{{ loop.index0 }}">{{ s.word }}</th>
-        <td>…{{ s.context }}…</td>
+        <td>{% if pictures.get("word:" ~ s.word) %}{{ printed("word:" ~ s.word, s.context | trim) }}{% else %}…{{ s.context }}…{% endif %}</td>
         <td><input type="hidden" name="suspect_word_{{ loop.index0 }}" value="{{ s.word }}">
             <input type="text" name="suspect_fix_{{ loop.index0 }}" aria-labelledby="fixlbl sw_{{ loop.index0 }}" value="{{ fixes.get(s.word, '') }}"></td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
-  <span id="fixlbl" hidden>Printed text for</span>
+  <span id="fixlbl" hidden>Correction for</span>
   {% else %}
   <p>No suspect words were found.</p>
   {% endif %}
@@ -92,14 +129,15 @@
   {% if tsus %}
   {% set tfixes = review.table_fixes or {} %}
   <h3 id="table-numbers-heading">Check Numbers in Scanned Tables</h3>
-  <p>The tool read the scanned tables into rows and columns. These numbers may be misread: a smudge, a ruled line, or a look-alike character (such as “]” for 1) can change a number. Compare each one with the original page. If it’s wrong, type the number that is printed; leave the box empty if it’s right.</p>
+  <p>These numbers may be misread. If one is wrong, type the number the picture shows. If it’s right, leave the box empty.</p>
   <table class="data">
     <caption>Numbers to Check ({{ tsus|length }})</caption>
-    <thead><tr><th scope="col">Number</th><th scope="col">Where</th><th scope="col">Printed number, if different</th></tr></thead>
+    <thead><tr><th scope="col">Tool read</th><th scope="col">Printed in the scan</th><th scope="col">Where</th><th scope="col">Correction, if needed</th></tr></thead>
     <tbody>
     {% for t in tsus %}
       <tr>
         <th scope="row" id="tn_{{ loop.index0 }}">{{ t.read_as }}{% if t.changed_to %} (changed to {{ t.changed_to }}){% endif %}</th>
+        <td>{{ printed("table:" ~ t.key, t.read_as) }}</td>
         <td>{{ t.table }}, page {{ t.page }}: row “{{ t.row or '(no label)' }}”, column “{{ t.column }}”</td>
         <td><input type="hidden" name="table_key_{{ loop.index0 }}" value="{{ t.key }}">
             <input type="text" name="table_fix_{{ loop.index0 }}" aria-labelledby="tnlbl tn_{{ loop.index0 }}" value="{{ tfixes.get(t.key, '') }}"></td>
@@ -107,20 +145,21 @@
     {% endfor %}
     </tbody>
   </table>
-  <span id="tnlbl" hidden>Printed number for</span>
+  <span id="tnlbl" hidden>Correction for</span>
   {% endif %}
   <input type="hidden" name="table_count" value="{{ tsus|length }}">
 
   <h3 id="auto-heading">Corrections the Tool Made on Its Own</h3>
   {% if auto_fixes %}
-  <p>Where OCR produced a non-word that one look-alike character away is a real word (for example “rnay” for “may”), the tool put in the real word. Check each one against the page. If the page really prints what OCR read, such as an old spelling or a name, tick <strong>Undo</strong> so the author’s spelling is kept.</p>
+  <p>The tool replaced these misreads with real words. If the picture shows the first spelling, tick <strong>Undo</strong>.</p>
   <table class="data">
     <caption>Automatic corrections ({{ auto_fixes|length }})</caption>
-    <thead><tr><th scope="col">OCR read</th><th scope="col">Changed to</th><th scope="col">Times</th><th scope="col">Undo</th></tr></thead>
+    <thead><tr><th scope="col">Tool read</th><th scope="col">Printed in the scan</th><th scope="col">Changed to</th><th scope="col">Times</th><th scope="col">Undo</th></tr></thead>
     <tbody>
     {% for a in auto_fixes %}
       <tr>
         <th scope="row" id="ab_{{ loop.index0 }}">{{ a.before }}</th>
+        <td>{{ printed("fix:" ~ a.before, a.before) }}</td>
         <td id="aa_{{ loop.index0 }}">{{ a.after }}</td>
         <td>{{ a.count if not a.undone else 'Undone' }}</td>
         <td><input type="hidden" name="auto_before_{{ loop.index0 }}" value="{{ a.before }}">
@@ -130,24 +169,24 @@
     {% endfor %}
     </tbody>
   </table>
-  <span id="undolbl" hidden>Undo, keep as OCR read:</span>
+  <span id="undolbl" hidden>Undo, keep as first read:</span>
   {% else %}
-  <p>The tool made no automatic word corrections in this document.</p>
+  <p>None.</p>
   {% endif %}
   <input type="hidden" name="auto_count" value="{{ auto_fixes|length }}">
-  {% if result.corrections %}<p>Every other change to the OCR text (removed specks, restored drop capitals, and joined line-break hyphens) is listed with its before and after on the <a href="/jobs/{{ job.id }}/report#corrections">check report</a>.</p>{% endif %}
+  {% if result.corrections %}<p>The <a href="/jobs/{{ job.id }}/changes">change log</a> lists the other small fixes to the scanned text.</p>{% endif %}
 
   {% set suspect_words = suspects | map(attribute='word') | list %}
   {% set others = [] %}
   {% for k, v in fixes.items() %}{% if k not in suspect_words %}{% set _ = others.append((k, v)) %}{% endif %}{% endfor %}
   <fieldset class="field">
     <legend>Other corrections</legend>
-    <p class="hint">For misreads not in the list, such as a wrong real word ("fad" printed as "had"). Each correction replaces every match.</p>
+    <p class="hint">For misreads not listed above. Each correction replaces every match.</p>
     {% set rows = others + [('', ''), ('', ''), ('', '')] %}
     {% for a, b in rows %}
     {% set rerr = (errors | selectattr(0, 'equalto', 'extra_to_' ~ loop.index0) | list) %}
     <div class="pair">
-      <div><label for="extra_from_{{ loop.index0 }}">Correction {{ loop.index }}: OCR read</label>
+      <div><label for="extra_from_{{ loop.index0 }}">Correction {{ loop.index }}: tool read</label>
         <input type="text" id="extra_from_{{ loop.index0 }}" name="extra_from_{{ loop.index0 }}" value="{{ a }}"></div>
       <div><label for="extra_to_{{ loop.index0 }}">Printed text</label>
         {% if rerr %}<p class="field-error" id="extra_to_{{ loop.index0 }}-error">{{ rerr[0][1] }}</p>{% endif %}
@@ -156,16 +195,15 @@
     {% endfor %}
     <input type="hidden" name="extra_count" value="{{ rows|length }}">
   </fieldset>
-  <div class="checkbox approve">
-    <input type="checkbox" id="ocr_reviewed" name="ocr_reviewed" value="1" {% if review.ocr_reviewed %}checked{% endif %}>
-    <label for="ocr_reviewed">I have proofread the scanned text, including the tool’s automatic corrections, against the original pages</label>
+  <div class="approve-all" id="approve-ocr">
+    {% if review.ocr_reviewed %}{{ approve_row('ocr', true, 'scanned text') }}
+    {% else %}<button type="submit" class="button" name="action" value="approve:ocr" aria-describedby="approve-ocr-hint">Approve Scanned Text</button>
+    <span class="hint" id="approve-ocr-hint">Confirms that you compared the words{% if tsus %}, table numbers,{% endif %} and corrections above with their pictures.</span>{% endif %}
   </div>
   {% endif %}
 
   <div class="actions">
     <button type="submit" class="button" name="action" value="save">Save review</button>
-    {% if status.alts_pending %}<button type="submit" class="button button-plain" name="action" value="approve_all" aria-describedby="approve-all-hint">Save and approve all…</button>
-    <span class="hint" id="approve-all-hint">Approves every image that has alt text, after you confirm. Images still needing alt text stay unapproved.</span>{% endif %}
   </div>
 </form>
 {% endif %}

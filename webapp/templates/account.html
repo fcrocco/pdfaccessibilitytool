@@ -7,7 +7,7 @@
   <dt>{{ 'Email' if settings.auth_mode == 'local' else 'Sign-in name' }}</dt><dd>{{ account.username }}</dd>
   {% if account.email and account.email != account.username %}<dt>Email</dt><dd>{{ account.email }}</dd>{% endif %}
   <dt>Role</dt><dd>{{ 'Administrator' if account.is_admin else 'Member' }}</dd>
-  <dt>Your documents</dt><dd>{{ docs }} ({{ waiting }} waiting or being remediated)</dd>
+  <dt>Your documents</dt><dd>{{ docs }} ({{ waiting }} waiting or being processed)</dd>
 </dl>
 <p>Only you can open your documents. Each one, with its change log, is deleted {{ settings.retention_days }} days after you upload it.</p>
 {% if settings.auth_mode == 'local' %}<p><a href="/account/password">Change your password</a></p>

@@ -1,22 +1,23 @@
 {% extends "base.html" %}
+{# Short on purpose (UI review, 12-22): the questions a busy faculty member has. Every answer must follow the settings. #}
 {% block content %}
-<h1>About This Tool</h1>
-<p>This pilot finds and fixes accessibility problems in course PDFs to meet WCAG 2.1 Level AA, then checks its own work. It produces an accessible HTML page and a tagged PDF.</p>
-<h2>What Happens to an Uploaded File</h2>
-<ul>
-  <li>Text extraction, OCR, tagging, tables, headings, and every check run on this server.</li>
-  {% if settings.multi_user %}<li>Only you can open the documents you upload, their change logs, and their downloads. The tool’s administrators see how many documents each account has, not the documents themselves.</li>
-  {% endif %}<li>Files are deleted automatically {{ settings.retention_days }} days after upload, together with the document’s change log (a record of every change the tool and reviewers made). You can delete a document sooner from its page.</li>
-  <li><strong>AI:</strong> {% if alt_available %}this server can draft alt text with {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}. It’s off for every document unless the uploader turns it on. When on, only each image and the text near it are sent, and every request is listed on the document’s "AI use" page.{% else %}{% if not math_on %}turned off on this server. Nothing is sent to an AI model; staff write alt text on the review screen.{% endif %}{% endif %}{% if math_on %} Math reading is on: when a document’s AI switch is on, {% if math_arxiv %}the tool looks the article up on arXiv by its title (only the title is sent) and reads its formulas from the authors’ LaTeX{% if math_marker or math_free %}, and {% endif %}{% endif %}{% if math_marker or math_free %}a math-reading model on this server reads its formulas, and nothing else is sent anywhere{% endif %}.{% endif %}</li>
-</ul>
-<h2>The Content Rule</h2>
-<p>A remediated copy carries the original’s text unchanged. Text is added or replaced only where an accessibility requirement needs it, and every run checks this word for word. Every image is kept unchanged, except repeated logos and page decorations, which are left out as page layout. Title, author, and copyright or permission notices are always kept, in the text and in the file’s details.</p>
-<h2>Limits</h2>
-<ul>
-  <li>Automated checks can’t judge whether alt text or OCR text is accurate. A person approves both.</li>
-  <li>Output is reflowed into one column. Content and order are kept, but it isn’t a copy of the original page design.</li>
-  <li>Math within sentences stays as text; display equations become MathML.</li>
-</ul>
-<h2>Copyright and Licensed Materials</h2>
-<p>Post remediated copies only to the enrolled students of the course, and keep the original copyright notice. For library-licensed readings, check the license before allowing AI alt text.</p>
-{% endblock %}
+<h1>About and Privacy</h1>
+<h2>What Does This Tool Do?</h2>
+<p>It makes PDFs accessible to people who use screen readers and other assistive technology. You upload a file, do a quick review, and download the accessible copies.</p>
+<h2>Does It Change the Author’s Words?</h2>
+<p>No. It adds what assistive technology needs, such as headings and picture descriptions, and checks the text against the original.</p>
+<h2>What About Copyright?</h2>
+<p>The tool is designed to support fair use. It keeps the author’s words, title, and copyright notices, and adds only what accessibility requires. An accessible copy has the same owner as the original, so share it only with people you’re allowed to share the original with. Please don’t post it publicly unless you have permission.</p>
+<h2>Who Can See My Files?</h2>
+<p>{% if settings.multi_user %}Only you can open them in the tool{% if contact_link() %}, unless you report a problem with one. Then an administrator can open it until the problem is fixed{% endif %}. {% endif %}{% if settings.retention_days > 0 %}They’re deleted after {{ settings.retention_days }} days, or sooner if you delete them.{% else %}They’re kept until you delete them.{% endif %} Please don’t upload files with other people’s private information, such as grades or medical details.</p>
+<p>The tool keeps approved picture descriptions and formula fixes, without names, to suggest them again.</p>
+<h2>How Is AI Used?</h2>
+{% if ai_available %}
+{% set outside = alt_available and (ai.provider == 'anthropic' or ai.where == 'online') %}
+<p>Only if you turn it on for a document. It {% if alt_available %}suggests picture descriptions{% endif %}{% if alt_available and math_on %} and {% endif %}{% if math_on %}helps read formulas{% endif %}, and you review its suggestions. {% if outside %}Each picture and the text near it are sent to an outside company: {{ ai.label }}.{% else %}It runs on our own system. Your document isn’t sent to an outside AI company or used to train AI.{% endif %}{% if math_arxiv %} To read formulas, the tool may look up an article’s title on arXiv, a public research library.{% endif %}</p>
+{% else %}
+<p>It isn’t. AI is turned off, so nothing is sent to it.</p>
+{% endif %}
+{% if contact_link() %}<h2>Who Can I Ask?</h2>
+<p><a href="{{ contact_link() }}">Email the Administrator</a> with questions or problems.</p>
+{% endif %}{% endblock %}

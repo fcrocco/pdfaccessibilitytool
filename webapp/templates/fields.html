@@ -1,37 +1,42 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf_field %}
+{% from "_macros.html" import csrf_field, approve_row %}
 {% macro box_row(r, j, doubtful) -%}
-<fieldset class="review-item field-item" id="box-{{ j }}">
-  <legend>{{ r.kind_words }} on page {{ r.page }}{% if r.approved %} <span class="badge badge-ready">Approved</span>{% elif r.renamed %} <span class="badge">Named by You</span>{% endif %}</legend>
+<fieldset class="review-item field-item{% if doubtful and r.approved %} is-approved{% endif %}" id="box-{{ j }}">
+  <legend>{{ r.kind_words }} on page {{ r.page }}{% if r.renamed %} <span class="badge">Named by You</span>{% endif %}</legend>
   <input type="hidden" name="key_{{ j }}" value="{{ r.key }}">
   <img class="field-picture" src="/jobs/{{ job.id }}/field-image/{{ r.key }}.png" alt="The printed form around this box, with the box outlined in red" loading="lazy">
-  {% if doubtful and r.why and not r.renamed %}<p class="formula-note">{{ r.why }}</p>{% endif %}
+  {% if doubtful and r.why and not r.approved %}<p class="formula-note">{{ r.why }}</p>{% endif %}
   <label for="name_{{ j }}">Spoken name</label>
   <input type="text" id="name_{{ j }}" name="name_{{ j }}" value="{{ r.name }}" maxlength="120" autocomplete="off" spellcheck="true">
   {% if doubtful %}
-  <div class="checkbox"><input type="checkbox" id="ok_{{ j }}" name="ok_{{ j }}" value="1"{% if r.approved %} checked{% endif %}>
-    <label for="ok_{{ j }}">This name is right</label></div>
-  {% elif r.approved %}<input type="hidden" name="ok_{{ j }}" value="1">{% endif %}
+  <div class="approve-row">{{ approve_row(j, r.approved, r.name) }}</div>
+  {% endif %}
 </fieldset>
 {%- endmacro %}
 {% block content %}
-<h1>Check Form Boxes: {{ job.original_name }}</h1>
+<h1>Review Form Boxes: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
 {% if busy %}
-<div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back.</p></div>
+<div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back.{% if left %} {{ left }} name{{ ' still needs' if left == 1 else 's still need' }} your review.{% endif %}</p></div>
 {% elif not doubtful and not others %}
 <p>This document has no fill-in boxes that the accessible copies keep.</p>
 {% else %}
-{% if notice %}<p class="panel" role="status">{{ notice }}</p>{% endif %}
-<p>When a student reaches a fill-in box, a screen reader speaks the box’s name. The tool named each box by the words printed beside or above it. Each picture shows the printed form around one box, with the box outlined in red.</p>
-<p>{% if doubtful %}The tool couldn’t name {{ 'the first box' if doubtful | length == 1 else 'the first ' ~ (doubtful | length) ~ ' boxes' }} for sure. {{ 'Type' if doubtful | length == 1 else 'For each one, type' }} a better name, or tick <strong>This name is right</strong>. The files stay drafts until {{ 'it is' if doubtful | length == 1 else 'they are' }} done. {% endif %}Looking at the other boxes is optional. A good name says what goes in the box, such as “Date of birth (MM/DD/YYYY)”.</p>
+{% if notice %}<div class="notice" role="status"><p>{{ notice }}{% if left %} {{ left }} name{{ ' still needs' if left == 1 else 's still need' }} your review. <a href="#box-{{ first_left }}">Go to {{ 'it' if left == 1 else 'the first one' }}</a>{% endif %}</p></div>{% endif %}
+<p>A screen reader speaks each box’s name. A good name says what goes in the box, such as “Date of birth (MM/DD/YYYY).”</p>
+{% if doubtful %}<p>The tool isn’t sure of {{ 'the first name' if doubtful | length == 1 else 'the first ' ~ (doubtful | length) ~ ' names' }}. Type a better name, or choose <strong>Approve</strong> if the name is right. The other boxes are optional.</p>{% else %}<p>Reviewing these is optional.</p>{% endif %}
 
 <form method="post" action="/jobs/{{ job.id }}/fields" novalidate>
   {{ csrf_field(csrf) }}
+  {# pressing Enter in a text box uses the form's first button, so that is Save #}
+  <button type="submit" class="visually-hidden" name="action" value="save" tabindex="-1" aria-hidden="true">Save</button>
   <input type="hidden" name="count" value="{{ doubtful | length + others | length }}">
   {% if doubtful %}
-  <h2>Names to Check ({{ left }} of {{ doubtful | length }} left)</h2>
+  <h2>Names to Review ({{ left }} of {{ doubtful | length }} left)</h2>
   {% for r in doubtful %}{{ box_row(r, loop.index0, true) }}{% endfor %}
+  {% if approvable %}
+  <div class="approve-all"><button type="submit" class="button button-outline" name="action" value="approve_all" aria-describedby="approve-all-hint">Approve All Names…</button>
+    <span class="hint" id="approve-all-hint">Skips boxes that need a better name.</span></div>
+  {% endif %}
   {% endif %}
   {% if others %}
   <h2>Other Boxes ({{ others | length }})</h2>
@@ -39,7 +44,7 @@
   {% endif %}
   <div class="actions">
     <button type="submit" class="button">Save Names</button>
-    <span class="hint">A changed name rebuilds the document, which takes a minute or two.</span>
+    
   </div>
 </form>
 {% endif %}

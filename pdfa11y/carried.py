@@ -340,15 +340,14 @@ def cover_pages(path: str) -> list[int]:
     """The pages (0-based) of the tool's own cover page at the start of its copy: the heading "About this
     accessible copy" and the approved notice, up to the page where the document itself starts."""
     import pymupdf
-    from .allowed_changes import NOTICE_HEADING, fair_use_notice
-    first = fair_use_notice()[0]
+    from .allowed_changes import NOTICE_HEADING, NOTICE_START
     out = []
     with pymupdf.open(path) as d:
         for i in range(min(len(d), 2)):
             t = " ".join(d[i].get_text().split())
-            if i == 0 and not (t.startswith(NOTICE_HEADING) and first in t):
+            if i == 0 and not (t.startswith(NOTICE_HEADING) and NOTICE_START in t):
                 break
-            if i > 0 and (NOTICE_HEADING in t or first in t):
+            if i > 0 and (NOTICE_HEADING in t or NOTICE_START in t):
                 break                                    # (never two covers)
             if i == 0:
                 out.append(0)
@@ -371,7 +370,7 @@ def printed_copy(data: bytes) -> bool:
     wrote it (so it carries none of the tool's stamp, tags, or reading), and its first page is the tool's cover
     page. Reading it again would lose the form boxes, formulas, and structure the first reading had."""
     import pymupdf
-    from .allowed_changes import NOTICE_HEADING, fair_use_notice
+    from .allowed_changes import NOTICE_HEADING, NOTICE_START
     from .render import stamped_source
     if stamped_source(data)[1]:
         return False                                 # the tool's own file as it was downloaded
@@ -381,7 +380,7 @@ def printed_copy(data: bytes) -> bool:
     except Exception:
         return False
     # (the approved first sentence, or an older cover's wording: its heading and the fair use law it cites)
-    return NOTICE_HEADING in t and (fair_use_notice()[0] in t or "17 U.S.C." in t)
+    return NOTICE_HEADING in t and (NOTICE_START in t or "17 U.S.C." in t)
 
 
 def same_pages(data: bytes, path: str) -> bool:

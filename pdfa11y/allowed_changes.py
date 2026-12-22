@@ -32,7 +32,7 @@ ALLOWED = {
     "inline_math": ("Inline formula given as MathML (HTML) or a Formula tag with spoken text (PDF); it shows exactly "
                     "the printed characters, and the original is kept for the check", "WCAG 1.3.1 / 1.1.1"),
     "scan_math": ("Scans only: a printed formula read as MathML (HTML) or a Formula tag with spoken text (PDF) from "
-                  "its picture; the OCR text is kept for the check, and each one is listed on Check Formulas for a "
+                  "its picture; the OCR text is kept for the check, and each one is listed on Review Formulas for a "
                   "person to compare with the page", "WCAG 1.3.1 / 1.1.1"),
     "link_text": ("A raw web address used as link text renamed to a descriptive name; the original is kept",
                   "WCAG 2.4.4 Link Purpose (In Context)"),
@@ -50,7 +50,7 @@ ALLOWED = {
     "labels": ("“Margin note:”, “Handwritten note:” labels and the screen-reader cue “(highlighted)”",
                "WCAG 1.3.1 / 1.4.1 Use of Color"),
     "fair_use_notice": ("Optional cover page “About this accessible copy” (fair use notice), only when asked for",
-                        "17 U.S.C. § 107 and § 121 (educational use); not part of the work"),
+                        "17 U.S.C. § 107; not part of the work"),
     "ocr_restoration": ("Scans only: OCR misreads corrected to what is printed on the page, each one listed "
                         "with its before and after for a person to check", "WCAG 1.1.1 (text alternative of a scanned page)"),
 }
@@ -92,21 +92,20 @@ _LAYOUT_CATS = {"page header/footer/number (artifact)", "dot leaders (layout)",
 
 
 NOTICE_HEADING = "About this accessible copy"
+NOTICE_START = "This document has been made accessible"      # in every wording the cover page has had
 
 
-def fair_use_notice(scanned: bool = False) -> list:
+def fair_use_notice() -> list:
     """The optional cover page's paragraphs, exactly as approved. The check accepts no other wording.
     Generic on purpose (owner, 12-11): it names no title or author; the work's own attribution stays in the copy."""
     return [
-        "This document has been made accessible for educational purposes so that it can be read with screen readers "
-        "and other assistive technology.",
-        "The author's text has not been changed. Only accessibility features were added: headings and other "
-        "structure, descriptions of images, clearer names for some links, and navigation."
-        + (" The text was read from images of the printed pages and checked by a person." if scanned else ""),
-        "Copyright in the original work remains with its author and publisher. This copy is provided for nonprofit "
-        "educational use under the fair use provisions of U.S. copyright law (17 U.S.C. § 107) and, for students "
-        "with disabilities, 17 U.S.C. § 121. It is for students enrolled in this course only. Please do not share, "
-        "post, or sell it.",
+        "This document has been made accessible so that it can be read with screen readers and other assistive "
+        "technology.",
+        "The author’s text has not been changed. Only accessibility features were added: headings and other "
+        "structure, descriptions of images, clearer names for some links, and navigation.",
+        "Copyright in the original work remains with its author and publisher. This accessible copy is provided under "
+        "the fair use provisions of U.S. copyright law (17 U.S.C. § 107). Please do not share, post, or sell it "
+        "without permission.",
     ]
 
 
@@ -212,11 +211,14 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
         return t.lower() in lower
     counts, bad = Counter(), []
 
-    def violation(what, el_or_text):
+    def violation(what, el_or_text, el=None):
+        el = el_or_text if el is None and not isinstance(el_or_text, str) else el
         txt = el_or_text if isinstance(el_or_text, str) else _norm(el_or_text.get_text(" "))
-        bad.append({"what": what, "text": txt[:200]})
+        # mark: which of the page's marked elements it is, counted from the first (undo takes it back)
+        bad.append({"what": what, "text": txt[:200], **({"mark": marked[id(el)]} if el is not None and id(el) in marked else {})})
 
     for soup in soups:
+        marked = {id(el): n for n, el in enumerate(soup.select("[data-a11y], [data-a11y-original]"))}
         body = _body_text(soup)
         if soup.find("title") and _norm(soup.find("title").get_text()):
             counts["title"] += 1
@@ -256,7 +258,7 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
                     counts["contents"] += 1
                 else:
                     violation("contents entry that is not a heading of the document",
-                              next((t for t in links if not is_heading(t)), txt))
+                              next((t for t in links if not is_heading(t)), txt), el)
             elif re.fullmatch(r"h[1-6]", el.name):
                 if txt in FIXED_TEXT["notes_heading"]:
                     counts["notes_heading"] += 1
@@ -336,8 +338,36 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
 
 
 # Where each allowed change's requirement comes from, for the report's Source column
-SOURCE = {"table_caption": "LMS checkers (Panorama, Ally)", "artifacts": "PDF/UA", "email_links": "PDF/UA",
+SOURCE = {"table_caption": "LMS checkers", "artifacts": "PDF/UA", "email_links": "PDF/UA",
           "fair_use_notice": "Copyright law"}
+
+
+def undo(html_str: str, violations: list) -> str:
+    """The page without the changes that aren't allowed: text the tool added is taken out, and text it replaced is put
+    back as the original has it. (What it left out or corrected for a reason that isn't allowed is not explained to
+    the text comparison, so it comes up there and goes to the text review.)"""
+    parts = re.split(r"(<!--.*?-->|<[^>]*>)", html_str, flags=re.S)
+    marks = {v["mark"] for v in violations if "mark" in v}
+    n, k = -1, 1
+    while marks and k < len(parts):
+        m = re.match(r"<([a-zA-Z][\w-]*)[^>]*\sdata-a11y(?:-original)?=", parts[k])
+        if m:
+            n += 1
+        if m and n in marks:
+            depth, e = 1, k
+            while depth and e + 2 < len(parts):
+                e += 2
+                t = re.match(r"<(/?)" + m.group(1) + r"\b", parts[e], re.I)
+                depth += 0 if not t or parts[e].endswith("/>") else -1 if t.group(1) else 1
+                n += e > k and re.match(r"<[a-zA-Z][^>]*\sdata-a11y(?:-original)?=", parts[e]) is not None
+            orig = re.search(r'data-a11y-original="([^"]*)"', parts[k])
+            link = 'data-a11y="email-link"' in parts[k]
+            if not link:
+                parts[k:e + 1] = ["", orig.group(1) if orig else "", ""]       # (still escaped, as the attribute had it)
+            else:
+                parts[k] = parts[e] = ""
+        k += 2
+    return "".join(parts)
 
 
 def itemized() -> list:
@@ -354,10 +384,48 @@ def meaningful_title(title: str) -> bool:
                                              title, re.I)
 
 
-def attribution_check(src: str, doc, html_str: str, pdf_path: str | None, notices: list) -> dict:
+def restore_attribution(html_str: str, doc, notices: list) -> tuple:
+    """Before anyone reviews the copy: a copyright notice, title, or author the page lost is put back from the
+    original, word for word. A notice goes at the end of the document; the title and author go in the page's
+    details, which the PDF's come from. Returns (html, what was put back). Nothing is guessed: every word comes
+    from the source's own lines or details."""
+    import html as H
+    # quick look first, without parsing the page: nearly every document has nothing to put back
+    squash = lambda t: re.sub(r"\s+", "", H.unescape(re.sub(r"<[^>]+>", "", t)))
+    head, _, body = html_str.partition("</head>")
+    meta = {k: _norm(v) for k, v in (getattr(doc, "meta", None) or {}).items()}
+    text = squash(body)
+    if all(re.sub(r"\s+", "", n) in text for n in notices) \
+            and all(not meta.get(k) or f'content="{H.escape(meta[k])}"' in head for k in ("author", "subject", "keywords")) \
+            and (not meaningful_title(meta.get("title", "")) or squash(meta["title"]).lower() in (squash(head) + text).lower()):
+        return html_str, []
+    check = attribution_check("", doc, html_str, None, notices)
+    done = []
+    for v in check["violations"]:
+        what, value = v["what"], v["text"]
+        if "notice" in what:
+            at = max(html_str.rfind("</main>"), 0) or html_str.rfind("</body>")
+            html_str = html_str[:at] + f'<p class="attribution">{H.escape(value)}</p>\n' + html_str[at:]
+            done.append("copyright notice")
+        elif "title" in what:
+            html_str = re.sub(r"<title>.*?</title>", lambda m: f"<title>{H.escape(value)}</title>", html_str, count=1, flags=re.S)
+            doc.title = value
+            done.append("title")
+        else:
+            key = what.split()[0]
+            name = {"author": "author", "subject": "description", "keywords": "keywords"}[key]
+            head, _, rest = html_str.partition("</head>")
+            head = re.sub(rf'<meta name="{name}"[^>]*>\n?', "", head)
+            html_str = head + f'<meta name="{name}" content="{H.escape(value)}">\n</head>' + rest
+            done.append(key)
+    return html_str, done
+
+
+def attribution_check(src: str, doc, html_str: str, pdf_path: str | None, notices: list, pdf_same: bool = False) -> dict:
     """Attribution is never stripped or altered: the source's author (and subject and keywords) reach the HTML and
     PDF metadata unchanged, its title is still the copy's title or text, and every copyright, licence or
-    permission notice (verify.attribution_notices) is in the copy's text.
+    permission notice (verify.attribution_notices) is in the copy's text. pdf_same: the PDF was already found to hold
+    exactly the page's text, so a notice on the page is in the PDF too, however its lines are broken there.
     Returns {"ok", "author", "title", "notices", "violations"}."""
     from bs4 import BeautifulSoup
     meta = getattr(doc, "meta", None) or {}
@@ -378,21 +446,24 @@ def attribution_check(src: str, doc, html_str: str, pdf_path: str | None, notice
             continue
         el = soup.find("meta", attrs={"name": name})
         if not el or not same(key, _norm(el.get("content", "")), want):
-            bad.append({"what": f"{key} missing or changed in the HTML", "text": want})
+            bad.append({"what": f"{key} missing or changed in the HTML", "text": want,
+                        "found": _norm(el.get("content", "")) if el else ""})
         if pdf_path and not same(key, _norm(pdf_meta.get(key, "")), want):
-            bad.append({"what": f"{key} missing or changed in the PDF’s metadata", "text": want})
+            bad.append({"what": f"{key} missing or changed in the PDF’s metadata", "text": want,
+                        "found": _norm(pdf_meta.get(key, ""))})
     title = _norm(meta.get("title", ""))
     meaningful = meaningful_title(title)
     text = _norm(soup.get_text(" "))
     if meaningful:
         shown = _norm(soup.title.get_text()) if soup.title else ""
         if title.lower() not in shown.lower() and title.lower() not in text.lower():
-            bad.append({"what": "the source’s title is neither the copy’s title nor in its text", "text": title})
+            bad.append({"what": "the source’s title is neither the copy’s title nor in its text", "text": title,
+                        "found": shown})
     squash = lambda t: re.sub(r"\s+", "", t)
     for n in notices:
         if squash(n) not in squash(text):
             bad.append({"what": "copyright or permission notice missing from the HTML", "text": n})
-        elif pdf_path and squash(n) not in squash(pdf_text):
+        elif pdf_path and not pdf_same and squash(n) not in squash(pdf_text):
             bad.append({"what": "copyright or permission notice missing from the PDF", "text": n})
     return {"ok": not bad, "author": meta.get("author", ""), "title": title if meaningful else "",
             "notices": notices, "violations": bad}
