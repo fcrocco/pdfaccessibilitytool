@@ -220,14 +220,26 @@ def test_change_outside_the_list_keeps_the_files_locked(app_env):
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
 
 
-def test_lock_reason_names_what_was_lost():
-    from webapp.wording import lock_reason
-    lost = lambda *what: {"attribution_check": {"ok": False, "violations": [{"what": w, "text": "x"} for w in what]}}
-    notice = ("copyright or permission notice missing from the HTML", "copyright or permission notice missing from the PDF")
-    assert lock_reason(lost(*notice)) == "The copyright notice is missing or changed in the accessible version."
-    assert lock_reason(lost("author missing or changed in the HTML", "the source’s title is neither the copy’s title nor in its text",
-                            notice[0])) == "The author’s name, title, and copyright notice are missing or changed in the accessible version."
-    assert lock_reason({}) == ""
+def test_lost_title_or_author_informs_and_a_lost_notice_locks(app_env):
+    client, webapp, pdfdir = app_env
+    job_id = _job(client, webapp, pdfdir, "details.pdf")
+    status = lambda: webapp.jobs.review_status(webapp.db.get(job_id), webapp.jobs.load_result(webapp.db.get(job_id)),
+                                               webapp.jobs.load_review(job_id))
+
+    def lose(*what):
+        def edit(r):
+            r["attribution_check"] = {"ok": False, "title": "A Title", "author": "A. Author", "notices": ["© 2020 Example"],
+                                      "violations": [{"what": w, "text": "x"} for w in what]}
+        _edit_result(webapp, job_id, edit)
+    lose("author missing or changed in the HTML", "author missing or changed in the PDF’s metadata",
+         "the source’s title is neither the copy’s title nor in its text")
+    page = client.get(f"/jobs/{job_id}/report").text
+    assert status()["allowed_ok"] and not status()["content_ok"] and "This Document Is Locked" not in page
+    assert "author’s name, title missing or changed" in page and "Details for the Administrator" not in page
+    lose("copyright or permission notice missing from the HTML")
+    page = client.get(f"/jobs/{job_id}/report").text
+    assert not status()["allowed_ok"] and "The copyright notice is missing from the accessible version." in page
+    webapp.jobs.remove(job_id); webapp.db.delete(job_id)
 
 
 def test_differences_say_the_page_and_both_versions():

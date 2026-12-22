@@ -16,6 +16,7 @@ import re
 import shutil
 
 from .config import settings
+from .wording import lock_reason
 
 
 def job_dir(job_id: str) -> str:
@@ -294,9 +295,9 @@ def review_status(job, result, review) -> dict:
                       and (result.get("image_check") or {"ok": True}).get("ok"))     # older results have no image check
     # every change is on the itemized list of allowed accessibility changes (pdfa11y/allowed_changes.py);
     # a change outside the list keeps the files locked. A text or image difference doesn't: the report lists it
-    allowed_ok = bool(result) and (result.get("allowed_changes_check") or {"ok": True}).get("ok") \
-        and (result.get("attribution_check") or {"ok": True}).get("ok")     # title, author, copyright kept
-    content_ok = content_ok and allowed_ok
+    # and neither does a lost title or author in the file's properties. A lost copyright notice does
+    allowed_ok = bool(result) and not lock_reason(result)
+    content_ok = content_ok and allowed_ok and (result.get("attribution_check") or {"ok": True}).get("ok")
     axe = (result or {}).get("axe") or {}
     axe_ok = isinstance(axe, dict) and "violations" in axe and not axe["violations"]
     # tag checks on the PDF that LMS checkers such as YuJa Panorama run (older results lack these keys)

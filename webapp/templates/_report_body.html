@@ -14,7 +14,7 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 <h2 id="content-check">Document Integrity Check</h2>
 <p>To respect copyright, the tool checks that the accessible document keeps the original’s text, images, title, author, and copyright notices.</p>
 {% set ac = result.allowed_changes_check %}{% set at = result.attribution_check %}
-{% set viol = ((ac.violations or []) if ac else []) + ((at.violations or []) if at else []) %}
+{% set viol = ((ac.violations or []) if ac else []) + result | lost_notices %}
 {% set ic = result.image_check %}
 {# as many as the table of differences lists: one row can hold several words #}
 {% set n_text = cc.differences | length if cc.differences and cc.differences | length < 300 else cc.unexplained_count %}
@@ -34,7 +34,9 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
        difference between the HTML page and the original is in the PDF as well #}
     <tr><th scope="row">Text in the PDF matches the original</th><td>{{ 'Same as the HTML page' if cc.allowed_differences else 'None' }}</td><td>{{ result_of(cc.identical and pt.identical, n_text + pt.differences | length, text=True) }}</td></tr>
     {% if ic %}<tr><th scope="row">Images in the HTML page and PDF match the original</th><td>{{ allowed(ic.allowed) }}</td><td>{{ result_of(ic.ok, ic.missing | length, not (ic.kept or ic.allowed)) }}</td></tr>{% endif %}
-    {% if at %}<tr><th scope="row">Title, author, and copyright notices match the original</th><td>None</td><td>{{ result_of(at.ok, (at.violations or []) | length, not (at.title or at.author or at.notices)) }}</td></tr>{% endif %}
+    {% if at %}{% set lost = result | lost_details %}{% set notices = result | lost_notices %}
+    <tr><th scope="row">Copyright notices match the original</th><td>None</td><td>{{ result_of(not notices, notices | map(attribute="text") | unique | list | length, not at.notices) }}</td></tr>
+    <tr><th scope="row">Title and author in the file’s properties match the original</th><td>None</td><td>{% if lost %}<strong>Not passed:</strong> {{ lost | join(", ") }} missing or changed{% else %}{{ "Passed" if at.title or at.author else "Not applicable" }}{% endif %}</td></tr>{% endif %}
   </tbody>
 </table>
 {% if standalone %}

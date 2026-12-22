@@ -897,7 +897,7 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
         text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/{path}").text))
         for words in ("Every table has a caption LMS checker rule Not applicable", "Not passed: 2 vague links",
                       "Not passed: 2 figures have no alt text", "Not passed: no language", "Not passed: 1 empty tag",
-                      "without sideways scrolling WCAG 1.4.10 Didn’t run", "Title, author, and copyright notices match the original None Not passed: 1 difference, listed below",
+                      "without sideways scrolling WCAG 1.4.10 Didn’t run", "Copyright notices match the original None Not passed: 1 difference, listed below",
                       "Text in the PDF matches the original None Passed", "Images in the HTML page and PDF match the original None Passed",
                       "Copyright notice missing: “© 2021 Example”", "The formula reading didn’t finish"):
             assert words in text, (path, words)
@@ -938,7 +938,7 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     for text in (page, saved):
         flat = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text))
         assert f"2 vague links {ORIGINAL}" in flat and f"1 empty tag {TOOL}" in flat
-        assert f"The Files Stay Locked {TOOL}" in flat
+        assert "This Document Is Locked The copyright notice is missing from the accessible version." in flat
         assert flat.count(ORIGINAL) == 1 and flat.count("Fix this on") == 1
     # a full-page image waits for its alt text to be approved, and then passes
     r["after_pdf"]["issues"] = [{"check": "image-of-text-review", "wcag": "1.4.5", "severity": "minor", "message": "Needs a person"}]
