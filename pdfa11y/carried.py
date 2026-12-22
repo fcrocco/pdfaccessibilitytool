@@ -380,7 +380,8 @@ def printed_copy(data: bytes) -> bool:
             t = " ".join(d[0].get_text().split()) if len(d) else ""
     except Exception:
         return False
-    return NOTICE_HEADING in t and fair_use_notice()[0] in t
+    # (the approved first sentence, or an older cover's wording: its heading and the fair use law it cites)
+    return NOTICE_HEADING in t and (fair_use_notice()[0] in t or "17 U.S.C." in t)
 
 
 def same_pages(data: bytes, path: str) -> bool:
