@@ -70,7 +70,7 @@ results. Opening it completes the step.
 
 ## 4. Download
 
-- **Accessible HTML page**: one file. Upload to Moodle as a File, or paste into a Page.
+- **Accessible HTML page**: one file. Upload it to your LMS as a file, or paste it into a page.
 - **Tagged PDF**: same content as the HTML, as a single-column PDF/UA file.
 
 Under **Reports** (for your records, not for students), each as one HTML file that opens in any browser:

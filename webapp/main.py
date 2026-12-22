@@ -34,13 +34,13 @@ ALT_MAX = 120
 
 MESSAGES = {
     "already_accessible": ("You already made this document accessible: the file you uploaded is this tool’s "
-                           "accessible copy of it, so it wasn’t read again. To fix anything a checker such as "
-                           "Panorama or Ally flagged, use this document’s review pages below; the tool rebuilds "
+                           "accessible copy of it, so it wasn’t read again. To fix anything an accessibility "
+                           "checker flagged, use this document’s review pages below; the tool rebuilds "
                            "the files from the original with your changes."),
     "printed_copy": ("The file you uploaded is a printed copy of this document’s accessible PDF (made with Print or "
                      "Save as PDF), so it wasn’t read again. Printing removes the accessibility work, such as headings, "
                      "picture descriptions, formulas, and form boxes. Share the accessible PDF from this document’s "
-                     "Download page instead. To fix anything a checker flagged, use the review pages below."),
+                     "Download page instead. To fix anything an accessibility checker flagged, use the review pages below."),
     "saved": "Your review was saved.",
     "rebuilding": "Your review was saved. The document is being rebuilt with your changes; this page updates when it is done.",
     "locked": "Finish the steps below before you download the files.",

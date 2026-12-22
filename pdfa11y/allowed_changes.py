@@ -336,7 +336,7 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
 
 
 # Where each allowed change's requirement comes from, for the report's Source column
-SOURCE = {"table_caption": "LMS checkers (Panorama, Ally)", "artifacts": "PDF/UA", "email_links": "PDF/UA",
+SOURCE = {"table_caption": "LMS checkers", "artifacts": "PDF/UA", "email_links": "PDF/UA",
           "fair_use_notice": "Copyright law"}
 
 

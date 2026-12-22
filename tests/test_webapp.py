@@ -844,3 +844,18 @@ def test_remembered_formula_fix_needs_the_same_nearby_words(app_env, monkeypatch
     groups, _ = webapp.main._formula_rows(math, {"math_checked": ["r1.0"]})
     assert "suggested" not in groups[0]
     os.remove(webapp.jobs.remembered_path())
+
+
+def test_no_named_checkers_or_lms_in_what_people_see():
+    """Checkers and LMSs differ by campus, so pages, reports, messages, and the user guide name none of them."""
+    import glob
+    from pdfa11y import allowed_changes
+    from webapp import main
+    named = re.compile(r"panorama|\bally\b|\bPAC\b|verapdf|axe-core|moodle|blackboard|\bcanvas\b", re.I)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    seen = {p: open(p, encoding="utf-8").read() for p in
+            glob.glob(os.path.join(root, "webapp", "templates", "*.html"))
+            + [os.path.join(root, "docs", "USER-GUIDE.md"), os.path.join(root, "pdfa11y", "report.py")]}
+    seen["messages"] = " ".join(main.MESSAGES.values()) + main.PRINTED_COPY
+    seen["allowed changes"] = str(allowed_changes.itemized())
+    assert {k: named.findall(v) for k, v in seen.items() if named.search(v)} == {}

@@ -15,7 +15,7 @@
 <h2>Accessible Files</h2>
 <ul class="downloads file-cards for-students{% if locked %} is-locked{% endif %}">
   {% if outputs.html %}<li class="file-html">{% if locked %}<span class="file-name">Accessible HTML page <span class="visually-hidden">(locked)</span></span>{% else %}<a href="/jobs/{{ job.id }}/files/html" download>Accessible HTML page</a>{% endif %}
-    <span class="hint">Upload it to Moodle as a File, or paste it into a Page. <a href="/jobs/{{ job.id }}/preview">Preview it</a> (only you can open the preview).</span></li>{% endif %}
+    <span class="hint">Upload it to your LMS as a file, or paste it into a page. <a href="/jobs/{{ job.id }}/preview">Preview it</a> (only you can open the preview).</span></li>{% endif %}
   {% if outputs.pdf %}<li class="file-pdf">{% if locked %}<span class="file-name">Tagged PDF (PDF/UA) <span class="visually-hidden">(locked)</span></span>{% else %}<a href="/jobs/{{ job.id }}/files/pdf" download>Tagged PDF (PDF/UA)</a>{% endif %}
     <span class="hint">The same content as a PDF.</span></li>{% endif %}
 </ul>

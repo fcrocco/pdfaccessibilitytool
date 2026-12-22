@@ -99,8 +99,8 @@
     {% set img_bad = (ic.missing|length) if ic else 0 %}
     <tr><th scope="row">Text and images match the original</th><td>Copyright law (fair use)</td>
       <td>{% if cc.identical and not img_bad %}Passed{% else %}Failed: {{ cc.unexplained_count + img_bad }} unexplained difference{{ '' if cc.unexplained_count + img_bad == 1 else 's' }}{% endif %}. <a href="#content-check">See the Document Integrity Check</a>.</td></tr>
-    <tr><th scope="row">Accessibility rules on the HTML page (axe-core)</th><td>WCAG 2.1 A and AA</td>
-      <td>{% if axe.error is defined %}Could not run: {{ axe.error[:200] }}{% else %}{{ axe.violations|length }} violation{{ '' if axe.violations|length == 1 else 's' }}{% endif %}</td></tr>
+    <tr><th scope="row">Accessibility rules on the HTML page</th><td>WCAG 2.1 A and AA</td>
+      <td>{% if axe.error is defined %}Could not run{% else %}{{ axe.violations|length }} violation{{ '' if axe.violations|length == 1 else 's' }}{% endif %}</td></tr>
     {% if axe.reflow is defined %}<tr><th scope="row">Reflow at phone width (320 pixels)</th><td>WCAG 1.4.10</td>
       <td>{{ 'Passes: no sideways scrolling' if axe.reflow.textOverflowing == 0 else axe.reflow.textOverflowing ~ ' text blocks overflow' }}</td></tr>{% endif %}
     <tr><th scope="row">Re-audit of the output PDF (tags, alt text, title, and language)</th><td>PDF/UA and WCAG 2.1 AA</td><td>{{ result.after_pdf.issues|length }} problem{{ '' if result.after_pdf.issues|length == 1 else 's' }}</td></tr>
@@ -114,15 +114,15 @@
       <td>{% if pf.tab_order_pages %}Not set on page{{ '' if pf.tab_order_pages|length == 1 else 's' }} {{ pf.tab_order_pages|join(', ') }}{% else %}Yes, on every page{% endif %}</td></tr>
     {% endif %}
     {% if ps.empty_tags is defined %}
-    <tr><th scope="row">Empty tags in the PDF (“The tag is empty”)</th><td>LMS checker (Panorama)</td><td>{{ 'None' if not ps.empty_tags else ps.empty_tags ~ ' found' }}</td></tr>
-    <tr><th scope="row">Heading levels in the PDF (start at 1, none skipped)</th><td>LMS checker (Panorama)</td><td>{{ 'Correct' if not ps.heading_order_problems else ps.heading_order_problems ~ ' problem' ~ ('' if ps.heading_order_problems == 1 else 's') }}</td></tr>
+    <tr><th scope="row">Empty tags in the PDF</th><td>LMS checkers</td><td>{{ 'None' if not ps.empty_tags else ps.empty_tags ~ ' found' }}</td></tr>
+    <tr><th scope="row">Heading levels in the PDF (start at 1, none skipped)</th><td>LMS checkers</td><td>{{ 'Correct' if not ps.heading_order_problems else ps.heading_order_problems ~ ' problem' ~ ('' if ps.heading_order_problems == 1 else 's') }}</td></tr>
     {% endif %}
     {% if ps.mcid_order_pages is defined %}
-    <tr><th scope="row">Page content numbered in tag order (“Check reading order”)</th><td>LMS checker (Panorama)</td>
+    <tr><th scope="row">Page content numbered in tag order</th><td>LMS checkers</td>
       <td>{% if not ps.mcid_order_pages %}Yes, on every page{% else %}No, on page{{ '' if ps.mcid_order_pages|length == 1 else 's' }} {{ ps.mcid_order_pages|join(', ') }}{% endif %}</td></tr>
     {% endif %}
     {% if ps.nested_link_pages is defined %}
-    <tr><th scope="row">Link text sits directly in its link tag (“Check reading order”)</th><td>LMS checker (Panorama)</td>
+    <tr><th scope="row">Link text sits directly in its link tag</th><td>LMS checkers</td>
       <td>{% if not ps.nested_link_pages %}Yes, for every link{% else %}No, on page{{ '' if ps.nested_link_pages|length == 1 else 's' }} {{ ps.nested_link_pages|join(', ') }}{% endif %}</td></tr>
     {% endif %}
     {% if ps.reading_order_jumps is defined %}
@@ -135,15 +135,15 @@
     <tr><th scope="row">Title, author, and copyright notices kept from the original</th><td>Copyright law (17 U.S.C. § 1202)</td>
       <td>{% if not at.ok %}Failed: see the changes that are not on the list{% elif not at.title and not at.author and not at.notices %}Passed: the original has none to keep{% else %}Passed: kept unchanged.{% if at.title %} Title: “{{ at.title }}”.{% endif %}{% if at.author %} Author: {{ at.author }}.{% endif %}{% if at.notices %} Notices: {% for n in at.notices %}“{{ n }}”{{ '' if loop.last else '; ' }}{% endfor %}.{% endif %}{% endif %}</td></tr>
     {% endif %}
-    {{ lms_row("table-caption", "Every table has a caption", "LMS checkers (Panorama, Ally)") }}
+    {{ lms_row("table-caption", "Every table has a caption", "LMS checkers") }}
     {{ lms_row("link-text-url", "Link text isn’t a raw web address", "WCAG 2.4.4") }}
     {{ lms_row("link-text-vague", "Link text isn’t vague (“click here”, “more”)", "WCAG 2.4.4") }}
     {{ lms_row("link-empty", "Every link has text", "WCAG 2.4.4 and 4.1.2") }}
-    {{ lms_row("adjacent-same-url", "No two links in a row to the same address", "LMS checkers (Panorama, Ally)") }}
-    {{ lms_row("invalid-mailto", "Email links have a valid address", "LMS checkers (Panorama, Ally)") }}
-    {{ lms_row("alt-too-long", "Alt text is 120 characters or less", "LMS checkers (Panorama, Ally)") }}
-    {{ lms_row("th-no-scope", "Table header cells say whether they label a row or a column (scope)", "LMS checker (Panorama); WCAG 1.3.1") }}
-    {{ lms_row("th-too-long", "Table header cells are 120 characters or less", "LMS checker (Panorama)") }}
+    {{ lms_row("adjacent-same-url", "No two links in a row to the same address", "LMS checkers") }}
+    {{ lms_row("invalid-mailto", "Email links have a valid address", "LMS checkers") }}
+    {{ lms_row("alt-too-long", "Alt text is 120 characters or less", "LMS checkers") }}
+    {{ lms_row("th-no-scope", "Table header cells say whether they label a row or a column (scope)", "LMS checkers; WCAG 1.3.1") }}
+    {{ lms_row("th-too-long", "Table header cells are 120 characters or less", "LMS checkers") }}
   </tbody>
 </table>
 {# only when the tool found something in this document #}
@@ -188,5 +188,5 @@
   </details>
   {% endif %}
 
-<p>Automated checks can’t judge everything, such as whether a heading fits the reading.</p>
+<p>Automated checks can’t judge everything.</p>
 {% endblock %}

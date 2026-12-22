@@ -153,6 +153,6 @@ the page images) with the remediated HTML page and the remediated PDF.</p>
 <th scope="col">PDF vs. HTML</th><th scope="col">Words and marks compared</th>
 <th scope="col">Result</th></tr></thead><tbody>{''.join(rows)}</tbody></table>
 {''.join(sections)}
-<p>Automated checks can’t judge everything, such as whether a heading fits the reading.</p>
+<p>Automated checks can’t judge everything.</p>
 </main></body></html>"""
     open(out_path, "w").write(page)
