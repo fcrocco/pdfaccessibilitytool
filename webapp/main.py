@@ -542,7 +542,7 @@ def review_page(request: Request, job_id: str, done: str = "", approved: int = 0
     status = jobs.review_status(job, result, review)
     return page(request, "review.html", title=f"{title_case(_review_label(status))}: {job['original_name']}", job=job,
                 result=result, review=review, items=_review_items(job, result, review),
-                suspects=result.get("ocr_suspects") or [], status=status,
+                suspects=result.get("ocr_suspects") or [], status=status, pictures=_image_index(job),
                 auto_fixes=_auto_corrections(result, review),
                 left=_review_left(status, review) if done else {},
                 notice={"saved": "Saved.", "approved_all": _approved_all_notice("image", approved)}.get(done, ""),
@@ -620,8 +620,8 @@ async def review_save(request: Request, job_id: str):
         return page(request, "review.html", status_code=400,
                     title=f"{title_case(_review_label(status))} (Errors): {job['original_name']}",
                     job=job, result=result, review=review, items=_review_items(job, result, review),
-                    suspects=result.get("ocr_suspects") or [], status=status,
-                auto_fixes=_auto_corrections(result, review),
+                    suspects=result.get("ocr_suspects") or [], status=status, pictures=_image_index(job),
+                    auto_fixes=_auto_corrections(result, review),
                     errors=errors, alt_max=ALT_MAX, busy=False)
     left = _review_left(jobs.review_status(job, result, review), review)
     if left:

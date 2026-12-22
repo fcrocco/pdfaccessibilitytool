@@ -309,7 +309,8 @@ Title, author and copyright notices are never stripped or altered. The source PD
 go into the HTML (`<meta>`) and the PDF's metadata unchanged; a meaningful source title stays the copy's title or
 appears in its text; and a copyright, licence or permission notice that repeats in the page margin
 (`verify.attribution_notices`) is content, not a running footer: one copy stays in the text (added back word for
-word at the end if extraction left it out). Any failure shows as “Not passed” on the report (`attribution_check`). A lost
+word at the end if extraction left it out). Before the checks run, `allowed_changes.restore_attribution` puts back,
+word for word, a notice, title, or author the page lost. Any failure left shows as “Not passed” on the report (`attribution_check`). A lost
 copyright notice also locks the files, as does a change outside the allowed list. A lost title or author in the
 file’s properties doesn’t lock them (the owner’s decision, December 22, 2026).
 

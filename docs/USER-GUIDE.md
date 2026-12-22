@@ -42,7 +42,7 @@ Open the review step from the document's page. It is called **Review Alt Text**,
   not "chart"). Put the detail of a chart or diagram in **Longer description**. Tick **Decorative** for images
   that add nothing (a repeated logo, an ornament). Then choose **Approve** (**Undo** takes it back).
 - **Equations** show a spoken form (what a screen reader says) and the LaTeX (which becomes MathML).
-- **Scans: proofread the scanned text.** A scan's words were read from page images by text recognition (OCR), which can misread them, so a person confirms the text. The list shows words that aren't in the dictionary. Compare each with the page.
+- **Scans: proofread the scanned text.** A scan's words were read from page images by text recognition (OCR), which can misread them, so a person confirms the text. The list shows words that aren't in the dictionary. Each has a picture of the printed word beside it.
   If it's a misread, type what is printed. Use **Other corrections** for misreads that happen to be real words.
   Only restore what's printed: don't fix the author's spelling or reword anything. Then choose
   **Approve Scanned Text**, which also covers the table numbers and the tool's own corrections.

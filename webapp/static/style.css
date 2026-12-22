@@ -95,6 +95,7 @@ table.data caption { text-align:left; font-weight:700; padding-bottom:.4rem; col
 table.data th, table.data td { border:0; border-bottom:1px solid var(--table-line); padding:.6rem .8rem; text-align:left; vertical-align:top; }
 table.data td + td, table.data th + td, table.data th + th, table.data td + th { border-left:1px solid var(--table-line); }
 table.data tbody tr:last-child > * { border-bottom:0; }
+.printed-word { max-width:24rem; height:2.6rem; width:auto; display:block; background:#fff; }
 table.data thead th { background:var(--info-bg); }
 table.data tbody tr:hover { background:var(--soft); }
 table.data tbody th { font-weight:600; }

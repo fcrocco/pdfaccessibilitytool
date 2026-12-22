@@ -67,24 +67,26 @@
 
   {% if status.scanned %}
   <h2 id="ocr-heading">Proofread the Scanned Text</h2>
-  <p>{% if result.page_readers %}{{ result.page_readers.scanned_words | capitalize_first }} {{ 'is a scan' if result.page_readers.scanned | length == 1 else 'are scans' }}{% else %}This is a scan{% endif %}, so some words may be misread. Compare each word below with the original page. If it’s wrong, type what is printed. If it’s right, leave the box empty. Don’t fix the author’s spelling.</p>
+  <p>{% if result.page_readers %}{{ result.page_readers.scanned_words | capitalize_first }} {{ 'is a scan' if result.page_readers.scanned | length == 1 else 'are scans' }}{% else %}This is a scan{% endif %}, so some words may be misread. If the tool read a word wrong, type what the picture shows. If it’s right, leave the box empty. Don’t fix the author’s spelling.</p>
+  {# the scan itself, cut out around the word (documents from before this was added have none until their next rebuild) #}
+  {% macro printed(key, word) %}{% if pictures.get(key) %}<img class="printed-word" loading="lazy" src="/jobs/{{ job.id }}/images/{{ pictures[key] }}" alt="Scan of the words “{{ word }}”">{% else %}No picture{% endif %}{% endmacro %}
   {% set fixes = review.fixes or {} %}
   {% if suspects %}
   <table class="data">
     <caption>Possible misreads ({{ suspects|length }})</caption>
-    <thead><tr><th scope="col">OCR read</th><th scope="col">In context</th><th scope="col">Printed text, if different</th></tr></thead>
+    <thead><tr><th scope="col">Tool read</th><th scope="col">Printed in the scan</th><th scope="col">Correction, if needed</th></tr></thead>
     <tbody>
     {% for s in suspects %}
       <tr>
         <th scope="row" id="sw_{{ loop.index0 }}">{{ s.word }}</th>
-        <td>…{{ s.context }}…</td>
+        <td>{% if pictures.get("word:" ~ s.word) %}{{ printed("word:" ~ s.word, s.context | trim) }}{% else %}…{{ s.context }}…{% endif %}</td>
         <td><input type="hidden" name="suspect_word_{{ loop.index0 }}" value="{{ s.word }}">
             <input type="text" name="suspect_fix_{{ loop.index0 }}" aria-labelledby="fixlbl sw_{{ loop.index0 }}" value="{{ fixes.get(s.word, '') }}"></td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
-  <span id="fixlbl" hidden>Printed text for</span>
+  <span id="fixlbl" hidden>Correction for</span>
   {% else %}
   <p>No suspect words were found.</p>
   {% endif %}
@@ -94,14 +96,15 @@
   {% if tsus %}
   {% set tfixes = review.table_fixes or {} %}
   <h3 id="table-numbers-heading">Check Numbers in Scanned Tables</h3>
-  <p>These numbers may be misread. If one is wrong, type the number that is printed. If it’s right, leave the box empty.</p>
+  <p>These numbers may be misread. If one is wrong, type the number the picture shows. If it’s right, leave the box empty.</p>
   <table class="data">
     <caption>Numbers to Check ({{ tsus|length }})</caption>
-    <thead><tr><th scope="col">Number</th><th scope="col">Where</th><th scope="col">Printed number, if different</th></tr></thead>
+    <thead><tr><th scope="col">Tool read</th><th scope="col">Printed in the scan</th><th scope="col">Where</th><th scope="col">Correction, if needed</th></tr></thead>
     <tbody>
     {% for t in tsus %}
       <tr>
         <th scope="row" id="tn_{{ loop.index0 }}">{{ t.read_as }}{% if t.changed_to %} (changed to {{ t.changed_to }}){% endif %}</th>
+        <td>{{ printed("table:" ~ t.key, t.read_as) }}</td>
         <td>{{ t.table }}, page {{ t.page }}: row “{{ t.row or '(no label)' }}”, column “{{ t.column }}”</td>
         <td><input type="hidden" name="table_key_{{ loop.index0 }}" value="{{ t.key }}">
             <input type="text" name="table_fix_{{ loop.index0 }}" aria-labelledby="tnlbl tn_{{ loop.index0 }}" value="{{ tfixes.get(t.key, '') }}"></td>
@@ -109,20 +112,21 @@
     {% endfor %}
     </tbody>
   </table>
-  <span id="tnlbl" hidden>Printed number for</span>
+  <span id="tnlbl" hidden>Correction for</span>
   {% endif %}
   <input type="hidden" name="table_count" value="{{ tsus|length }}">
 
   <h3 id="auto-heading">Corrections the Tool Made on Its Own</h3>
   {% if auto_fixes %}
-  <p>The tool replaced these misreads with real words. If the page really prints the first spelling, tick <strong>Undo</strong>.</p>
+  <p>The tool replaced these misreads with real words. If the picture shows the first spelling, tick <strong>Undo</strong>.</p>
   <table class="data">
     <caption>Automatic corrections ({{ auto_fixes|length }})</caption>
-    <thead><tr><th scope="col">OCR read</th><th scope="col">Changed to</th><th scope="col">Times</th><th scope="col">Undo</th></tr></thead>
+    <thead><tr><th scope="col">Tool read</th><th scope="col">Printed in the scan</th><th scope="col">Changed to</th><th scope="col">Times</th><th scope="col">Undo</th></tr></thead>
     <tbody>
     {% for a in auto_fixes %}
       <tr>
         <th scope="row" id="ab_{{ loop.index0 }}">{{ a.before }}</th>
+        <td>{{ printed("fix:" ~ a.before, a.before) }}</td>
         <td id="aa_{{ loop.index0 }}">{{ a.after }}</td>
         <td>{{ a.count if not a.undone else 'Undone' }}</td>
         <td><input type="hidden" name="auto_before_{{ loop.index0 }}" value="{{ a.before }}">
@@ -132,7 +136,7 @@
     {% endfor %}
     </tbody>
   </table>
-  <span id="undolbl" hidden>Undo, keep as OCR read:</span>
+  <span id="undolbl" hidden>Undo, keep as first read:</span>
   {% else %}
   <p>None.</p>
   {% endif %}
@@ -149,7 +153,7 @@
     {% for a, b in rows %}
     {% set rerr = (errors | selectattr(0, 'equalto', 'extra_to_' ~ loop.index0) | list) %}
     <div class="pair">
-      <div><label for="extra_from_{{ loop.index0 }}">Correction {{ loop.index }}: OCR read</label>
+      <div><label for="extra_from_{{ loop.index0 }}">Correction {{ loop.index }}: tool read</label>
         <input type="text" id="extra_from_{{ loop.index0 }}" name="extra_from_{{ loop.index0 }}" value="{{ a }}"></div>
       <div><label for="extra_to_{{ loop.index0 }}">Printed text</label>
         {% if rerr %}<p class="field-error" id="extra_to_{{ loop.index0 }}-error">{{ rerr[0][1] }}</p>{% endif %}
@@ -161,7 +165,7 @@
   <div class="approve-all" id="approve-ocr">
     {% if review.ocr_reviewed %}{{ approve_row('ocr', true, 'scanned text') }}
     {% else %}<button type="submit" class="button" name="action" value="approve:ocr" aria-describedby="approve-ocr-hint">Approve Scanned Text</button>
-    <span class="hint" id="approve-ocr-hint">Confirms that you compared the words{% if tsus %}, table numbers,{% endif %} and corrections above with the original pages.</span>{% endif %}
+    <span class="hint" id="approve-ocr-hint">Confirms that you compared the words{% if tsus %}, table numbers,{% endif %} and corrections above with their pictures.</span>{% endif %}
   </div>
   {% endif %}
 

@@ -299,6 +299,39 @@ def test_attribution_check_catches_a_dropped_author_or_notice(tmp_path):
     assert not allowed_changes.attribution_check("x.pdf", doc, retitled, None, [])["ok"]
 
 
+def test_lost_notice_title_and_author_are_put_back(tmp_path, monkeypatch):
+    """The repair runs before the review: what the page lost comes back word for word, in both copies."""
+    import pymupdf
+    from pdfa11y import render
+    path = str(tmp_path / "lost.pdf")
+    src = pymupdf.open()
+    for i in range(3):
+        page = src.new_page()
+        page.insert_text((72, 100), f"Body text of page {i + 1} for the reading.", fontsize=11)
+        page.insert_text((72, 780), "© 2020 Example & Sons Press. All rights reserved.", fontsize=8)
+    src.set_metadata({"title": "Lost Title Reading", "author": "A. Author"})
+    src.save(path)
+    real = render.render_html
+
+    def loses(*a, **k):
+        out = real(*a, **k)
+        out = re.sub(r"<p[^>]*>© 2020[^<]*</p>", "", out)
+        out = re.sub(r'<meta name="author"[^>]*>', "", out)
+        out = re.sub(r"<title>.*?</title>", "<title>Something else</title>", out).replace("Lost Title Reading", "Else")
+        return out
+    monkeypatch.setattr(render, "render_html", loses)
+    from pdfa11y.pipeline import remediate
+    r = remediate(path, str(tmp_path / "out"), name="lost", ai=False)
+    assert r["attribution_check"]["ok"], r["attribution_check"]
+    assert r["content_check"]["identical"], r["content_check"]["unexplained"]
+    assert any("Put back from the original" in n for n in r["notes"])
+    page = open(r["outputs"]["html"]).read()
+    assert page.count("© 2020 Example &amp; Sons Press. All rights reserved.") == 1
+    pdf = pymupdf.open(r["outputs"]["pdf"])
+    assert (pdf.metadata["title"], pdf.metadata["author"]) == ("Lost Title Reading", "A. Author")
+    assert "All rights reserved." in " ".join(p.get_text() for p in pdf)
+
+
 def test_cover_page_only_with_approved_wording_and_only_when_asked():
     from pdfa11y import allowed_changes
     notice = allowed_changes.fair_use_notice()

@@ -354,10 +354,48 @@ def meaningful_title(title: str) -> bool:
                                              title, re.I)
 
 
-def attribution_check(src: str, doc, html_str: str, pdf_path: str | None, notices: list) -> dict:
+def restore_attribution(html_str: str, doc, notices: list) -> tuple:
+    """Before anyone reviews the copy: a copyright notice, title, or author the page lost is put back from the
+    original, word for word. A notice goes at the end of the document; the title and author go in the page's
+    details, which the PDF's come from. Returns (html, what was put back). Nothing is guessed: every word comes
+    from the source's own lines or details."""
+    import html as H
+    # quick look first, without parsing the page: nearly every document has nothing to put back
+    squash = lambda t: re.sub(r"\s+", "", H.unescape(re.sub(r"<[^>]+>", "", t)))
+    head, _, body = html_str.partition("</head>")
+    meta = {k: _norm(v) for k, v in (getattr(doc, "meta", None) or {}).items()}
+    text = squash(body)
+    if all(re.sub(r"\s+", "", n) in text for n in notices) \
+            and all(not meta.get(k) or f'content="{H.escape(meta[k])}"' in head for k in ("author", "subject", "keywords")) \
+            and (not meaningful_title(meta.get("title", "")) or squash(meta["title"]).lower() in (squash(head) + text).lower()):
+        return html_str, []
+    check = attribution_check("", doc, html_str, None, notices)
+    done = []
+    for v in check["violations"]:
+        what, value = v["what"], v["text"]
+        if "notice" in what:
+            at = max(html_str.rfind("</main>"), 0) or html_str.rfind("</body>")
+            html_str = html_str[:at] + f'<p class="attribution">{H.escape(value)}</p>\n' + html_str[at:]
+            done.append("copyright notice")
+        elif "title" in what:
+            html_str = re.sub(r"<title>.*?</title>", lambda m: f"<title>{H.escape(value)}</title>", html_str, count=1, flags=re.S)
+            doc.title = value
+            done.append("title")
+        else:
+            key = what.split()[0]
+            name = {"author": "author", "subject": "description", "keywords": "keywords"}[key]
+            head, _, rest = html_str.partition("</head>")
+            head = re.sub(rf'<meta name="{name}"[^>]*>\n?', "", head)
+            html_str = head + f'<meta name="{name}" content="{H.escape(value)}">\n</head>' + rest
+            done.append(key)
+    return html_str, done
+
+
+def attribution_check(src: str, doc, html_str: str, pdf_path: str | None, notices: list, pdf_same: bool = False) -> dict:
     """Attribution is never stripped or altered: the source's author (and subject and keywords) reach the HTML and
     PDF metadata unchanged, its title is still the copy's title or text, and every copyright, licence or
-    permission notice (verify.attribution_notices) is in the copy's text.
+    permission notice (verify.attribution_notices) is in the copy's text. pdf_same: the PDF was already found to hold
+    exactly the page's text, so a notice on the page is in the PDF too, however its lines are broken there.
     Returns {"ok", "author", "title", "notices", "violations"}."""
     from bs4 import BeautifulSoup
     meta = getattr(doc, "meta", None) or {}
@@ -395,7 +433,7 @@ def attribution_check(src: str, doc, html_str: str, pdf_path: str | None, notice
     for n in notices:
         if squash(n) not in squash(text):
             bad.append({"what": "copyright or permission notice missing from the HTML", "text": n})
-        elif pdf_path and squash(n) not in squash(pdf_text):
+        elif pdf_path and not pdf_same and squash(n) not in squash(pdf_text):
             bad.append({"what": "copyright or permission notice missing from the PDF", "text": n})
     return {"ok": not bad, "author": meta.get("author", ""), "title": title if meaningful else "",
             "notices": notices, "violations": bad}

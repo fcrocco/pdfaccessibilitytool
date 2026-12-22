@@ -140,6 +140,23 @@ def _dictionary(lang: str):
     return _DICTS[lang]
 
 
+def proof_pictures(suspects, doc) -> dict:
+    """What the scan prints where the reviewer has something to proofread, so nobody has to open the original:
+    {"word:<as read>" | "fix:<as read>" | "table:<cell key>": PNG}. Adds each suspect word's page to its entry."""
+    from . import extract_scan
+    fixed = list(dict.fromkeys([c["before"] for c in doc.corrections or []
+                                if c.get("category") == "OCR correction (look-alike characters)" and c.get("before")]
+                               + sorted(extract_scan.KEEP_AS_READ)))
+    wanted = [(s["word"], s["context"]) for s in suspects] + [(max(w.split() or [""], key=len), "") for w in fixed]
+    found = extract_scan.word_pictures(wanted)
+    out = {f"table:{k}": png for k, png in extract_scan.TABLE_PNG.items()}
+    for s, hit in zip(suspects, found):
+        if hit:
+            s["page"], out["word:" + s["word"]] = hit
+    out.update({"fix:" + w: hit[1] for w, hit in zip(fixed, found[len(suspects):]) if hit})
+    return out
+
+
 def suspect_words(doc, limit: int = 200):
     """Words OCR produced that are not in the dictionary: a proofreading list for the reviewer. A passage in
     another language (a French letter quoted in an English article) is checked against that language's
@@ -982,6 +999,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     if applied_fixes:
         doc.notes.append(f"Applied {applied_fixes} proofreading corrections from the reviewer’s fixes file.")
     suspects = suspect_words(doc) if scanned else []
+    printed = proof_pictures(suspects, doc) if scanned else {}
 
     # ---- attribution: author/subject/keywords from the source, and copyright notices kept in the text
     if own is not None:
@@ -1102,6 +1120,10 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
 
     # ---- render
     html_str = render.render_html(doc, alts, icons)
+    # the tool fixes what it finds wrong before a person sees it: a lost notice, title, or author is put back
+    html_str, restored = allowed_changes.restore_attribution(html_str, doc, notices)
+    if restored:
+        doc.notes.append(f"Put back from the original: {', '.join(dict.fromkeys(restored))}.")
     from . import language
     lang_note = f"Marked the document’s language as {language.NAMES.get(doc.lang, doc.lang)}"
     parts = getattr(doc, "lang_parts", {}) or {}
@@ -1124,6 +1146,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
 
     has_math = any(b.kind == "equation" for b in doc.blocks) or bool(getattr(doc, "math", None))
     pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
+    if has_math and restored:
+        pdf_html, _ = allowed_changes.restore_attribution(pdf_html, doc, notices)
     lap("allowed-changes check")
     from .scan_cache import fingerprint
     render.render_pdf(pdf_html, pdf_path, doc.title, fingerprint(upload),
@@ -1131,7 +1155,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     lap("build the PDF")
     pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
     lap("PDF text check")
-    attribution = allowed_changes.attribution_check(src, doc, html_str, pdf_path, notices)
+    attribution = allowed_changes.attribution_check(src, doc, html_str, pdf_path, notices, pdf_text["identical"])
     # every picture on the original's pages is in both copies, unchanged (or an allowed page-layout difference)
     images_kept = verify.image_check(src, html_str, pdf_path, set(scan_pages) if split else scanned,
                                      getattr(doc, "composite_figures", ()))
@@ -1186,7 +1210,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     imgdir = os.path.join(outdir, "images")
     os.makedirs(imgdir, exist_ok=True)
     manifest = {}
-    for key, png in images.items():
+    for key, png in {**images, **printed}.items():
         if not png:
             continue
         fn = hashlib.sha1(key.encode()).hexdigest()[:16] + ".png"
