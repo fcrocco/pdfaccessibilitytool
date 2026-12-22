@@ -8,7 +8,7 @@
 {% elif locked %}
 <div class="panel panel-warn">
   <h2>Not Ready Yet</h2>
-  <p>{% if job.status in ('queued', 'running') %}The files are being rebuilt. You can download them when that finishes and every step is done.{% else %}<a href="/jobs/{{ job.id }}">Finish the steps on the document’s page</a> to download the files for students.{% endif %}</p>
+  <p>{% if job.status in ('queued', 'running') %}The files are being rebuilt. You can download them when that finishes and every step is done.{% else %}<a href="/jobs/{{ job.id }}">Finish the steps on the document’s page</a> to download the accessible files.{% endif %}</p>
 </div>
 {% else %}
 <div class="notice"><p>These are the final files.</p></div>
@@ -25,7 +25,7 @@
 </ul>
 {% endif %}
 <h2>Reports</h2>
-<p>For your records, not for students.</p>
+<p>For your records. You don’t need to share these.</p>
 <ul class="downloads file-cards">
   {% if outputs.report %}<li class="file-report"><a href="/jobs/{{ job.id }}/files/report" download>Accessibility report</a>
     <span class="hint">Shows that the text matches the original. <a href="/jobs/{{ job.id }}/report">Read it in the browser<span class="visually-hidden">: accessibility report</span></a>.</span></li>{% endif %}

@@ -34,7 +34,7 @@
         <label for="alt_{{ it.i }}">Spoken form (how a screen reader says the equation)</label>
         <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="3" {% if err %}aria-invalid="true" aria-describedby="alt_{{ it.i }}-error"{% endif %}>{{ it.alt }}</textarea>
         <label for="latex_{{ it.i }}">Equation in LaTeX (becomes MathML in the HTML)</label>
-        {% if not it.approved and it.source == 'ai-draft' %}<p class="hint">AI wrote this. Check it against the image. Students see the image until you approve it.</p>{% endif %}
+        {% if not it.approved and it.source == 'ai-draft' %}<p class="hint">AI wrote this. Check it against the image. Readers see the image until you approve it.</p>{% endif %}
         <textarea id="latex_{{ it.i }}" name="latex_{{ it.i }}" rows="2" class="mono">{{ it.latex }}</textarea>
         {% else %}
         <label for="alt_{{ it.i }}">Alt text</label>

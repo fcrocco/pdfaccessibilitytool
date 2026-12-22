@@ -65,7 +65,7 @@
   {{ rebuild_panel() }}
   {% if start == 0 and unmatched %}
   <h2>Left as Styled Text ({{ unmatched | length }})</h2>
-  <p>The tool couldn’t read these for certain, so students get them as printed. Approve each one to keep it that way.</p>
+  <p>The tool couldn’t read these for certain, so readers get them as printed. Approve each one to keep it that way.</p>
   {% for u in unmatched %}
   {% set i = 'u' ~ loop.index0 %}
   <fieldset class="review-item formula-item{% if u.approved %} is-approved{% endif %}" id="row-{{ i }}">

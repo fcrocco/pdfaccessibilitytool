@@ -3,7 +3,7 @@
 {% block content %}
 <div class="hero">
   <h1>Upload a PDF</h1>
-  <p>Turn a course reading into an accessible HTML page and a tagged PDF in three steps.</p>
+  <p>Turn a PDF into an accessible HTML page and a tagged PDF in three steps.</p>
   <ol class="hero-steps" aria-label="Steps">
     <li><span class="step-no" aria-hidden="true">1</span>Upload</li>
     <li><span class="step-no" aria-hidden="true">2</span>Review</li>
@@ -41,13 +41,13 @@
   </div>
   <div class="field" data-new-folder>
     <label for="folder">New folder name</label>
-    <p class="hint" id="folder-hint">Any name you like, such as a course, a department, or a project.<span class="no-js-only"> Leave it blank to use the folder picked above.</span></p>
+    <p class="hint" id="folder-hint">Any name you like, such as a department, a project, or a topic.<span class="no-js-only"> Leave it blank to use the folder picked above.</span></p>
     <input type="text" id="folder" name="folder" maxlength="100" autocomplete="off" aria-describedby="folder-hint" value="{{ form.folder or '' }}">
   </div>
   {% else %}
   <div class="field">
     <label for="folder">Folder <span class="optional">(optional)</span></label>
-    <p class="hint" id="folder-hint">Any name you like, such as a course, a department, or a project. Lets you filter the All documents page by folder.</p>
+    <p class="hint" id="folder-hint">Any name you like, such as a department, a project, or a topic. Lets you filter the All documents page by folder.</p>
     <input type="text" id="folder" name="folder" maxlength="100" autocomplete="off" aria-describedby="folder-hint" value="{{ form.folder or '' }}">
   </div>
   {% endif %}
@@ -73,7 +73,7 @@
       <input type="checkbox" id="notice" name="notice" value="1" aria-describedby="notice-hint" {% if form.notice %}checked{% endif %}>
       <label for="notice">Add a fair use cover page</label>
     </div>
-    <p class="hint" id="notice-hint">Optional. Adds “About this accessible copy” as a separate first page: it says the text is unchanged, the copy is for students in this course only, and cites fair use (17 U.S.C. § 107) and § 121. You can remove it later from the document’s page.</p>
+    <p class="hint" id="notice-hint">Optional. Adds “About this accessible copy” as a separate first page: it says the text is unchanged, asks people not to share the copy, and cites fair use (17 U.S.C. § 107) and § 121. You can remove it later from the document’s page.</p>
   </div>
   {% if settings.retention_days > 0 %}<p class="hint">Your files are deleted after {{ settings.retention_days }} days, so download your finished copies before then.</p>{% endif %}
   <button type="submit" class="button">Upload and make accessible</button>

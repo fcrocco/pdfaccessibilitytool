@@ -83,7 +83,7 @@
     <input type="checkbox" id="math_free" name="math_free" value="on" aria-describedby="math_free_hint" {% if math.free %}checked{% endif %}>
     <label for="math_free">Read formulas as math</label>
   </div>
-  <p class="hint" id="math_free_hint">The tool rebuilds formulas from the letters the PDF already holds, then reads the remaining equations with a free model from IBM (Granite-Docling) on this computer, so no document leaves it. Free for any use, including courses (Apache 2.0).</p>
+  <p class="hint" id="math_free_hint">The tool rebuilds formulas from the letters the PDF already holds, then reads the remaining equations with a free model from IBM (Granite-Docling) on this computer, so no document leaves it. Free for any use (Apache 2.0).</p>
   <div class="checkbox">
     <input type="checkbox" id="math_arxiv" name="math_arxiv" value="on" aria-describedby="math_arxiv_hint" {% if math.arxiv %}checked{% endif %}>
     <label for="math_arxiv">Also use the article’s LaTeX from arXiv</label>
@@ -93,7 +93,7 @@
     <input type="checkbox" id="math_marker" name="math_marker" value="on" aria-describedby="math_marker_hint" checked>
     <label for="math_marker">Use the Marker model on this computer</label>
   </div>
-  <p class="hint" id="math_marker_hint">Marker reads formulas instead of the free model while this is ticked. Its model is free only for research and personal use, so it isn’t covered for courses. Once unticked, this choice is hidden.</p>
+  <p class="hint" id="math_marker_hint">Marker reads formulas instead of the free model while this is ticked. Its model is free only for research and personal use, so using it here may need a license. Once unticked, this choice is hidden.</p>
 {% endif %}  <div class="actions-inline"><button type="submit" class="button">Save</button></div>
 </form>
 {% endblock %}

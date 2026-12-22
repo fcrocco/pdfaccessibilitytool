@@ -3,13 +3,14 @@
 {% block content %}
 <h1>About and Privacy</h1>
 <h2>What Does This Tool Do?</h2>
-<p>It makes course PDFs accessible to students who use screen readers and other assistive technology. You upload a file, do a quick review, and download the accessible copies.</p>
+<p>It makes PDFs accessible to people who use screen readers and other assistive technology. You upload a file, do a quick review, and download the accessible copies.</p>
 <h2>Does It Change the Author’s Words?</h2>
 <p>No. It adds what assistive technology needs, such as headings and picture descriptions, and checks the text against the original.</p>
 <h2>What About Copyright?</h2>
-<p>The tool keeps the title, author, and copyright notices. Share the accessible copies only with students in your course.</p>
+<p>The tool keeps the title, author, and copyright notices. An accessible copy has the same owner as the original, so share it only with people you’re allowed to share the original with. Please don’t post it publicly unless you have permission.</p>
 <h2>Who Can See My Files?</h2>
-<p>{% if settings.multi_user %}Only you can open them in the tool. {% endif %}{% if settings.retention_days > 0 %}They’re deleted after {{ settings.retention_days }} days, or sooner if you delete them.{% else %}They’re kept until you delete them.{% endif %} Please don’t upload files with student information, such as names or grades.</p>
+<p>{% if settings.multi_user %}Only you can open them in the tool. {% endif %}{% if settings.retention_days > 0 %}They’re deleted after {{ settings.retention_days }} days, or sooner if you delete them.{% else %}They’re kept until you delete them.{% endif %} Please don’t upload files with other people’s private information, such as grades or medical details.</p>
+<p>The tool keeps approved picture descriptions and formula fixes, without names, to suggest them again.</p>
 <h2>How Is AI Used?</h2>
 {% if ai_available %}
 {% set outside = alt_available and (ai.provider == 'anthropic' or ai.where == 'online') %}

@@ -169,8 +169,8 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
   <h3 id="found-here">Found in This Document</h3>
   <ul>
     {% if ff.xfa == 'dynamic' %}<li>This is a dynamic Adobe form, which the tool can’t convert. The copies hold only its “Please wait” page.</li>
-    {% elif lost %}<li>{{ lost }} of the form’s {{ ff.count }} fill-in box{{ '' if ff.count == 1 else 'es' }} can’t be filled in on the accessible copies, so students need the original form as well.</li>
-    {% elif ff.count and ff.count >= 40 %}<li>This is a dense form, so its boxes may sit apart from their printed labels. Give students the original form as well.</li>{% endif %}
+    {% elif lost %}<li>{{ lost }} of the form’s {{ ff.count }} fill-in box{{ '' if ff.count == 1 else 'es' }} can’t be filled in on the accessible copies, so readers need the original form as well.</li>
+    {% elif ff.count and ff.count >= 40 %}<li>This is a dense form, so its boxes may sit apart from their printed labels. Share the original form as well.</li>{% endif %}
     {% if unread %}<li>The formula reading didn’t finish, so the formulas stay as printed text.</li>{% endif %}
     {% for n in lost_eqs %}<li>{{ n }}</li>{% endfor %}
     {% if nums %}<li>{{ nums }} number{{ '' if nums == 1 else 's' }} in scanned tables may be misread{% if status.ocr_pending %}. {{ 'It is' if nums == 1 else 'They are' }} listed on the {% if standalone %}review page{% else %}<a href="/jobs/{{ job.id }}/review">review page</a>{% endif %}{% else %}. A person approved the scanned text{% endif %}.</li>{% endif %}

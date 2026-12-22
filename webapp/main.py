@@ -869,7 +869,7 @@ FIELD_KINDS = {"text": "Text box", "checkbox": "Tick box", "radio": "Option butt
 FIELD_WHY = {"none": "No printed words were found next to this box.",
              "form": "No printed words were found next to this box, so the name comes from the form program.",
              "number": "The name is only a number or a code.",
-             "same": "Another box on this page has the same name, so a student can’t tell them apart."}
+             "same": "Another box on this page has the same name, so readers can’t tell them apart."}
 
 
 def _field_rows(result, review):

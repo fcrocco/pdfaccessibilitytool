@@ -13,7 +13,7 @@ On your own computer there is no sign-in.
 
 ## 1. Upload
 
-Go to **Upload**, drag the PDF into the large dashed box (or click **Choose a file**), and optionally pick one of your **folders** from the menu, or choose **New folder…** and type a name (a course, department, project, or anything else), so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; you can change a document's folder on its page.
+Go to **Upload**, drag the PDF into the large dashed box (or click **Choose a file**), and optionally pick one of your **folders** from the menu, or choose **New folder…** and type a name (a department, project, or anything else), so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; you can change a document's folder on its page.
 
 **AI-drafted alt text**: turn on the switch to have AI write a first draft of each image's alt text. The switch
 is greyed out until an AI service is set up on the **AI settings** page (choose an online AI service and enter its API address, model, and key, or
@@ -76,7 +76,7 @@ approved, or when you choose **Rebuild the Document**.
 - **Accessible HTML page**: one file. Upload it to your LMS as a file, or paste it into a page.
 - **Tagged PDF**: same content as the HTML, as a single-column PDF/UA file.
 
-Under **Reports** (for your records, not for students), each as one HTML file that opens in any browser:
+Under **Reports** (for your records), each as one HTML file that opens in any browser:
 
 - **Accessibility report**: a snapshot of the latest version, comparing its text word for word with the
   original PDF. Keep it as evidence that the text is unchanged.
@@ -85,7 +85,7 @@ Under **Reports** (for your records, not for students), each as one HTML file th
   the document's files, so download it if you want to keep it.
 - **AI use log**: every request the document sent to an AI model, with the exact text sent with each image.
 
-The two files for students are locked until every step on the document's page is done, including opening the
+The two accessible files are locked until every step on the document's page is done, including opening the
 accessibility report. Until then, the preview says "Draft: Not Yet Reviewed." The reports are always open.
 
 Share the tagged PDF just as you downloaded it. Print or Save as PDF makes a new file without the tags, form
@@ -97,4 +97,4 @@ documents takes you back to that document.
 
 - The output is reflowed into one column. Content and order are kept; the original page design isn't.
 - Documents and their files are deleted automatically after 30 days (or whatever your server is set to).
-- Post accessible documents only to the course's enrolled students, and keep the original copyright notice.
+- Share accessible documents only with the people they were made for, and keep the original copyright notice.
