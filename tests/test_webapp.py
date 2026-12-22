@@ -86,7 +86,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
         assert "<td>WCAG 1.3.1 Info and Relationships (A)</td>" in text
         assert "To respect copyright, the tool checks that" in text and ">Allowed differences</th>" in text and "<details" not in text.split('id="found-and-fixed"')[0].split('id="content-check"')[1]
         results = re.findall(r"<td>([^<]*(?:<strong>[^<]*</strong>[^<]*)?)</td></tr>", text[text.index("Accessibility Test Results"):])
-        assert len(results) > 15 and all(re.match(r"\s*(<strong>Not passed:</strong> .|Passed|Doesn’t apply: no |Didn’t run)", r)
+        assert len(results) > 15 and all(re.match(r"\s*(<strong>Not passed:</strong> .|Passed|Not applicable|Didn’t run)", r)
                                          for r in results), results
         assert "Changes made" not in text and "emediat" not in text
     assert "1.3.1 Info and Relationships" in client.get(f"/jobs/{job_id}/changes").text      # the rule behind each change
@@ -895,7 +895,7 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     p.write_text(json.dumps(r))
     for path in ("report", "files/report"):
         text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/{path}").text))
-        for words in ("Every table has a caption LMS checker rule Doesn’t apply: no tables", "Not passed: 2 vague links",
+        for words in ("Every table has a caption LMS checker rule Not applicable", "Not passed: 2 vague links",
                       "Not passed: 2 figures have no alt text", "Not passed: no language", "Not passed: 1 empty tag",
                       "without sideways scrolling WCAG 1.4.10 Didn’t run", "Title, author, and copyright notices match the original None Not passed: 1 difference, listed below",
                       "Text in the PDF matches the original None Passed", "Images in the HTML page and PDF match the original None Passed",
@@ -962,7 +962,7 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     r["pdf_structure"].update(figures=0, figures_with_alt=0)
     r["alts"] = {"k": {"alt": "", "decorative": True}}
     p.write_text(json.dumps(r))
-    assert "Doesn’t apply: every image is marked decorative" in client.get(f"/jobs/{job_id}/report").text
+    assert re.search(r"Figures in the PDF have alt text</th><td>[^<]*</td><td>Not applicable</td>", client.get(f"/jobs/{job_id}/report").text)
 
 
 def test_report_names_every_allowed_difference_plainly():

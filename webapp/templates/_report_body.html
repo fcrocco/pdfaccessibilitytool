@@ -17,12 +17,12 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 {% set viol = ((ac.violations or []) if ac else []) + ((at.violations or []) if at else []) %}
 {% set ic = result.image_check %}
 {% macro allowed(counts) %}{% for name, n in counts | allowed_differences %}{{ name }}: {{ '{:,}'.format(n) }}{% if not loop.last %}<br>{% endif %}{% else %}None{% endfor %}{% endmacro %}
-{# every comparison reports in the words the accessibility tests use. n: differences that aren't allowed ones; absent: why
+{# every comparison reports in the words the accessibility tests use. n: differences that aren't allowed ones; absent:
    there was nothing to compare; confirmable: a person may confirm them (never a lost title, author, or notice);
    text: a scan's words were compared as the tool read them, so they match the original once a person approves them #}
-{% macro result_of(ok, n, absent="", confirmable=True, text=False) %}{% set count = '{:,}'.format(n) ~ ' difference' ~ ('' if n == 1 else 's') %}
+{% macro result_of(ok, n, absent=False, confirmable=True, text=False) %}{% set count = '{:,}'.format(n) ~ ' difference' ~ ('' if n == 1 else 's') %}
 {%- if ok and text and status.ocr_pending %}Waiting for the scanned text to be approved
-{%- elif ok %}{{ "Doesn’t apply: " ~ absent if absent else "Passed" }}
+{%- elif ok %}{{ "Not applicable" if absent else "Passed" }}
 {%- elif confirmable and status.diffs_confirmed %}Passed: a person confirmed {{ count }}
 {%- else %}<strong>Not passed:</strong> {{ count }}, listed below{% endif %}{% endmacro %}
 <table class="data">
@@ -33,8 +33,8 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
     {# the PDF is compared with the HTML page, so it matches the original only when the HTML page does too, and a
        difference between the HTML page and the original is in the PDF as well #}
     <tr><th scope="row">Text in the PDF matches the original</th><td>{{ 'Same as the HTML page' if cc.allowed_differences else 'None' }}</td><td>{{ result_of(cc.identical and pt.identical, cc.unexplained_count + pt.differences | sum(attribute="count"), text=True) }}</td></tr>
-    {% if ic %}<tr><th scope="row">Images in the HTML page and PDF match the original</th><td>{{ allowed(ic.allowed) }}</td><td>{{ result_of(ic.ok, ic.missing | length, "" if ic.kept or ic.allowed else "no images") }}</td></tr>{% endif %}
-    {% if at %}<tr><th scope="row">Title, author, and copyright notices match the original</th><td>None</td><td>{{ result_of(at.ok, (at.violations or []) | length, "" if at.title or at.author or at.notices else "none in the original", confirmable=False) }}</td></tr>{% endif %}
+    {% if ic %}<tr><th scope="row">Images in the HTML page and PDF match the original</th><td>{{ allowed(ic.allowed) }}</td><td>{{ result_of(ic.ok, ic.missing | length, not (ic.kept or ic.allowed)) }}</td></tr>{% endif %}
+    {% if at %}<tr><th scope="row">Title, author, and copyright notices match the original</th><td>None</td><td>{{ result_of(at.ok, (at.violations or []) | length, not (at.title or at.author or at.notices), confirmable=False) }}</td></tr>{% endif %}
   </tbody>
 </table>
 {% if standalone %}
@@ -122,7 +122,7 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 {% set f = (result.lms or []) | selectattr("rule", "equalto", rule) | first %}
 {% if result.lms is not defined %}{{ other(name, source, "Didn’t run") }}
 {% elif f %}{{ test(name, source, True, n_of(f.count, one, many), fixes=[fix]) }}
-{% elif size and not size[kind] %}{{ other(name, source, "Doesn’t apply: no " ~ {"tables": "tables", "links": "links", "emails": "email links", "images": "images with alt text", "headers": "table headers"}[kind]) }}
+{% elif size and not size[kind] %}{{ other(name, source, "Not applicable") }}
 {% else %}{{ test(name, source, False) }}{% endif %}{% endmacro %}
 <table class="data" aria-labelledby="test-results">
   <thead><tr><th scope="col">Test</th><th scope="col">Criterion</th><th scope="col">Result</th></tr></thead>
@@ -136,7 +136,7 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
     {% set missing = (["PDF/UA identifier"] if not ps.pdfua_identifier else []) + (["title"] if not ps.title else []) + (["language"] if not ps.lang else []) %}
     {{ test("The PDF has a PDF/UA identifier, a title, and a language", "PDF/UA; WCAG 2.4.2 and 3.1.1", missing, "no " ~ missing | join(" or ")) }}
     {# an image marked decorative needs no alt text and has no figure tag #}
-    {% if not ps.figures %}{{ other("Figures in the PDF have alt text", "WCAG 1.1.1", "Doesn’t apply: " ~ ("every image is marked decorative" if result.alts else "no figures")) }}
+    {% if not ps.figures %}{{ other("Figures in the PDF have alt text", "WCAG 1.1.1", "Not applicable") }}
     {% else %}{% set bare = ps.figures - (ps.figures_with_alt or 0) %}{{ test("Figures in the PDF have alt text", "WCAG 1.1.1", bare > 0, n_of(bare, "figure has", "figures have") ~ " no alt text", fixes=["review" if alts_open else "tool"]) }}{% endif %}
     {% if ps.form_fields and ps.form_fields.count %}{% set pf = ps.form_fields %}
     {% set why = ([n_of(pf.unnamed, "box has", "boxes have") ~ " no name"] if pf.unnamed else []) + ([n_of(pf.untagged, "box has", "boxes have") ~ " no tag"] if pf.untagged else []) %}
