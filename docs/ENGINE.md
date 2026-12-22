@@ -288,7 +288,7 @@ After every run the pipeline compares, word for word and mark for mark (case inc
 Differences are sorted into the allowed categories above (plus reading-order moves and spacing such as
 `β1` vs `β<sub>1</sub>`). Anything else is reported as an unexplained difference and the check fails. A lost space
 between two words ("Correspondingauthors") also fails. Results go in `content_check` and
-`pdf_text_check` in the result JSON; `pdfa11y.report.build()` writes a readable report.
+`pdf_text_check` in the result JSON; the web app shows them on the accessibility report (`_report_body.html`).
 
 ### The final check: only allowed changes (`allowed_changes.check`)
 

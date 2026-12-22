@@ -10,7 +10,7 @@
   <li><strong>AI:</strong> {% if alt_available %}this server can draft alt text with {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}. It’s off for every document unless the uploader turns it on. When on, only each image and the text near it are sent, and every request is listed on the document’s "AI use" page.{% else %}{% if not math_on %}turned off on this server. Nothing is sent to an AI model; staff write alt text on the review screen.{% endif %}{% endif %}{% if math_on %} Math reading is on: when a document’s AI switch is on, {% if math_arxiv %}the tool looks the article up on arXiv by its title (only the title is sent) and reads its formulas from the authors’ LaTeX{% if math_marker or math_free %}, and {% endif %}{% endif %}{% if math_marker or math_free %}a math-reading model on this server reads its formulas, and nothing else is sent anywhere{% endif %}.{% endif %}</li>
 </ul>
 <h2>The Content Rule</h2>
-<p>A remediated copy carries the original’s text unchanged. Text is added or replaced only where an accessibility requirement needs it, and every run checks this word for word. Every image is kept unchanged, except repeated logos and page decorations, which are left out as page layout. Title, author, and copyright or permission notices are always kept, in the text and in the file’s details.</p>
+<p>An accessible document carries the original’s text unchanged. Text is added or replaced only where an accessibility requirement needs it, and every run checks this word for word. Every image is kept unchanged, except repeated logos and page decorations, which are left out as page layout. Title, author, and copyright or permission notices are always kept, in the text and in the file’s details.</p>
 <h2>Limits</h2>
 <ul>
   <li>Automated checks can’t judge whether alt text or OCR text is accurate. A person approves both.</li>
@@ -18,5 +18,5 @@
   <li>Math within sentences stays as text; display equations become MathML.</li>
 </ul>
 <h2>Copyright and Licensed Materials</h2>
-<p>Post remediated copies only to the enrolled students of the course, and keep the original copyright notice. For library-licensed readings, check the license before allowing AI alt text.</p>
+<p>Post accessible documents only to the enrolled students of the course, and keep the original copyright notice. For library-licensed readings, check the license before allowing AI alt text.</p>
 {% endblock %}

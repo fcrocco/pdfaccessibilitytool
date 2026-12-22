@@ -957,7 +957,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         scan_raw_lines = list(sdoc.raw_lines)
         extract_digital.ICON_STORE.clear()
         extract_digital.FIELD_LABELS = dict(field_labels) if isinstance(field_labels, dict) else {}
-        tdoc = extract_digital.build_document(typed_copy, os.path.basename(src))
+        tdoc = extract_digital.build_document(typed_copy, os.path.basename(src), outdir)
         icons = dict(extract_digital.ICON_STORE)
         doc = mixed.merge(sdoc, tdoc, typed_pages, scan_pages)
         scanned = True                     # it has scanned pages: proofreading, and the scan rules of the checks
@@ -971,7 +971,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         from . import extract_digital
         extract_digital.ICON_STORE.clear()
         extract_digital.FIELD_LABELS = dict(field_labels) if isinstance(field_labels, dict) else {}
-        doc = extract_digital.build_document(src, os.path.basename(src))
+        doc = extract_digital.build_document(src, os.path.basename(src), outdir)
         icons = dict(extract_digital.ICON_STORE)
     if ours:
         carried.drop_added(doc)          # its contents list and table names: added again, not read twice
@@ -1168,6 +1168,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "low_conf_count": len(getattr(doc, "low_conf_words", [])),
         "outputs": {"html": html_path, "pdf": pdf_path},
         "lms": verify.lms_checks(html_str),
+        "html_counts": verify.html_counts(html_str),
         "seconds": round(time.time() - t0, 1),
         "step_seconds": steps,
         "ai": {"allowed": ai, "provider": provider.name, "requests": len(ai_log)},

@@ -374,6 +374,15 @@ def lms_checks(html_str: str) -> list:
     return issues
 
 
+def html_counts(html_str: str) -> dict:
+    """How many tables, links, and so on the page has, so the report can tell a passed check from one that had
+    nothing to look at."""
+    body = re.sub(r"<style.*?</style>", "", html_str, flags=re.S)
+    return {"tables": len(re.findall(r"<table\b", body)), "links": len(re.findall(r"<a\b[^>]*href=", body)),
+            "emails": len(re.findall(r'<a\b[^>]*href="mailto:', body, flags=re.I)),
+            "images": len(re.findall(r'<img\b[^>]*\salt="[^"]', body)), "headers": len(re.findall(r"<th\b", body))}
+
+
 def uneven_tables(body: str) -> list:
     """Tables whose rows don't all cover the same number of columns (counting colspan and rowspan): PDF/UA
     checkers such as veraPDF (rule 7.2-43) fail such a table, and a screen reader can't line its cells up.

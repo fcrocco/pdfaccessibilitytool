@@ -73,9 +73,18 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     assert job["status"] == "review", job["error"]
     done = client.get(f"/jobs/{job_id}").text
     assert "Steps to Finish Your Document" in done and "1 image to approve" in done and "No problems found" in done and "Is Being Processed" not in done
-    assert "Off for this document" in done and "What the Tool Found and Fixed" not in done      # details: accessibility report
+    assert "Off for this document" in done and "Accessibility Problems Found and Fixed" not in done      # details: accessibility report
     report = client.get(f"/jobs/{job_id}/report").text
-    assert "What the Tool Found and Fixed" in report
+    assert "Accessibility Problems Found and Fixed" in report
+    for text in (report, client.get(f"/jobs/{job_id}/files/report").text):
+        # two parts, and every test says how it went in the same words
+        assert text.index("<h2>Copyright</h2>") < text.index("Document Integrity Check") < text.index("<h2>Accessibility</h2>") \
+            < text.index("Accessibility Problems Found and Fixed") < text.index("Accessibility Test Results")
+        results = re.findall(r"<td>([^<]*(?:<strong>[^<]*</strong>[^<]*)?)</td></tr>", text[text.index("Accessibility Test Results"):])
+        assert len(results) > 15 and all(re.match(r"\s*(<strong>Not passed:</strong> .|Passed|Doesn’t apply: no |Didn’t run)", r)
+                                         for r in results), results
+        assert "Changes made" not in text and "emediat" not in text
+    assert "1.3.1 Info and Relationships" in client.get(f"/jobs/{job_id}/changes").text      # the rule behind each change
     # the report asks for nothing that isn't a step on the list
     for text in (report, client.get(f"/jobs/{job_id}/files/report").text):
         assert "A manual review of the accessible document is always recommended." in text and "Manual Review" not in text and "Found in This Document" not in text and "spot-check" not in text
@@ -152,7 +161,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert r.headers["content-disposition"] == "attachment; filename*=UTF-8''handout%20-%20change%20log.html"
     assert '<html lang="en">' in r.text and "<h1>Change Log: handout.pdf</h1>" in r.text
-    assert "Gray placeholder box" in r.text and "Remediation Run 2" in r.text
+    assert "Gray placeholder box" in r.text and "Processing Run 2" in r.text
     assert "not the accessibility report" in r.text
     r = client.get(f"/jobs/{job_id}/files/ai-log")
     assert r.status_code == 200
@@ -600,8 +609,8 @@ def test_check_form_boxes_page(app_env):
     assert "Review Form Boxes" in jp and "1 name to review" in jp
     assert "Not Ready Yet" in client.get(f"/jobs/{job_id}/download").text
     rep = client.get(f"/jobs/{job_id}/report").text
-    assert "Fill-in boxes have spoken names" in rep and "Passed: 2 of 2" in rep and "1 name to review" in rep
-    assert "Tab order through the fill-in boxes" in rep and "Yes, on every page" in rep
+    assert "Fill-in boxes have spoken names" in rep and "Passed. 1 name still to review" in rep
+    assert "The Tab key moves through the fill-in boxes in reading order" in rep
 
     fp = client.get(f"/jobs/{job_id}/fields").text
     assert "Names to Review (1 of 1 left)" in fp and "No printed words were found" in fp
@@ -855,7 +864,73 @@ def test_no_named_checkers_or_lms_in_what_people_see():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     seen = {p: open(p, encoding="utf-8").read() for p in
             glob.glob(os.path.join(root, "webapp", "templates", "*.html"))
-            + [os.path.join(root, "docs", "USER-GUIDE.md"), os.path.join(root, "pdfa11y", "report.py")]}
+            + [os.path.join(root, "docs", "USER-GUIDE.md")]}
     seen["messages"] = " ".join(main.MESSAGES.values()) + main.PRINTED_COPY
     seen["allowed changes"] = str(allowed_changes.itemized())
     assert {k: named.findall(v) for k, v in seen.items() if named.search(v)} == {}
+
+
+def test_report_says_what_did_not_pass(app_env, tmp_path):
+    """A failed test, a test with nothing to look at, and one that didn't run must not read as passed."""
+    client, webapp, pdfdir = app_env
+    job_id = upload(client, make_pdf(str(pdfdir / "fails.pdf"))).headers["location"].split("/jobs/")[1].split("?")[0]
+    while (j := webapp.db.claim_next()) and j != job_id:
+        webapp.worker.run_job(j)
+    webapp.worker.run_job(job_id)
+    job = webapp.db.get(job_id)
+    p = Path(webapp.jobs.run_dir(job_id, 1)) / f"{job['short_name']}_result.json"
+    r = json.loads(p.read_text())
+    assert set(r["html_counts"]) == {"tables", "links", "emails", "images", "headers"}
+    r["html_counts"].update(tables=0, headers=0, links=3)
+    r["lms"] = [{"rule": "link-text-vague", "severity": "major", "count": 2, "message": ""}]
+    r["pdf_structure"].update(figures=3, figures_with_alt=1, lang="", empty_tags=1)
+    r["axe"].pop("reflow", None)
+    r["attribution_check"].update(ok=False, violations=[{"what": "copyright notice missing", "text": "© 2021 Example"}])
+    r["notes"] = ["Math reading didn’t finish, so formulas stay as styled text: x"]
+    p.write_text(json.dumps(r))
+    for path in ("report", "files/report"):
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/{path}").text))
+        for words in ("Every table has a caption LMS checkers Doesn’t apply: no tables", "Not passed: 2 vague links",
+                      "Not passed: 2 figures have no alt text", "Not passed: no language", "Not passed: 1 empty tag",
+                      "without sideways scrolling WCAG 1.4.10 Didn’t run", "Failed. The tool made a change that is not on its list",
+                      "copyright notice missing: “© 2021 Example”", "The formula reading didn’t finish"):
+            assert words in text, (path, words)
+        assert "call for" not in text
+
+
+def test_repeated_formula_that_needs_a_look_only_once_can_be_approved(app_env):
+    """The same formula several times is one row. When a later use needs a look and the first doesn't, the row still
+    needs its Approve button (Calabi-Yau: 9 formulas counted as left, with no way to approve them)."""
+    client, webapp, _ = app_env
+    f = lambda i, check: {"id": i, "latex": "N_0", "orig_text": "N0", "page": 1, "check": check, "near": ""}
+    math = {"formulas": [f("a1", []), f("a2", ["scripts"]), f("a3", ["style"])], "unmatched": []}
+    assert webapp.jobs.formulas_status(math, {})["left"] == 1
+    rows = webapp.main._to_approve(*webapp.main._formula_rows(math, {}))
+    assert [r["ids"] for r in rows] == [["a1", "a2", "a3"]] and rows[0]["check"] == ["scripts", "style"]
+    assert math["formulas"][0]["check"] == []
+    review = {"math_checked": rows[0]["ids"]}
+    assert webapp.jobs.formulas_status(math, review)["left"] == 0
+    assert not webapp.main._to_approve(*webapp.main._formula_rows(math, review))
+
+
+@pytest.mark.parametrize("how", ["person", "retention"])
+def test_deleting_leaves_neither_the_file_nor_its_name(app_env, how, caplog):
+    client, webapp, pdfdir = app_env
+    name = f"zebrafinch{how}"
+    with caplog.at_level("INFO"):
+        job_id = upload(client, make_pdf(str(pdfdir / f"{name}.pdf"))).headers["location"].split("/jobs/")[1].split("?")[0]
+        while (j := webapp.db.claim_next()) and j != job_id:
+            webapp.worker.run_job(j)
+        webapp.worker.run_job(job_id)
+        db_file = Path(webapp.db.settings.db_path)
+        assert name.encode() in db_file.read_bytes()
+        if how == "person":
+            client.post(f"/jobs/{job_id}/delete", data={"csrf": csrf(client), "confirm": "1"})
+        else:
+            with webapp.db.connect() as con:
+                con.execute("UPDATE jobs SET created_at=0 WHERE id=?", (job_id,))
+            assert webapp.worker.cleanup_old() == 1
+    assert webapp.db.get(job_id) is None and not os.path.exists(webapp.jobs.job_dir(job_id))
+    assert name.encode() not in db_file.read_bytes()
+    assert name not in "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("webapp"))
+    assert job_id in caplog.text                       # the log still says which run it was

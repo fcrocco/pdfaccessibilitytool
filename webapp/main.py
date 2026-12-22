@@ -299,7 +299,7 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
         errors.append(("file", "That file isn’t a PDF. Choose a file that ends in .pdf."))
     elif settings.max_queued_per_user and db.waiting_count(u["id"]) >= settings.max_queued_per_user:
         errors.append(("file", f"You already have {settings.max_queued_per_user} documents waiting or being "
-                               "remediated. Upload this one when some of them have finished."))
+                               "processed. Upload this one when some of them have finished."))
     if errors:
         return page(request, "upload.html", status_code=400, title="Upload a PDF (Error)",
                     **ai_context(), errors=errors,
@@ -426,11 +426,17 @@ def set_notice(request: Request, job_id: str, notice: str = Form(""), csrf: str 
     return RedirectResponse(f"/jobs/{job_id}?msg=rebuilding_notice", status_code=303)
 
 
+def _change_rules() -> dict:
+    """For the change log: each allowed change's description -> the rule that calls for it."""
+    from pdfa11y.allowed_changes import itemized
+    return {desc: f"{source}, {rule}" for _, desc, source, rule in itemized()}
+
+
 @app.get("/jobs/{job_id}/changes", response_class=HTMLResponse)
 def change_log(request: Request, job_id: str):
     job = get_job(request, job_id)
     return page(request, "changes.html", title=f"Change Log: {job['original_name']}", job=job,
-                entries=jobs.read_changes(job_id), delete_on=jobs.delete_on(job))
+                entries=jobs.read_changes(job_id), rules=_change_rules(), delete_on=jobs.delete_on(job))
 
 
 @app.post("/jobs/{job_id}/retry")
@@ -668,6 +674,10 @@ def _formula_groups(formulas, suggestion=None):
         if f["page"] not in g["pages"]:
             g["pages"].append(f["page"])
         g["edited"] = g.get("edited") or f.get("edited")
+        # any use that needs a look puts the row under Worth a Look (the first use may not need one)
+        more = [c for c in f.get("check") or [] if c not in (g.get("check") or [])]
+        if more:
+            g["check"] = [*(g.get("check") or []), *more]
     return list(groups.values())
 
 
@@ -1103,21 +1113,25 @@ def image(request: Request, job_id: str, fn: str):
 
 
 # ---------------------------------------------------------------- report, AI log, downloads
+def _report_context(job, result) -> dict:
+    """What the accessibility report shows, on its page and in its downloadable copy."""
+    return {"result": result, "status": jobs.review_status(job, result, jobs.load_review(job["id"])),
+            "notes_with": lambda words: [n for n in result.get("notes") or [] if words in n]}
+
+
 @app.get("/jobs/{job_id}/report", response_class=HTMLResponse)
 def report_page(request: Request, job_id: str):
     job = get_job(request, job_id)
     result = jobs.load_result(job)
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
-    from pdfa11y.allowed_changes import itemized
     jobs.mark_seen(job, "report")
     review = jobs.load_review(job_id)
     if job["status"] == "review" and jobs.review_status(job, result, review)["complete"]:
         db.update(job_id, status="ready")                 # reading the report was the last step
         job = db.get(job_id)
-    return page(request, "report.html", title=f"Accessibility Report: {job['original_name']}", job=job, result=result,
-                allowed_list=itemized(),
-                status=jobs.review_status(job, result, jobs.load_review(job_id)))
+    return page(request, "report.html", title=f"Accessibility Report: {job['original_name']}", job=job,
+                **_report_context(job, result))
 
 
 @app.post("/jobs/{job_id}/report/confirm")
@@ -1171,9 +1185,8 @@ def download_page(request: Request, job_id: str):
                 outputs=jobs.outputs(job), status=jobs.review_status(job, result, jobs.load_review(job_id)))
 
 
-DOWNLOAD_NAMES = {"html": "{n} - accessible.html", "pdf": "{n} - accessible.pdf",
-                  "report": "{n} - accessibility report.html"}
-MEDIA = {"html": "text/html", "pdf": "application/pdf", "report": "text/html"}
+DOWNLOAD_NAMES = {"html": "{n} - accessible.html", "pdf": "{n} - accessible.pdf"}
+MEDIA = {"html": "text/html", "pdf": "application/pdf"}
 
 
 def _record_file(template: str, filename: str, job: dict, **ctx) -> Response:
@@ -1189,7 +1202,7 @@ def _record_file(template: str, filename: str, job: dict, **ctx) -> Response:
 def download_change_log(request: Request, job_id: str):
     job = get_job(request, job_id)
     return _record_file("changelog_file.html", "change log", job, heading="Change Log",
-                        entries=jobs.read_changes(job_id))
+                        entries=jobs.read_changes(job_id), rules=_change_rules())
 
 
 @app.get("/jobs/{job_id}/files/ai-log")
@@ -1209,6 +1222,9 @@ def download_file(request: Request, job_id: str, label: str):
             return RedirectResponse(f"/jobs/{job_id}?msg=locked", status_code=303)
         jobs.mark_seen(job, "download")
     base = os.path.splitext(job["original_name"])[0]
+    if label == "report":
+        return _record_file("report_file.html", "accessibility report", job, heading="Accessibility Report",
+                            **_report_context(job, jobs.load_result(job)))
     if label == "html":
         # the stored copy names its pictures; the download is the whole self-contained page
         name = DOWNLOAD_NAMES[label].format(n=base)

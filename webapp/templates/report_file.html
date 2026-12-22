@@ -1,0 +1,8 @@
+{% extends "_record_file.html" %}
+{% block about %}
+<p>Evidence for the latest version of this document: whether its text, images, and copyright notices match the original, and whether it passed the accessibility tests.</p>
+{% endblock %}
+{% block entries %}
+{% set standalone = True %}
+{% include "_report_body.html" %}
+{% endblock %}

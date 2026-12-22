@@ -304,7 +304,7 @@ def test_cover_page_toggle_and_change_log(app_env):
     run = next(e for e in events if e["event"] == "run")
     assert run["text_unchanged"] and run["only_allowed_changes"] and run["attribution_kept"]
     log = client.get(f"/jobs/{job_id}/changes").text
-    assert "Remediation Run 1" in log and "Image 1: alt text changed" in log and "Deleted on " in log
+    assert "Processing Run 1" in log and "Image 1: alt text changed" in log and "Deleted on " in log
     # the log is deleted with the document
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
     assert not os.path.exists(webapp.jobs.job_dir(job_id))
@@ -819,7 +819,7 @@ def test_download_stamp_up_the_page_edge_is_page_furniture(tmp_path):
     assert not verify.download_stamps([(1, 100, 400, 800, "Table 2: results by state", True)])
 
 
-def test_sideways_landscape_table_is_kept(tmp_path):
+def test_sideways_landscape_table_is_kept(tmp_path, monkeypatch):
     """A landscape table printed sideways on a portrait page (with its caption and notes) is read turned upright:
     its text is in the copy, as a table, and a download stamp up the page edge stays out."""
     import pymupdf
@@ -849,7 +849,12 @@ def test_sideways_landscape_table_is_kept(tmp_path):
                       "University user on 15 December 2026", fontsize=6, rotate=90)
     path = str(tmp_path / "side.pdf")
     d.save(path)
+    from pdfa11y import extract_digital
+    made, real = [], extract_digital._upright_copy
+    monkeypatch.setattr(extract_digital, "_upright_copy", lambda *a: made.append(real(*a)) or made[-1])
     r = remediate(path, str(tmp_path / "out"), name="s", ai=False)
+    # the upright copy of the whole PDF is made in the run's own folder and removed after reading
+    assert made[0][0].startswith(str(tmp_path / "out")) and not os.path.exists(made[0][0])
     assert r["content_check"]["identical"], r["content_check"]["unexplained"][:5]
     h = open(r["outputs"]["html"]).read()
     assert h.count("<table") == 1 and "-0.0391***" in h and "Notes:" in h and "Downloaded" not in h

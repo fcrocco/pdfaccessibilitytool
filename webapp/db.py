@@ -56,6 +56,7 @@ def status_label(job):
 def connect():
     con = sqlite3.connect(settings.db_path, timeout=30)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA secure_delete=ON")      # a deleted document's file name is overwritten, not left in unused space
     try:
         yield con
         con.commit()

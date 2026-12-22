@@ -44,7 +44,7 @@ main.wrap { background:var(--surface); border-radius:14px; box-shadow:var(--shad
 @media (prefers-color-scheme: dark) { main.wrap { border:1px solid var(--table-line); } }
 @media (max-width: 40rem) { main.wrap { margin-top:0; border-radius:0; padding:1.25rem 1rem 2rem; } }
 main:focus { outline:none; }
-h1, h2, h3 { color:var(--heading); }
+h1, h2, h3, h4 { color:var(--heading); }
 h1 { font-size:1.9rem; line-height:1.25; margin:.2rem 0 1rem; overflow-wrap:anywhere; }
 h2 { font-size:1.4rem; margin-top:2.2rem; }
 h3 { font-size:1.15rem; }

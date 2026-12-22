@@ -352,14 +352,14 @@ def fields_pending(result, review) -> list:
 
 
 def outputs(job) -> dict:
-    """Downloadable files of the latest run: label -> path."""
+    """Downloadable files of the latest run: label -> path (the report is made from the result when it's asked for)."""
     if not job["run_no"]:
         return {}
     d = run_dir(job["id"], job["run_no"])
     n = job["short_name"]
     out = {}
     for label, fn in (("html", f"{n}_accessible.html"), ("pdf", f"{n}_accessible.pdf"),
-                      ("report", "content_check_report.html")):
+                      ("report", f"{n}_result.json")):
         p = os.path.join(d, fn)
         if os.path.exists(p):
             out[label] = p

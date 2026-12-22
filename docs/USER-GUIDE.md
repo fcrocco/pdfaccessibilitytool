@@ -64,9 +64,10 @@ approved, or when you choose **Rebuild the Document**.
 
 ## 3. Review the accessibility report
 
-Shows whether the remediated text is identical to the original (it must be, apart from allowed accessibility
-changes such as alt text, table captions, and descriptive link names), and the automated WCAG
-results. Opening it completes the step.
+The **Copyright** part shows whether the accessible document keeps the original's text, images, title, author, and
+copyright notices (only allowed accessibility changes, such as alt text and table captions, may differ). The
+**Accessibility** part lists the problems found in the original and shows whether the accessible document passed each
+test. Opening it completes the step.
 
 ## 4. Download
 
@@ -78,7 +79,7 @@ Under **Reports** (for your records, not for students), each as one HTML file th
 - **Accessibility report**: a snapshot of the latest version, comparing its text word for word with the
   original PDF. Keep it as evidence that the text is unchanged.
 - **Change log**: the dated history of everything that happened to the document (upload, each run of the
-  tool, AI drafts, every edit and approval in the review, and who made it). The server deletes its copy with
+  tool with its accessibility changes and the rule behind each, AI drafts, every edit and approval in the review, and who made it). The server deletes its copy with
   the document's files, so download it if you want to keep it.
 - **AI use log**: every request the document sent to an AI model, with the exact text sent with each image.
 
@@ -94,4 +95,4 @@ documents takes you back to that document.
 
 - The output is reflowed into one column. Content and order are kept; the original page design isn't.
 - Documents and their files are deleted automatically after 30 days (or whatever your server is set to).
-- Post remediated copies only to the course's enrolled students, and keep the original copyright notice.
+- Post accessible documents only to the course's enrolled students, and keep the original copyright notice.

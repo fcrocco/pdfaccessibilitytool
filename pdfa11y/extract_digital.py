@@ -764,10 +764,11 @@ def _sideways_pages(doc) -> dict:
     return out
 
 
-def _upright_copy(path: str):
+def _upright_copy(path: str, workdir: str | None = None):
     """A copy of the PDF in which sideways pages are turned upright (as a reader turns the page), so their text
     and tables are read like any other page. Returns (path to read, {page: rotation}) — the original path when no
-    page is sideways. The copy is only read from; the original stays the reference for every check."""
+    page is sideways. The copy is only read from; the original stays the reference for every check. It is written to
+    workdir (the run's own folder, deleted with the document), and build_document removes it after reading."""
     import tempfile
     src = pymupdf.open(path)
     turn = _sideways_pages(src)
@@ -786,7 +787,7 @@ def _upright_copy(path: str):
         out.set_toc(src.get_toc())
     except Exception:                                # noqa: BLE001 - an odd outline: headings are found anyway
         pass
-    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix="upright-")
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", prefix="upright-", dir=workdir)
     os.close(fd)
     out.save(tmp)
     out.close()
@@ -794,9 +795,19 @@ def _upright_copy(path: str):
     return tmp, turn
 
 
-def build_document(path: str, source_name: str) -> Document:
-    orig_path = path
-    path, turned = _upright_copy(path)
+def build_document(path: str, source_name: str, workdir: str | None = None) -> Document:
+    read, turned = _upright_copy(path, workdir)
+    try:
+        return _build_document(read, source_name, path, turned)
+    finally:
+        if read != path:
+            try:
+                os.remove(read)                          # a copy of the whole PDF: never left behind
+            except OSError:
+                pass
+
+
+def _build_document(path: str, source_name: str, orig_path: str, turned: dict) -> Document:
     doc = pymupdf.open(path)
     global PLACED_OBJECTS
     # slides and notes that Mac OS X (Quartz) printed from PowerPoint or Word: their formulas are separate

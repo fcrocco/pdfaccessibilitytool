@@ -17,7 +17,7 @@
   <dt>Created</dt><dd>{{ account.created_at | when }}</dd>
   <dt>Last active</dt><dd>{{ (account.last_seen | when) or 'Never' }}</dd>
   <dt>Documents now</dt><dd>{{ account.docs_now }}</dd>
-  <dt>Uploaded in total</dt><dd>{{ account.uploads_total }} ({{ account.runs_total }} remediation runs, {{ account.ai_requests_total }} AI requests)</dd>
+  <dt>Uploaded in total</dt><dd>{{ account.uploads_total }} ({{ account.runs_total }} processing runs, {{ account.ai_requests_total }} AI requests)</dd>
 </dl>
 
 <h2 id="action" tabindex="-1">Change</h2>

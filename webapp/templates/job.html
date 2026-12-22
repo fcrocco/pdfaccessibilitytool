@@ -23,7 +23,7 @@
   </div>
 {% elif job.status == 'failed' %}
   <div class="panel panel-error">
-    <h2>Remediation Failed</h2>
+    <h2>Processing Failed</h2>
     <p>The tool couldn’t finish this document. Try again. If it fails again, send the technical details to the tool’s administrator.</p>
     <details><summary>Technical details</summary><pre>{{ job.error }}</pre></details>
     <form method="post" action="/jobs/{{ job.id }}/retry">{{ csrf_field(csrf) }}<button class="button" type="submit">Try again</button></form>

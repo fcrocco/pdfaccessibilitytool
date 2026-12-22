@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 
 from . import ai_settings, db, jobs, math_settings, users
 from .config import settings
@@ -52,7 +53,7 @@ def run_job(job_id: str) -> None:
     env.setdefault("CHROME", "/usr/bin/google-chrome")
     # The engine already OCRs pages in parallel; Tesseract's own threading on top of that oversubscribes the CPU.
     env.setdefault("OMP_THREAD_LIMIT", "1")
-    log.info("job %s run %s: %s", job_id, n, " ".join(cmd[3:]))
+    log.info("job %s run %s started", job_id, n)   # no file name: the log outlives the document
     t0 = time.time()
     try:
         with open(os.path.join(rdir, "run.log"), "w") as lf:
@@ -67,12 +68,12 @@ def run_job(job_id: str) -> None:
         ok = rc == 0
         err = "" if ok else _tail(os.path.join(rdir, "run.log"))
     except subprocess.TimeoutExpired:
-        ok, err = False, f"The remediation took longer than {settings.job_timeout // 60} minutes and was stopped."
+        ok, err = False, f"Processing took longer than {settings.job_timeout // 60} minutes and was stopped."
     if not ok and _stop.is_set():
         db.update(job_id, status="queued")      # the server is shutting down: run it again after the restart
         return
     if not ok:
-        db.update(job_id, status="failed", error=err or "The remediation engine stopped with an error.",
+        db.update(job_id, status="failed", error=err or "The tool stopped with an error.",
                   finished_at=time.time())
         log.warning("job %s failed after %.0fs", job_id, time.time() - t0)
         return
@@ -82,7 +83,6 @@ def run_job(job_id: str) -> None:
     db.update(job_id, run_no=n)
     job = db.get(job_id)
     result = jobs.load_result(job)
-    _package(job, rdir, result)
     jobs.compact_run(job_id, n, job["short_name"])
     jobs.prune_old_runs(job_id, n)
     review = jobs.merge_result_into_review(job_id, result)
@@ -110,16 +110,13 @@ def _log_run(job_id, n, result):
                         text_unchanged=bool(cc.get("identical")), only_allowed_changes=bool(ac.get("ok", True)),
                         attribution_kept=bool(at.get("ok", True)), ai_requests=(result.get("ai") or {}).get("requests", 0))
     except Exception as e:  # the log must never fail a job
-        log.warning("change log for %s failed: %s", job_id, e)
+        log.warning("change log for %s failed: %s", job_id, type(e).__name__)
 
 
-def _package(job, rdir, result):
-    """Write the content-fidelity report."""
-    try:
-        from pdfa11y import report
-        report.build([(job["original_name"], result)], os.path.join(rdir, "content_check_report.html"))
-    except Exception as e:  # the report is a convenience; never fail the job for it
-        log.warning("report for %s failed: %s", job["id"], e)
+def _log_error(what, e):
+    """Where an error happened, without its message: a message can name a document's file, and the server log
+    outlives the document."""
+    log.error("%s: %s\n%s", what, type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))
 
 
 def _tail(path, n=1500):
@@ -140,7 +137,7 @@ def _loop():
                 run_job(job_id)
                 continue
         except Exception as e:
-            log.exception("worker error")
+            _log_error("worker error", e)
             if job_id:
                 db.update(job_id, status="failed", error=f"Internal error: {e}")
         _stop.wait(2)
@@ -174,8 +171,8 @@ def _janitor():
             n = cleanup_old()
             if n:
                 log.info("deleted %d jobs older than %d days", n, settings.retention_days)
-        except Exception:
-            log.exception("cleanup error")
+        except Exception as e:
+            _log_error("cleanup error", e)
         _stop.wait(3600)
 
 
