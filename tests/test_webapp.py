@@ -896,6 +896,16 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
                       "copyright notice missing: “© 2021 Example”", "The formula reading didn’t finish"):
             assert words in text, (path, words)
         assert "call for" not in text
+    # a full-page image waits for its alt text to be approved, and then passes
+    r["after_pdf"]["issues"] = [{"check": "image-of-text-review", "wcag": "1.4.5", "severity": "minor", "message": "Needs a person"}]
+    p.write_text(json.dumps(r))
+    assert "Waiting for the alt text to be approved" in client.get(f"/jobs/{job_id}/report").text
+    review = webapp.jobs.load_review(job_id)
+    for v in review["alts"].values():
+        v.update(alt="A chart.", approved=True)
+    webapp.jobs.save_review(job_id, review)
+    text = client.get(f"/jobs/{job_id}/report").text
+    assert re.search(r"A second audit of the PDF finds no problems</th><td>[^<]*</td><td>Passed</td>", text) and "Needs a person" not in text
     # every image decorative: no figure tags, which must not read as if the document had no images
     r["pdf_structure"].update(figures=0, figures_with_alt=0)
     r["alts"] = {"k": {"alt": "", "decorative": True}}

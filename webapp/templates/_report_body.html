@@ -84,6 +84,9 @@
 </div>
 {% endif %}
 <h2>Accessibility</h2>
+{# a full-page image with text needs a person to check its alt text: approving the alt text settles it #}
+{% set audit_left = result.after_pdf.issues | rejectattr("check", "equalto", "image-of-text-review") | list %}
+{% set page_images = result.after_pdf.issues | length > audit_left | length and (status.alts_pending or status.alts_missing) %}
 <h3 id="found-and-fixed">Accessibility Problems Found and Fixed</h3>
 <p>Shows what made the original hard to use with assistive technology, and whether it was fixed.</p>
   {% set before = result.before.issues %}
@@ -92,7 +95,7 @@
     <caption>Problems in the original PDF ({{ before|length }})</caption>
     <thead><tr><th scope="col">Problem</th><th scope="col">WCAG criterion</th><th scope="col">Severity</th><th scope="col">In the accessible document</th></tr></thead>
     <tbody>
-    {% set after_checks = result.after_pdf.issues | map(attribute='check') | list %}
+    {% set after_checks = audit_left | map(attribute='check') | list %}
     {% for i in before %}
       <tr><th scope="row">{{ i.message }}</th><td>{{ i.wcag }}</td><td>{{ i.severity | capitalize }}</td>
         <td>{{ 'Still flagged' if i.check in after_checks else 'Fixed' }}</td></tr>
@@ -128,7 +131,8 @@
     {% else %}{{ other("The HTML page follows the accessibility rules", "WCAG 2.1 A and AA", "Didn’t run") }}{% endif %}
     {% if axe.reflow is defined %}{{ test("Text fits a phone screen (320 pixels) without sideways scrolling", "WCAG 1.4.10", axe.reflow.textOverflowing, n_of(axe.reflow.textOverflowing, "block") ~ " of text too wide") }}
     {% else %}{{ other("Text fits a phone screen (320 pixels) without sideways scrolling", "WCAG 1.4.10", "Didn’t run") }}{% endif %}
-    {{ test("A second audit of the PDF finds no problems", "PDF/UA and WCAG 2.1 AA", result.after_pdf.issues, result.after_pdf.issues | map(attribute="message") | join(" ")) }}
+    {% if page_images and not audit_left %}{{ other("A second audit of the PDF finds no problems", "PDF/UA and WCAG 2.1 AA", "Waiting for the alt text to be approved") }}
+    {% else %}{{ test("A second audit of the PDF finds no problems", "PDF/UA and WCAG 2.1 AA", audit_left, audit_left | map(attribute="message") | join(" ")) }}{% endif %}
     {% set missing = (["PDF/UA identifier"] if not ps.pdfua_identifier else []) + (["title"] if not ps.title else []) + (["language"] if not ps.lang else []) %}
     {{ test("The PDF has a PDF/UA identifier, a title, and a language", "PDF/UA; WCAG 2.4.2 and 3.1.1", missing, "no " ~ missing | join(" or ")) }}
     {# an image marked decorative needs no alt text and has no figure tag #}
