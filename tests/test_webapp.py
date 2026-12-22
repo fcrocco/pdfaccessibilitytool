@@ -314,7 +314,7 @@ def test_approve_all(app_env):
 
     # an image with no alt text is never approved by "Approve all"
     page = client.get(f"/jobs/{job_id}/review/approve-all").text
-    assert "Still Need Alt Text" in page and "Yes, approve" not in page
+    assert "still need alt text" in page and "Yes, approve" not in page
     client.post(f"/jobs/{job_id}/review/approve-all", data={"csrf": tok})
     assert webapp.jobs.load_review(job_id)["alts"][key]["approved"] is False
 
@@ -469,6 +469,17 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     # the edited formula is worth a look (raised and lowered characters aren't marked on this page): Approve
     fp = client.get(f"/jobs/{job_id}/formulas").text
     assert "Worth a Look (1)" in fp and "You have" not in fp
+    # Approve All asks first, then approves what is under Worth a Look
+    assert "Approve All Formulas" in fp
+    assert "Yes, approve 1 formula<" in client.get(f"/jobs/{job_id}/formulas/approve-all").text
+    assert not webapp.jobs.load_review(job_id).get("math_checked")
+    r = client.post(f"/jobs/{job_id}/formulas/approve-all", data={"csrf": tok}, follow_redirects=False)
+    assert webapp.jobs.load_review(job_id)["math_checked"] == ["1.0"]
+    done = client.get(r.headers["location"]).text
+    assert "1 formula approved." in done and "Approve All Formulas" not in done
+    review = webapp.jobs.load_review(job_id)
+    review["math_checked"] = []
+    webapp.jobs.save_review(job_id, review)
     r = do("right", row_of(fp.split("Other Formulas")[0], "1.0"), fp)
     assert webapp.jobs.load_review(job_id)["math_checked"] == ["1.0"] and webapp.db.get(job_id)["status"] != "queued"
     fp = client.get(r.headers["location"]).text
@@ -591,6 +602,86 @@ def test_check_form_boxes_page(app_env):
     fp = client.get(f"/jobs/{job_id}/fields").text
     assert "Names to Check" not in fp and "Named by You" in fp
     assert "Comments" in client.get(f"/jobs/{job_id}/changes").text
+
+
+def test_approve_all_leaves_what_needs_the_reviewer(app_env, monkeypatch):
+    """Form box names: only names written for the form are approved together. Formulas: not those with a
+    suggested fix, nor those the reviewer left as text."""
+    _, webapp, _ = app_env
+    box = lambda key, label, flag: {"key": key, "label": label, "flag": flag, "kind": "text", "page": 1}
+    result = {"form_fields": {"boxes": [box("a", "Full name", ""), box("b", "Home phone", "form"), box("c", "4", "number"),
+                                        box("d", "Date", "same"), box("e", "Answer box", "none"), box("f", "City", "form")]}}
+    will, skip = webapp.main._approve_fields_plan(result, {"field_labels": {"f": "Town"}})
+    assert [r["key"] for r in will] == ["b"] and [r["key"] for r in skip] == ["c", "d", "e"]
+    rows = [{"ids": ["1"], "page": 1, "check": ["style"], "state": ""},
+            {"ids": ["2"], "page": 1, "check": ["style"], "state": "text"},
+            {"ids": ["3"], "page": 2, "check": [], "suggested": "x", "state": ""},
+            {"ids": ["4"], "page": 2, "check": [], "state": ""}]
+    monkeypatch.setattr(webapp.main, "_formula_rows", lambda math, review: (rows, []))
+    monkeypatch.setattr(webapp.jobs, "load_math", lambda job: {})
+    will, skip = webapp.main._approve_formulas_plan({}, {})
+    assert [f["ids"] for f in will] == [["1"]] and [(f["ids"], f["row"]) for f in skip] == [(["3"], "w2")]
+
+
+def test_saving_names_what_is_left(app_env):
+    """Ticking "I have proofread" while an image still needs the person saves it, and says what is left."""
+    _, webapp, _ = app_env
+    left = webapp.main._review_left
+    img = lambda alt, approved=False, **k: {"alt": alt, "approved": approved, **k}
+    review = {"alts": {"a": img("A map", True), "b": img(""), "c": img("A chart"), "d": img("")}}
+    got = left({"ocr_pending": False}, review)
+    assert got["text"] == "2 images still need alt text. 1 image still needs your approval." and got["anchor"] == "image-1"
+    review = {"alts": {"a": img("A map", True), "b": img("", True, decorative=True)}}
+    assert left({"ocr_pending": False}, review) == {}
+    got = left({"ocr_pending": True}, review)
+    assert got["text"] == "The scanned text still needs proofreading." and got["anchor"] == "ocr-heading"
+
+
+def test_saving_with_an_image_left_stays_on_the_review_page(app_env):
+    client, webapp, pdfdir = app_env
+    job_id = upload(client, make_pdf(str(pdfdir / "left.pdf"))).headers["location"].split("/jobs/")[1].split("?")[0]
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    key = re.search(r'name="key_0" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
+    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
+                    data={"csrf": csrf(client), "key_0": key, "alt_0": "", "ocr_reviewed": "1"})
+    page = client.get(r.headers["location"]).text
+    assert "Saved. 1 image still needs alt text." in page and 'href="#image-0"' in page and 'id="image-0"' in page
+    assert webapp.jobs.load_review(job_id)["ocr_reviewed"] and webapp.db.get(job_id)["status"] == "review"
+
+
+def test_approve_all_form_box_names(app_env):
+    """The button saves typed names first, asks, and then approves; the boxes left are counted."""
+    import pymupdf
+    client, webapp, pdfdir = app_env
+    d = pymupdf.open()
+    p = d.new_page(width=612, height=792)
+    p.insert_text((72, 90), "Sign-Up Sheet", fontsize=18)
+    p.insert_text((72, 132), "Please fill in this sheet before the trip.", fontsize=11)
+    for i, y in enumerate((220, 400)):
+        p.draw_rect(pymupdf.Rect(150, y, 450, y + 16), width=0.6)
+        w = pymupdf.Widget()
+        w.field_type, w.field_name, w.rect = pymupdf.PDF_WIDGET_TYPE_TEXT, f"Text{i + 1}", pymupdf.Rect(150, y, 450, y + 16)
+        if i == 0:
+            w.field_label = "Home phone"
+        p.add_widget(w)
+    path = str(pdfdir / "phone.pdf")
+    d.save(path)
+    job_id = upload(client, path).headers["location"].split("/jobs/")[1].split("?")[0]
+    assert webapp.db.claim_next() == job_id
+    webapp.worker.run_job(job_id)
+    flags = {b["label"]: b["flag"] for b in webapp.jobs.load_result(webapp.db.get(job_id))["form_fields"]["boxes"]}
+    assert flags.get("Home phone") == "form" and "none" in flags.values(), flags
+    tok = csrf(client)
+    assert "Approve All Names" in client.get(f"/jobs/{job_id}/fields").text
+    r = client.post(f"/jobs/{job_id}/fields", data={"csrf": tok, "count": "0", "action": "approve_all"}, follow_redirects=False)
+    assert r.headers["location"].endswith("/fields/approve-all")
+    page = client.get(r.headers["location"]).text
+    assert "Yes, approve 1 form box name<" in page and "Not Included: 1 Form Box Name<" in page
+    r = client.post(f"/jobs/{job_id}/fields/approve-all", data={"csrf": tok}, follow_redirects=False)
+    page = client.get(r.headers["location"]).text
+    assert "1 name approved. 1 name still needs checking." in page and "Approve All Names" not in page
+    assert webapp.db.get(job_id)["status"] == "review"       # the box with no name still keeps the files drafts
 
 
 def test_dynamic_xfa_form_warning(app_env):

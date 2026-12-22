@@ -146,14 +146,15 @@ def test_documents_are_private(local_env):
     webapp.worker.run_job(jid)
     assert alice.get(f"/jobs/{jid}").status_code == 200
     for path in ("", "/review", "/report", "/download", "/files/html", "/preview", "/changes", "/ai-log",
-                 "/files/changelog", "/files/ai-log", "/status.json", "/review/approve-all"):
+                 "/files/changelog", "/files/ai-log", "/status.json", "/review/approve-all", "/fields/approve-all", "/formulas/approve-all"):
         r = bob.get(f"/jobs/{jid}{path}")
         assert r.status_code == 403, path
         assert "SECRET 101" not in r.text and "alice.pdf" not in r.text, path
     r = bob.get(f"/jobs/{jid}/preview")
     assert "belongs to another account" in r.text and "download the HTML file" in r.text
     t = tok(bob)
-    for path in ("/delete", "/retry", "/folder", "/notice", "/review", "/report/confirm"):
+    for path in ("/delete", "/retry", "/folder", "/notice", "/review", "/report/confirm",
+                 "/review/approve-all", "/fields/approve-all", "/formulas/approve-all"):
         assert bob.post(f"/jobs/{jid}{path}", data={"csrf": t}).status_code == 403, path
     assert webapp.db.get(jid)  # still there
     assert jid not in bob.get("/jobs").text and "SECRET 101" not in bob.get("/jobs").text

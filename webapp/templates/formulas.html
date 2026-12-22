@@ -96,6 +96,10 @@
   {% if start == 0 %}
   <h2 id="worth">Worth a Look ({{ flagged | length }})</h2>
   {% for f in flagged %}{{ formula_row(f, 'w' ~ loop.index0, true) }}{% else %}<p>None left to look at.</p>{% endfor %}
+  {% if approvable %}
+  <div class="approve-all"><a class="button button-outline" href="/jobs/{{ job.id }}/formulas/approve-all">Approve All Formulas…</a>
+    <span class="hint">{% if approvable < flagged | length %}Skips formulas with a suggested fix or left as text.{% else %}Approves the formulas under Worth a Look.{% endif %}</span></div>
+  {% endif %}
   {% endif %}
   {% if total %}<h2>Other Formulas ({{ start + 1 }} to {{ start + page_rows | length }} of {{ total }})</h2>{% endif %}
   {% for f in page_rows %}{{ formula_row(f, 'o' ~ loop.index0, false) }}{% endfor %}
