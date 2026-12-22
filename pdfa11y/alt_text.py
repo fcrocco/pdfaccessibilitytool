@@ -152,6 +152,10 @@ def _plain_speech(t: str) -> str:
     """The spoken form must be words a screen reader can say: LaTeX code that leaked into it (backslash
     commands, braces, dollar signs) is turned into plain words; "\\alpha" becomes "alpha"."""
     t = re.sub(r"(?<![A-Za-z])var(epsilon|theta|phi|rho|sigma|pi|kappa)(?![A-Za-z])", r"\1", t)
+    # font commands said as words ("mathscr L"): the letter's style, as a screen reader names it
+    t = re.sub(r"\\?\bmath(scr|cal|frak|bb)\s*(?:\{\s*([A-Za-z])\s*\}|([A-Za-z])\b)",
+               lambda m: {"scr": "script", "cal": "script", "frak": "fraktur", "bb": "double-struck"}[m.group(1)]
+               + " " + (m.group(2) or m.group(3)), t)
     if not re.search(r"\\[A-Za-z]+|\$|[{}]|\^|_", t):
         return t
     t = t.replace("$", "")
@@ -388,10 +392,13 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
             try:
                 from .providers import Truncated
                 try:
+                    reply = ""
                     try:
-                        entry = parse_reply(provider.describe(png, prompt, max_tokens=_max_tokens(kind)), kind)
+                        reply = provider.describe(png, prompt, max_tokens=_max_tokens(kind))
+                        entry = parse_reply(reply, kind)
                     except Truncated as t:
-                        entry = parse_reply(t.text, kind, truncated=True)
+                        reply = t.text
+                        entry = parse_reply(reply, kind, truncated=True)
                 except BadReply as e:
                     # a reply that couldn't be read gets one more request (the model words it afresh), so one
                     # odd reply doesn't leave the picture or equation with nothing; logged like every request.
@@ -400,9 +407,11 @@ def resolve(images: dict, sidecar_path: str | None, contexts: dict | None = None
                         raise
                     if ai_log is not None:
                         ai_log[-1]["error"] = str(e)[:300]
+                        ai_log[-1]["reply"] = reply[:2000]       # (what the model wrote, to see why next time)
                         ai_log.append({**ai_log[-1], "time": datetime.datetime.now(datetime.timezone.utc).isoformat(
                             timespec="seconds"), "note": "Asked again: the first reply couldn’t be used."})
                         ai_log[-1].pop("error", None)
+                        ai_log[-1].pop("reply", None)
                     try:
                         entry = parse_reply(provider.describe(png, prompt, max_tokens=_max_tokens(kind)), kind)
                     except Truncated as t:
