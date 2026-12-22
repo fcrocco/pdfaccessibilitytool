@@ -896,6 +896,11 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
                       "copyright notice missing: “© 2021 Example”", "The formula reading didn’t finish"):
             assert words in text, (path, words)
         assert "call for" not in text
+    # every image decorative: no figure tags, which must not read as if the document had no images
+    r["pdf_structure"].update(figures=0, figures_with_alt=0)
+    r["alts"] = {"k": {"alt": "", "decorative": True}}
+    p.write_text(json.dumps(r))
+    assert "Doesn’t apply: every image is marked decorative" in client.get(f"/jobs/{job_id}/report").text
 
 
 def test_repeated_formula_that_needs_a_look_only_once_can_be_approved(app_env):

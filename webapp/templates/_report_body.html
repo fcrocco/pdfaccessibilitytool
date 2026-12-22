@@ -131,7 +131,8 @@
     {{ test("A second audit of the PDF finds no problems", "PDF/UA and WCAG 2.1 AA", result.after_pdf.issues, result.after_pdf.issues | map(attribute="message") | join(" ")) }}
     {% set missing = (["PDF/UA identifier"] if not ps.pdfua_identifier else []) + (["title"] if not ps.title else []) + (["language"] if not ps.lang else []) %}
     {{ test("The PDF has a PDF/UA identifier, a title, and a language", "PDF/UA; WCAG 2.4.2 and 3.1.1", missing, "no " ~ missing | join(" or ")) }}
-    {% if not ps.figures %}{{ other("Figures in the PDF have alt text", "WCAG 1.1.1", "Doesn’t apply: no figures") }}
+    {# an image marked decorative needs no alt text and has no figure tag #}
+    {% if not ps.figures %}{{ other("Figures in the PDF have alt text", "WCAG 1.1.1", "Doesn’t apply: " ~ ("every image is marked decorative" if result.alts else "no figures")) }}
     {% else %}{% set bare = ps.figures - (ps.figures_with_alt or 0) %}{{ test("Figures in the PDF have alt text", "WCAG 1.1.1", bare > 0, n_of(bare, "figure has", "figures have") ~ " no alt text") }}{% endif %}
     {% if ps.form_fields and ps.form_fields.count %}{% set pf = ps.form_fields %}
     {% set why = ([n_of(pf.unnamed, "box has", "boxes have") ~ " no name"] if pf.unnamed else []) + ([n_of(pf.untagged, "box has", "boxes have") ~ " no tag"] if pf.untagged else []) %}
