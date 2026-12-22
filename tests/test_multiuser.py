@@ -178,6 +178,21 @@ def test_documents_are_private(local_env):
     assert bob.get("/admin").status_code == 404 and 'href="/admin"' not in bob.get("/").text
 
 
+def test_a_reported_document_opens_only_for_an_administrator_with_the_link(local_env):
+    _, webapp, pdfdir = local_env
+    gina, hal, ida = signed_in(webapp, "gina"), signed_in(webapp, "hal"), signed_in(webapp, "ida", admin=True)
+    jid = job_id_of(upload(gina, make_pdf(str(pdfdir / "gina.pdf"))))
+    path = f"/reported/{jid}/{webapp.problems.code_for(jid)}"
+    for part in ("", "/original"):
+        assert ida.get(path + part).status_code == 200
+        assert "gina.pdf" not in hal.get(path + part).text and hal.get(path + part).status_code == 404
+        signed_out = new_client(webapp).get(path + part, follow_redirects=False)
+        assert signed_out.status_code == 303 and "/login" in signed_out.headers["location"]
+    assert hal.post(path + "/fixed", data={"csrf": tok(hal)}).status_code == 404
+    assert ida.get(f"/jobs/{jid}").status_code == 403                     # the link opens nothing else
+    webapp.jobs.remove(jid); webapp.db.delete(jid)
+
+
 def test_people_take_turns_in_the_queue(local_env):
     _, webapp, pdfdir = local_env
     carl, dana = signed_in(webapp, "carl"), signed_in(webapp, "dana")
@@ -405,4 +420,3 @@ def test_single_sign_on_header(sso_env, monkeypatch):
     monkeypatch.setattr(webapp.config.settings, "sso_proxy_secret", "")
     assert client.get("/", headers={**ok, "X-Remote-User": "boss"}).status_code == 500
     assert client.get("/healthz").status_code == 200
-
