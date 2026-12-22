@@ -117,7 +117,7 @@ def test_review_lists_automatic_ocr_corrections_and_undo(app_env):
     _edit_result(webapp, job_id, as_scan)
     page = client.get(f"/jobs/{job_id}/review").text
     assert "Corrections the Tool Made on Its Own" in page and "Automatic corrections (1)" in page
-    assert re.search(r'<th scope="row" id="ab_0">rnan</th>\s*<td id="aa_0">man</td>\s*<td>2</td>', page)
+    assert re.search(r'<th scope="row" id="ab_0">rnan</th>\s*<td>No picture</td>\s*<td id="aa_0">man</td>\s*<td>2</td>', page)
 
     tok = csrf(client)
     key = re.search(r'name="key_0" value="([^"]+)"', page).group(1)
