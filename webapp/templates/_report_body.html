@@ -18,17 +18,21 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 {% set ic = result.image_check %}
 {% macro allowed(counts) %}{% for name, n in counts | allowed_differences %}{{ name }}: {{ '{:,}'.format(n) }}{% if not loop.last %}<br>{% endif %}{% else %}None{% endfor %}{% endmacro %}
 {# every comparison reports in the words the accessibility tests use. n: differences that aren't allowed ones; absent: why
-   there was nothing to compare; confirmable: a person may confirm them (never a lost title, author, or notice) #}
-{% macro result_of(ok, n, absent="", confirmable=True) %}{% set count = '{:,}'.format(n) ~ ' difference' ~ ('' if n == 1 else 's') %}
-{%- if ok %}{{ "Doesn’t apply: " ~ absent if absent else "Passed" }}
+   there was nothing to compare; confirmable: a person may confirm them (never a lost title, author, or notice);
+   text: a scan's words were compared as the tool read them, so they match the original once a person approves them #}
+{% macro result_of(ok, n, absent="", confirmable=True, text=False) %}{% set count = '{:,}'.format(n) ~ ' difference' ~ ('' if n == 1 else 's') %}
+{%- if ok and text and status.ocr_pending %}Waiting for the scanned text to be approved
+{%- elif ok %}{{ "Doesn’t apply: " ~ absent if absent else "Passed" }}
 {%- elif confirmable and status.diffs_confirmed %}Passed: a person confirmed {{ count }}
 {%- else %}<strong>Not passed:</strong> {{ count }}, listed below{% endif %}{% endmacro %}
 <table class="data">
   <caption>Content Check Results</caption>
   <thead><tr><th scope="col">Check</th><th scope="col">Allowed differences</th><th scope="col">Result</th></tr></thead>
   <tbody>
-    <tr><th scope="row">Text in the HTML page matches the {{ 'text read from the scan' if result.kind == 'scanned' else 'original' }}</th><td>{{ allowed(cc.allowed_differences) }}</td><td>{{ result_of(cc.identical, cc.unexplained_count) }}</td></tr>
-    <tr><th scope="row">Text in the PDF matches the HTML page</th><td>None</td><td>{{ result_of(pt.identical, pt.differences | sum(attribute="count")) }}</td></tr>
+    <tr><th scope="row">Text in the HTML page matches the original</th><td>{{ allowed(cc.allowed_differences) }}</td><td>{{ result_of(cc.identical, cc.unexplained_count, text=True) }}</td></tr>
+    {# the PDF is compared with the HTML page, so it matches the original only when the HTML page does too, and a
+       difference between the HTML page and the original is in the PDF as well #}
+    <tr><th scope="row">Text in the PDF matches the original</th><td>{{ 'Same as the HTML page' if cc.allowed_differences else 'None' }}</td><td>{{ result_of(cc.identical and pt.identical, cc.unexplained_count + pt.differences | sum(attribute="count"), text=True) }}</td></tr>
     {% if ic %}<tr><th scope="row">Images in the HTML page and PDF match the original</th><td>{{ allowed(ic.allowed) }}</td><td>{{ result_of(ic.ok, ic.missing | length, "" if ic.kept or ic.allowed else "no images") }}</td></tr>{% endif %}
     {% if at %}<tr><th scope="row">Title, author, and copyright notices match the original</th><td>None</td><td>{{ result_of(at.ok, (at.violations or []) | length, "" if at.title or at.author or at.notices else "none in the original", confirmable=False) }}</td></tr>{% endif %}
   </tbody>

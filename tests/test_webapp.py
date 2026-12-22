@@ -898,7 +898,7 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
         for words in ("Every table has a caption LMS checker rule Doesn’t apply: no tables", "Not passed: 2 vague links",
                       "Not passed: 2 figures have no alt text", "Not passed: no language", "Not passed: 1 empty tag",
                       "without sideways scrolling WCAG 1.4.10 Didn’t run", "Title, author, and copyright notices match the original None Not passed: 1 difference, listed below",
-                      "Text in the PDF matches the HTML page None Passed", "Images in the HTML page and PDF match the original None Passed",
+                      "Text in the PDF matches the original None Passed", "Images in the HTML page and PDF match the original None Passed",
                       "copyright notice missing: “© 2021 Example”", "The formula reading didn’t finish"):
             assert words in text, (path, words)
         assert "call for" not in text
@@ -910,11 +910,28 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     r2["pdf_text_check"].update(identical=False, differences=[{"type": "only in PDF", "token": "zeta", "count": 2}])
     p.write_text(json.dumps(r2))
     flat = lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/report").text))
-    assert "PDF matches the HTML page None Not passed: 2 differences, listed below" in flat() and "Only in PDF: “zeta” (2 times)" in flat()
+    assert "PDF matches the original None Not passed: 2 differences, listed below" in flat() and "Only in PDF: “zeta” (2 times)" in flat()
     assert "The tool made only" not in flat()
     csrf = re.search(r'name="csrf" value="([^"]+)"', client.get(f"/jobs/{job_id}/report").text)[1]
+    # words the HTML page lost are lost in the PDF too: it is compared with the original through the HTML page
+    r3 = json.loads(saved_result)
+    r3["attribution_check"].update(ok=True, violations=[])
+    r3["content_check"].update(identical=False, unexplained_count=1, unexplained=[{"type": "missing from copy", "token": "eta", "context": "eta"}])
+    p.write_text(json.dumps(r3))
+    assert flat().count("matches the original None Not passed: 1 difference, listed below") == 2
+    p.write_text(json.dumps(r2))
     client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": csrf, "confirmed": "1"})
-    assert "PDF matches the HTML page None Passed: a person confirmed 2 differences" in flat()
+    assert "PDF matches the original None Passed: a person confirmed 2 differences" in flat()
+    p.write_text(saved_result)
+    # a scan was compared as the tool read it, so its text matches the original once a person has approved the text
+    r3 = json.loads(saved_result) | {"kind": "scanned"}
+    p.write_text(json.dumps(r3))
+    waiting = "matches the original None Waiting for the scanned text to be approved"
+    assert flat().count(waiting) == 2 and "Images in the HTML page and PDF match the original None Passed" in flat()
+    review = webapp.jobs.load_review(job_id)
+    webapp.jobs.save_review(job_id, review | {"ocr_reviewed": True})
+    assert waiting not in flat() and flat().count("matches the original None Passed") == 2
+    webapp.jobs.save_review(job_id, review)
     p.write_text(saved_result)
     # each failure says what to do: the page links to the page that fixes it, and the downloaded copy names it
     ORIGINAL, TOOL = "This comes from the original. To fix it, correct the original and upload it again.", \
