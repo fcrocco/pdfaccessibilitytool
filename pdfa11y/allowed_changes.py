@@ -378,16 +378,19 @@ def attribution_check(src: str, doc, html_str: str, pdf_path: str | None, notice
             continue
         el = soup.find("meta", attrs={"name": name})
         if not el or not same(key, _norm(el.get("content", "")), want):
-            bad.append({"what": f"{key} missing or changed in the HTML", "text": want})
+            bad.append({"what": f"{key} missing or changed in the HTML", "text": want,
+                        "found": _norm(el.get("content", "")) if el else ""})
         if pdf_path and not same(key, _norm(pdf_meta.get(key, "")), want):
-            bad.append({"what": f"{key} missing or changed in the PDF’s metadata", "text": want})
+            bad.append({"what": f"{key} missing or changed in the PDF’s metadata", "text": want,
+                        "found": _norm(pdf_meta.get(key, ""))})
     title = _norm(meta.get("title", ""))
     meaningful = meaningful_title(title)
     text = _norm(soup.get_text(" "))
     if meaningful:
         shown = _norm(soup.title.get_text()) if soup.title else ""
         if title.lower() not in shown.lower() and title.lower() not in text.lower():
-            bad.append({"what": "the source’s title is neither the copy’s title nor in its text", "text": title})
+            bad.append({"what": "the source’s title is neither the copy’s title nor in its text", "text": title,
+                        "found": shown})
     squash = lambda t: re.sub(r"\s+", "", t)
     for n in notices:
         if squash(n) not in squash(text):

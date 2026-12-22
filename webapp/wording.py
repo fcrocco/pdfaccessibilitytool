@@ -65,21 +65,40 @@ def allowed_differences(counts: dict) -> list:
 
 
 def lost_details(result: dict) -> list:
-    """Plain names of the details stored in the file itself (its properties, not the pages) that were lost or changed.
-    They are reported, and don't lock the files."""
-    names = []
+    """Details stored in the file itself (its properties, not the pages) that were lost or changed, one row each for
+    the report's table of differences. They are reported, and don't lock the files."""
+    rows = {}
     for v in (result.get("attribution_check") or {}).get("violations") or []:
         what = v["what"]
-        name = ("" if "notice" in what else "title" if "title" in what else "author’s name" if what.startswith("author")
-                else "description" if what.startswith("subject") else "keywords")
-        if name and name not in names:
-            names.append(name)
-    return names
+        if "notice" in what:
+            continue
+        name = ("Title" if "title" in what else "Author" if what.startswith("author")
+                else "Description" if what.startswith("subject") else "Keywords")
+        row = rows.setdefault(name, {"original": f"{name}: {v['text']}", "found": v.get("found"), "pdf_only": True})
+        row["pdf_only"] = row["pdf_only"] and "PDF" in what
+    out = []
+    for name, r in rows.items():
+        # older results didn't keep what the accessible version says
+        text = "Missing or changed" if r["found"] is None else f"{name}: {r['found']}" if r["found"] else "Missing"
+        out.append({"where": "File properties", "original": r["original"],
+                    "accessible": text + (", in the PDF only" if r["pdf_only"] else "")})
+    return out
+
+
+def lost_images(result: dict) -> list:
+    """The images that are missing or changed, as rows of the same table."""
+    return [{"where": f"Page {m['page']}", "original": f"Image ({m['size']})", "accessible": f"Missing or changed in {m['where']}"}
+            for m in (result.get("image_check") or {}).get("missing") or []]
 
 
 def lost_notices(result: dict) -> list:
-    """The copyright and permission notices that didn't reach the accessible version: these lock the files."""
-    return [v for v in (result.get("attribution_check") or {}).get("violations") or [] if "notice" in v["what"]]
+    """The copyright and permission notices that didn't reach the accessible version, as rows of the same table.
+    These also lock the files."""
+    rows = {}
+    for v in (result.get("attribution_check") or {}).get("violations") or []:
+        if "notice" in v["what"]:
+            rows.setdefault(v["text"], "Missing from the PDF" if v["what"].endswith("PDF") else "Missing")
+    return [{"where": "Copyright notice", "original": text, "accessible": gone} for text, gone in rows.items()]
 
 
 def lock_reason(result: dict) -> str:

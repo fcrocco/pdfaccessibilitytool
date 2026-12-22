@@ -95,8 +95,8 @@ def test_content_check_differences_inform_and_do_not_lock(app_env):
     for path in ("report", "files/report"):
         page = client.get(f"/jobs/{job_id}/{path}").text
         flat = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page))
-        assert "Differences Between the Original and the Accessible Version Page Original Accessible version" in flat
-        assert "4 the weekly schedule of readings the weekly schedules of readings 5 a lost word Missing" in flat
+        assert "Differences Between the Original and the Accessible Version Where Original Accessible version" in flat
+        assert "Page 4 the weekly schedule of readings the weekly schedules of readings Page 5 a lost word Missing" in flat
         assert "<form" not in page.split('id="content-check"')[1] and "Not passed: 2 differences, listed below" in flat
     assert client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": tok}).status_code == 404
     # a result from before pages were recorded still lists its words
@@ -235,7 +235,8 @@ def test_lost_title_or_author_informs_and_a_lost_notice_locks(app_env):
          "the source’s title is neither the copy’s title nor in its text")
     page = client.get(f"/jobs/{job_id}/report").text
     assert status()["allowed_ok"] and not status()["content_ok"] and "This Document Is Locked" not in page
-    assert "author’s name, title missing or changed" in page and "Details for the Administrator" not in page
+    assert "2 differences, listed below" in page and "Details for the Administrator" not in page
+    assert "<td>File properties</td><td>Author: x</td><td>Missing or changed</td>" in page
     lose("copyright or permission notice missing from the HTML")
     page = client.get(f"/jobs/{job_id}/report").text
     assert not status()["allowed_ok"] and "The copyright notice is missing from the accessible version." in page

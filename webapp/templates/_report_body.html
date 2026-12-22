@@ -14,7 +14,8 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 <h2 id="content-check">Document Integrity Check</h2>
 <p>To respect copyright, the tool checks that the accessible document keeps the original’s text, images, title, author, and copyright notices.</p>
 {% set ac = result.allowed_changes_check %}{% set at = result.attribution_check %}
-{% set viol = ((ac.violations or []) if ac else []) + result | lost_notices %}
+{% set viol = (ac.violations or []) if ac else [] %}
+{% set lost = result | lost_details %}{% set notices = result | lost_notices %}{% set images = result | lost_images %}
 {% set ic = result.image_check %}
 {# as many as the table of differences lists: one row can hold several words #}
 {% set n_text = cc.differences | length if cc.differences and cc.differences | length < 300 else cc.unexplained_count %}
@@ -34,9 +35,9 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
        difference between the HTML page and the original is in the PDF as well #}
     <tr><th scope="row">Text in the PDF matches the original</th><td>{{ 'Same as the HTML page' if cc.allowed_differences else 'None' }}</td><td>{{ result_of(cc.identical and pt.identical, n_text + pt.differences | length, text=True) }}</td></tr>
     {% if ic %}<tr><th scope="row">Images in the HTML page and PDF match the original</th><td>{{ allowed(ic.allowed) }}</td><td>{{ result_of(ic.ok, ic.missing | length, not (ic.kept or ic.allowed)) }}</td></tr>{% endif %}
-    {% if at %}{% set lost = result | lost_details %}{% set notices = result | lost_notices %}
-    <tr><th scope="row">Copyright notices match the original</th><td>None</td><td>{{ result_of(not notices, notices | map(attribute="text") | unique | list | length, not at.notices) }}</td></tr>
-    <tr><th scope="row">Title and author in the file’s properties match the original</th><td>None</td><td>{% if lost %}<strong>Not passed:</strong> {{ lost | join(", ") }} missing or changed{% else %}{{ "Passed" if at.title or at.author else "Not applicable" }}{% endif %}</td></tr>{% endif %}
+    {% if at %}
+    <tr><th scope="row">Copyright notices match the original</th><td>None</td><td>{{ result_of(not notices, notices | length, not at.notices) }}</td></tr>
+    <tr><th scope="row">Title and author in the file’s properties match the original</th><td>None</td><td>{{ result_of(not lost, lost | length, not (at.title or at.author)) }}</td></tr>{% endif %}
   </tbody>
 </table>
 {% if standalone %}
@@ -46,31 +47,28 @@ Fix this on {% if standalone %}{{ name }}{% else %}<a href="/jobs/{{ job.id }}/{
 {% endif %}
 {% endif %}
 {% if ac and status.content_ok %}<p>The tool made only changes that accessibility or copyright rules call for.</p>{% endif %}
-{% if not status.allowed_ok %}{{ locked_panel(result, 3) }}{% endif %}
-{% if viol %}
-<h3>Details for the Administrator</h3>
-<ul>{% for v in viol %}<li>{{ v.what | capitalize_first }}: “{{ v.text }}”</li>{% endfor %}</ul>
-{% endif %}
-{% if ic and ic.missing %}
-<h3>Images Missing or Changed</h3>
-<ul>{% for m in ic.missing %}<li>Page {{ m.page }}: an image of {{ m.size }} is missing or changed in {{ m.where }}.</li>{% endfor %}</ul>
-{% endif %}
-
-{% if cc.unexplained or pt.differences %}
+{% if cc.unexplained or pt.differences or images or notices or lost %}
 {# older results list each word on its own, without its page #}
 {% macro side(words, blank) %}{% if words %}{{ words[0] }} <strong>{{ words[1] }}</strong> {{ words[2] }}{% else %}{{ blank }}{% endif %}{% endmacro %}
 {% macro times(d) %}<strong>{{ d.token }}</strong>{% if d.count > 1 %} ({{ '{:,}'.format(d.count) }} times){% endif %}{% endmacro %}
 <h3 id="text-differences">Differences Between the Original and the Accessible Version</h3>
 <table class="data" aria-labelledby="text-differences">
-  <thead><tr><th scope="col">Page</th><th scope="col">Original</th><th scope="col">Accessible version</th></tr></thead>
+  <thead><tr><th scope="col">Where</th><th scope="col">Original</th><th scope="col">Accessible version</th></tr></thead>
   <tbody>
-  {% if cc.differences is defined %}{% for d in cc.differences %}<tr><td>{{ d.page or 'Not known' }}</td><td>{{ side(d.original, 'Not in the original') }}</td><td>{{ side(d.accessible, 'Missing') }}</td></tr>
+  {% if cc.differences is defined %}{% for d in cc.differences %}<tr><td>{{ 'Page ' ~ d.page if d.page else 'Not known' }}</td><td>{{ side(d.original, 'Not in the original') }}</td><td>{{ side(d.accessible, 'Missing') }}</td></tr>
   {% endfor %}{% else %}{% for u in cc.unexplained %}{% set new = u.type == 'not in original' %}<tr><td>Not known</td><td>{{ 'Not in the original' if new else u.context }}</td><td>{{ u.context if new else 'Missing: ' ~ u.token }}</td></tr>
   {% endfor %}{% endif %}
   {% for d in pt.differences %}{% set new = d.type == 'only in PDF' %}<tr><td>Not known</td><td>{% if new %}Not in the original{% else %}{{ times(d) }}{% endif %}</td><td>{% if new %}{{ times(d) }}, in the PDF only{% else %}Missing from the PDF{% endif %}</td></tr>
   {% endfor %}
+  {% for d in images + notices + lost %}<tr><td>{{ d.where }}</td><td>{{ d.original }}</td><td>{{ d.accessible }}</td></tr>
+  {% endfor %}
   </tbody>
 </table>
+{% endif %}
+{% if not status.allowed_ok %}{{ locked_panel(result, 3) }}{% endif %}
+{% if viol %}
+<h3>Details for the Administrator</h3>
+<ul>{% for v in viol %}<li>{{ v.what | capitalize_first }}: “{{ v.text }}”</li>{% endfor %}</ul>
 {% endif %}
 {# a full-page image with text needs a person to check its alt text: approving the alt text settles it #}
 {% set audit_left = result.after_pdf.issues | rejectattr("check", "equalto", "image-of-text-review") | list %}
