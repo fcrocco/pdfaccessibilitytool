@@ -16,7 +16,7 @@
     <h2>{{ status_label(job) | titlecase }}</h2>
     {% if job.status == 'queued' and position %}<p>Position in line: {{ position }}.</p>{% endif %}
     {% if job.run_no %}
-    <p>Your review is saved, and the tool is adding your changes to the files. Until it finishes, the downloads below are the earlier version.</p>
+    <p>Your review is saved, and the tool is adding your changes to the files. </p>
     {% endif %}
     <p>This page will update by itself.</p>
     <p class="no-js-only"><a href="/jobs/{{ job.id }}">Check again</a></p>
@@ -32,35 +32,36 @@
 
 {% if result and status %}
   {# The to-do list. The boxes are marks the tool sets by itself, not controls; the first step still to do gets a button.
-     Optional steps are not counted. #}
+     A finished document from before a step was added counts as finished until its next rebuild. #}
   {% set steps = [] %}
   {% set todo = review_todo(status, result) %}
   {% set _ = steps.append({'url': 'review', 'name': review_title(status), 'done': todo == 'Done', 'state': todo}) %}
   {% if (result.form_fields or {}).boxes %}
-  {% set _ = steps.append({'url': 'fields', 'name': 'Check Form Boxes', 'done': not status.fields_pending,
-                           'state': status.fields_pending ~ ' name' ~ ('' if status.fields_pending == 1 else 's') ~ ' to check' if status.fields_pending else 'Done'}) %}
+  {% set _ = steps.append({'url': 'fields', 'name': 'Review Form Boxes', 'done': not status.fields_pending,
+                           'state': status.fields_pending ~ ' name' ~ ('' if status.fields_pending == 1 else 's') ~ ' to review' if status.fields_pending else 'Done'}) %}
   {% endif %}
-  {% if math and (math.used or math.kept_as_text) %}
-  {% set left = math.not_matched + math.not_converted + (math.kept_as_text or 0) + (math.held or 0) %}
-  {% set _ = steps.append({'url': 'formulas', 'name': 'Check Formulas (Optional)', 'optional': True,
-                           'state': 'Your choices aren’t in the document yet. Open this page and choose Rebuild the Document' if math_pending
-                           else math.used ~ ' read as math' ~ (', and ' ~ left ~ ' left as text' if left else '')}) %}
+  {% if status.formulas_total %}
+  {% set _ = steps.append({'url': 'formulas', 'name': 'Review Formulas', 'done': not status.formulas_left and not math_pending,
+                           'state': status.formulas_left ~ ' formula' ~ ('' if status.formulas_left == 1 else 's') ~ ' to review' if status.formulas_left
+                           else 'Your choices aren’t in the document yet. Open this page and choose Rebuild the Document' if math_pending
+                           else ('Done' if status.formulas_flagged else 'All of them match the printed page')}) %}
   {% endif %}
-  {% set problems = ['' if status.content_ok else ('A change isn’t on the allowed list, so the files stay drafts' if not status.allowed_ok else ('You confirmed the text differences' if status.diffs_confirmed else 'The text differs from the original: check it before using the files')), '' if status.axe_ok else 'The accessibility check needs attention'] | select | join('. ') %}
-  {% set _ = steps.append({'url': 'report', 'name': 'Read the Check Report', 'done': seen.report and not status.content_pending, 'state': problems or 'No problems found'}) %}
-  {% set _ = steps.append({'url': 'download', 'name': 'Download the Accessible Files', 'done': seen.download and status.complete,
-                           'state': 'Drafts until you finish the review' if not status.complete else ('Downloaded' if seen.download else 'Ready to download')}) %}
-  {% set required = steps | rejectattr('optional') | list %}
-  {% set n_done = required | selectattr('done') | list | length %}
-  {% set next = required | rejectattr('done') | first %}
+  {% set problems = ['' if status.content_ok else ('A change isn’t on the allowed list, so the files stay locked' if not status.allowed_ok else ('You confirmed the text differences' if status.diffs_confirmed else 'The text differs from the original: check it before using the files')), '' if status.axe_ok else 'The accessibility check needs attention'] | select | join('. ') %}
+  {% set _ = steps.append({'url': 'report', 'name': 'Review the Accessibility Report', 'done': status.report_read and not status.content_pending, 'state': problems or 'No problems found'}) %}
+  {% set _ = steps.append({'url': 'download', 'name': 'Download the Accessible Files', 'done': seen.download and not locked, 'locked': locked,
+                           'state': ('Locked until the rebuild finishes' if job.status in ('queued', 'running') else 'Finish the steps above to download') if locked
+                           else ('Downloaded' if seen.download else 'Ready to download')}) %}
+  {% if not locked %}{% for s in steps if s.url != 'download' and not s.done %}{% set _ = s.update({'done': True, 'state': 'Done'}) %}{% endfor %}{% endif %}
+  {% set n_done = steps | selectattr('done') | list | length %}
+  {% set next = steps | rejectattr('done') | rejectattr('locked') | first %}
   <section class="todo-panel" aria-labelledby="todo-heading">
     <div class="todo-head"><h2 id="todo-heading">Steps to Finish Your Document</h2>
-      <p class="todo-count">{{ 'All done' if n_done == required | length else n_done ~ ' of ' ~ required | length ~ ' done' }}</p></div>
+      <p class="todo-count">{{ 'All done' if n_done == steps | length else n_done ~ ' of ' ~ steps | length ~ ' done' }}</p></div>
     <ol class="todo-list">
     {% for s in steps %}
-      <li class="{{ 'is-done' if s.done }}{{ ' is-next' if s is sameas next }}{{ ' is-optional' if s.optional }}">
+      <li class="{{ 'is-done' if s.done }}{{ ' is-next' if s is sameas next }}{{ ' is-locked' if s.locked }}">
         <span class="todo-box" aria-hidden="true"></span>
-        <div class="todo-text"><span class="visually-hidden">{{ 'Done: ' if s.done else ('' if s.optional else 'To do: ') }}</span>{% if s is sameas next %}<strong class="todo-name">{{ s.name }}</strong>{% else %}<a class="todo-name" href="/jobs/{{ job.id }}/{{ s.url }}">{{ s.name }}</a>{% endif %}
+        <div class="todo-text"><span class="visually-hidden">{{ 'Done: ' if s.done else ('Locked: ' if s.locked else 'To do: ') }}</span>{% if s is sameas next %}<strong class="todo-name">{{ s.name }}</strong>{% elif s.locked %}<span class="todo-name">{{ s.name }}</span>{% else %}<a class="todo-name" href="/jobs/{{ job.id }}/{{ s.url }}">{{ s.name }}</a>{% endif %}
           <span class="todo-state">{{ s.state }}</span></div>
         {% if s is sameas next %}<a class="button" href="/jobs/{{ job.id }}/{{ s.url }}">{{ 'Download' if s.url == 'download' else 'Start' }}<span class="visually-hidden">: {{ s.name }}</span></a>{% endif %}
       </li>

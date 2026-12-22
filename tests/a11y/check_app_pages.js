@@ -80,8 +80,10 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
       await page.fill('#alt_0', '');
       await page.check('#decorative_0').catch(() => {});
       await page.uncheck('#decorative_0').catch(() => {});
-      await page.check('#approved_0');
-      await page.click('.actions button');
+      if (await page.$('#image-0 button[value="undo:0"]')) await page.click('#image-0 button[value="undo:0"]');
+      await page.waitForLoadState();
+      await page.fill('#alt_0', '');
+      await page.click('#image-0 button[value="approve:0"]');
       await page.waitForLoadState();
       await check('/review (error)');
     }

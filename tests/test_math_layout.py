@@ -96,7 +96,7 @@ def test_a_flattened_subscript_stays_as_printed_and_can_be_used_as_math(tmp_path
     assert "<math" in u["mathml"] and u["speech"] and "\x00MATH" not in doc.blocks[0].html
     doc, counts = place("x_{t_0}")
     assert counts["used"] == 1 and not counts.get("layout")
-    # a person's choice on Check Formulas, and the switch
+    # a person's choice on Review Formulas, and the switch
     doc, counts = place("x_{t0}", layout_ok=["1.0"])
     assert counts["used"] == 1 and not counts.get("layout")
     doc, counts = place("x_{t0}", check=False)

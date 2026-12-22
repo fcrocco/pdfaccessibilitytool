@@ -31,31 +31,38 @@ Open the review step from the document's page. It is called **Review Alt Text**,
 - **Images.** For each image, check the alt text against the image and the text around it. Alt text should say
   what the image *means here*, in 120 characters or fewer ("Bar chart: enrollment doubled from 2020 to 2024",
   not "chart"). Put the detail of a chart or diagram in **Longer description**. Tick **Decorative** for images
-  that add nothing (a repeated logo, an ornament). Then tick **Approved**.
+  that add nothing (a repeated logo, an ornament). Then choose **Approve** (**Undo** takes it back).
 - **Equations** show a spoken form (what a screen reader says) and the LaTeX (which becomes MathML).
 - **Scans: proofread the scanned text.** A scan's words were read from page images by text recognition (OCR), which can misread them, so a person confirms the text. The list shows words that aren't in the dictionary. Compare each with the page.
   If it's a misread, type what is printed. Use **Other corrections** for misreads that happen to be real words.
-  Only restore what's printed: don't fix the author's spelling or reword anything. Then tick
-  the box that says you have proofread the scanned text.
+  Only restore what's printed: don't fix the author's spelling or reword anything. Then choose
+  **Approve Scanned Text**, which also covers the table numbers and the tool's own corrections.
 
-**Save review.** If you changed any text, the document is rebuilt with your changes (about a minute). You can
-save partway through and come back.
+**Approve All Images** approves every image that has alt text; the ones without it are left for you.
+
+Every button saves the whole page, so you can stop partway through and come back. When the last item is approved,
+the document is rebuilt with any changes you made (about a minute).
+
+### Form boxes (when the PDF is a fillable form)
+
+**Review Form Boxes** lists first the boxes whose spoken name the tool isn't sure of. Type a better name, or choose
+**Approve** if the name is right. **Approve All Names** skips boxes that need a better name from you.
 
 ### Formulas (when math reading is on)
 
 If your administrator has turned on math reading (from the article's own LaTeX on arXiv, the Marker model on the
 server, or both) and you turn on the document's AI switch, formulas inside
 sentences become real math, so screen readers
-say "X sub t" instead of "X t". The document page then shows **Check Formulas (Optional)**. Checking is optional: a formula is
+say "X sub t" instead of "X t". The document page then shows **Review Formulas**. A formula is
 used only when it matches the printed characters exactly, and the rest stay as they were. The page lists first the
 formulas that didn't match and stay as printed (if you know LaTeX, **Edit** lets you correct one). Next come the
 formulas whose letter style (script, double-struck, bold, or fraktur) or accents and fractions can't be compared
-with the page. For each of those, choose **Approve** or **Leave as Text** (no typing needed). Leaving one as
-text gives readers the printed characters, just as before. If you know LaTeX, **Edit** opens the formula's LaTeX
-so you can correct it. Your choices are saved as you go; choose **Rebuild the Document** when you are done to put
-them in the files.
+with the page. Choose **Approve** on each (no typing needed), or **Approve All Formulas** after the list. **Leave as Text** on one of these
+gives readers the printed characters, just as before. Formulas that match the page need no approval. If you know LaTeX, **Edit** opens the formula's LaTeX
+so you can correct it. The document is rebuilt with your choices when the last formula is
+approved, or when you choose **Rebuild the Document**.
 
-## 3. Check report
+## 3. Review the accessibility report
 
 Shows whether the remediated text is identical to the original (it must be, apart from allowed accessibility
 changes such as alt text, table captions, and descriptive link names), the automated WCAG results, and what
@@ -68,14 +75,15 @@ still needs a person. Use **Preview** to skim the HTML and check that headings a
 
 Under **Reports** (for your records, not for students), each as one HTML file that opens in any browser:
 
-- **Content check report**: a snapshot of the latest version, comparing its text word for word with the
+- **Accessibility report**: a snapshot of the latest version, comparing its text word for word with the
   original PDF. Keep it as evidence that the text is unchanged.
 - **Change log**: the dated history of everything that happened to the document (upload, each run of the
   tool, AI drafts, every edit and approval in the review, and who made it). The server deletes its copy with
   the document's files, so download it if you want to keep it.
 - **AI use log**: every request the document sent to an AI model, with the exact text sent with each image.
 
-Until every image is approved (and, for scans, the OCR is confirmed), downloads are marked as drafts.
+The two files for students are locked until every step on the document's page is done, including opening the
+accessibility report. Until then, the preview says "Draft: Not Yet Reviewed." The reports are always open.
 
 After uploading to Moodle, let Panorama re-check the file as a second opinion.
 

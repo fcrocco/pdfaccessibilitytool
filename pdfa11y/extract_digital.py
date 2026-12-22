@@ -3185,7 +3185,7 @@ def _row_tick_label(page_words, r, label, widgets, lines, body):
     return re.sub(r"[\s:]+$", "", text)
 
 
-# names a reviewer gave form boxes on the Check Form Boxes page: {box key: name} (pipeline sets it for a rebuild)
+# names a reviewer gave form boxes on the Review Form Boxes page: {box key: name} (pipeline sets it for a rebuild)
 FIELD_LABELS: dict = {}
 # the tool's own accessible copy uploaded again (pipeline, carried.py): its boxes are kept as they are, named by
 # the spoken names the copy gave them (a reviewer's names included)
@@ -3193,7 +3193,7 @@ OWN_COPY = False
 
 
 def _flag_form_fields(specs):
-    """Boxes whose spoken name is doubtful, for the review page and the check report ("flag"): no printed words
+    """Boxes whose spoken name is doubtful, for the review page and the accessibility report ("flag"): no printed words
     were found ("none"), the name is only the form program's own ("form"), a bare line number or code ("number"),
     or another box on the same page got the same name ("same"; option buttons of one group share a question, and
     "(continued)" lines are told apart). A name the reviewer gave is never flagged."""

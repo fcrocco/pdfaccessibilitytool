@@ -105,6 +105,9 @@ def review_changes(before: dict, after: dict) -> list:
     ca, cb = set(before.get("math_checked") or []), set(after.get("math_checked") or [])
     for fid in sorted(ca ^ cb):
         out.append(f"Formula {fid}: approved" if fid in cb else f"Formula {fid}: approval withdrawn")
+    ta, tb = set(before.get("math_text_ok") or []), set(after.get("math_text_ok") or [])
+    for fid in sorted(ta ^ tb):
+        out.append(f"Formula {fid}: approved as printed" if fid in tb else f"Formula {fid}: approval withdrawn")
     la, lb = before.get("field_labels") or {}, after.get("field_labels") or {}
     for k in sorted(set(la) | set(lb)):
         if la.get(k) != lb.get(k):
@@ -141,25 +144,28 @@ def load_review(job_id) -> dict:
     return {"alts": {}, "fixes": {}, "ocr_reviewed": False}
 
 
-def seen(job) -> dict:
-    """Which of the to-do list's "read" and "download" steps are done for the current version of the files. A rebuild
-    makes a new version, so they are to do again."""
+def _seen_runs(job) -> dict:
     try:
         with open(os.path.join(job_dir(job["id"]), "seen.json")) as f:
-            runs = json.load(f)
+            return json.load(f)
     except (OSError, ValueError):
-        runs = {}
-    return {k: runs.get(k) == job["run_no"] for k in ("report", "download")}
+        return {}
+
+
+def seen(job) -> dict:
+    """Which of the to-do list's "read" and "download" steps are done for the current version of the files.
+    "report_before": the report of this or an earlier version was read."""
+    runs = _seen_runs(job)
+    return {**{k: runs.get(k) == job["run_no"] for k in ("report", "download")}, "report_before": bool(runs.get("report"))}
 
 
 def mark_seen(job, step: str) -> None:
-    now = seen(job)
-    if now[step]:
+    runs = _seen_runs(job)
+    if runs.get(step) == job["run_no"]:
         return
     p = os.path.join(job_dir(job["id"]), "seen.json")
-    now[step] = True
     with open(p + ".tmp", "w") as f:
-        json.dump({k: job["run_no"] for k, v in now.items() if v}, f)
+        json.dump({**runs, step: job["run_no"]}, f)
     os.replace(p + ".tmp", p)
 
 
@@ -235,7 +241,7 @@ def write_sidecars(job_id, review: dict, rdir: str):
         # numbers in scanned tables, checked against the page one cell at a time
         fixes["__table_cells__"] = dict(review["table_fixes"])
     if review.get("field_labels"):
-        # names the reviewer gave a form's fill-in boxes (Check Form Boxes)
+        # names the reviewer gave a form's fill-in boxes (Review Form Boxes)
         fixes["__field_labels__"] = dict(review["field_labels"])
     fixes_path = None
     if fixes:
@@ -304,21 +310,45 @@ def review_status(job, result, review) -> dict:
         and not ps.get("mcid_order_pages") and not ps.get("nested_link_pages")
     axe_ok = axe_ok and pdf_ok
     fields_left = len(fields_pending(result, review))
+    math = formulas_status(load_math(job), review)
+    # a change that isn't in the built files yet (the page it was made on, or Review Formulas, rebuilds them)
+    unbuilt = bool(result) and inputs_hash(review) != job["inputs_hash"]
+    s = seen(job)
+    # after a rebuild the report counts as read, unless the new version's checks found something
+    report_read = s["report"] or (s["report_before"] and content_ok and axe_ok)
+    review_done = not pending and not missing and not ocr_pending and not content_pending
     return {"pdf_ok": pdf_ok, "fields_pending": fields_left, "alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
             "scanned": scanned, "ocr_pending": ocr_pending, "content_ok": content_ok, "axe_ok": axe_ok,
             "content_pending": content_pending, "diffs_confirmed": diffs_confirmed, "allowed_ok": allowed_ok,
-            "review_done": not pending and not missing and not ocr_pending and not content_pending,
-            "complete": not pending and not missing and not ocr_pending and not content_pending and not fields_left}
+            "formulas_total": math["total"], "formulas_left": math["left"], "formulas_flagged": math["flagged"], "unbuilt": unbuilt,
+            "report_read": report_read, "review_done": review_done,
+            "complete": review_done and not fields_left and not math["left"] and not unbuilt and report_read}
+
+
+def formulas_status(math: dict, review: dict) -> dict:
+    """How many formulas the document has, and how many a person still has to approve: those whose style or layout
+    couldn't be compared with the page, and those left as printed. The rest match the page character for character.
+    A formula used several times counts once. A choice waiting for a rebuild doesn't count: the rebuild settles it."""
+    formulas, unmatched = math.get("formulas") or [], math.get("unmatched") or []
+    checked, keep = set(review.get("math_checked") or []), set(review.get("math_keep_text") or [])
+    text_ok, layout_ok = set(review.get("math_text_ok") or []), set(review.get("math_layout_ok") or [])
+    edits = review.get("math_edits") or {}
+    left = {(f.get("latex"), f.get("orig_text")) for f in formulas
+            if f.get("check") and f["id"] not in checked and f["id"] not in keep}
+    n = sum(1 for u in unmatched if not u.get("kept") and u["id"] not in text_ok and u["id"] not in layout_ok
+            and edits.get(u["id"], u.get("read_latex", u.get("latex"))) == u.get("latex"))
+    return {"total": len(formulas) + len(unmatched), "left": len(left) + n,
+            "flagged": bool(unmatched) or any(f.get("check") for f in formulas)}
 
 
 def fields_pending(result, review) -> list:
     """A fillable form's boxes whose spoken name is doubtful (no printed words found, only the form program's own
-    name, a bare line number, or the same name as another box) and that the reviewer hasn't named or approved yet.
+    name, a bare line number, or the same name as another box) and that the reviewer hasn't approved yet (typing a new
+    name approves it).
     These must be settled before the files are final; other boxes are optional to look at."""
-    named = review.get("field_labels") or {}
     checked = set(review.get("fields_checked") or [])
     boxes = ((result or {}).get("form_fields") or {}).get("boxes") or []
-    return [b for b in boxes if b.get("flag") and b["key"] not in checked and not (named.get(b["key"]) or "").strip()]
+    return [b for b in boxes if b.get("flag") and b["key"] not in checked]
 
 
 def outputs(job) -> dict:

@@ -86,8 +86,9 @@ def run_job(job_id: str) -> None:
     jobs.compact_run(job_id, n, job["short_name"])
     jobs.prune_old_runs(job_id, n)
     review = jobs.merge_result_into_review(job_id, result)
-    status = jobs.review_status(job, result, review)
-    db.update(job_id, status="ready" if status["complete"] else "review", inputs_hash=jobs.inputs_hash(review),
+    built = jobs.inputs_hash(review)
+    status = jobs.review_status({**job, "inputs_hash": built}, result, review)
+    db.update(job_id, status="ready" if status["complete"] else "review", inputs_hash=built,
               finished_at=time.time())
     _log_run(job_id, n, result)
     users.add_usage(job.get("owner_id"), runs=1, ai_requests=int((result.get("ai") or {}).get("requests") or 0))

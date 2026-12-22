@@ -19,6 +19,13 @@
   </tbody>
 </table>
 {%- endmacro %}
+{# The approval of one item on a review page: an Approve button, then "Approved" with Undo. Each button saves the
+   whole page. what: names the item for screen readers; name and yes: the button's form name and its approve value. #}
+{% macro approve_row(i, approved, what, name="action", yes="approve") -%}
+{% if approved %}<span class="approved-mark"><span aria-hidden="true">✓</span> Approved</span>
+<button type="submit" class="button button-outline" name="{{ name }}" value="undo:{{ i }}">Undo<span class="visually-hidden"> the approval: {{ what }}</span></button>
+{%- else %}<button type="submit" class="button" name="{{ name }}" value="{{ yes }}:{{ i }}">Approve<span class="visually-hidden">: {{ what }}</span></button>{% endif %}
+{%- endmacro %}
 {# What the review step covers, e.g. "Review Alt Text" or "Review Scanned Text". #}
 {% macro review_title(status) -%}
 {%- if status.alts_total and status.scanned -%}Review Alt Text and Scanned Text
@@ -26,7 +33,7 @@
 {%- else -%}Review Alt Text{%- endif -%}
 {%- endmacro %}
 {# What the review page still needs, for the document page's first step: "5 images to approve, and 2 scanned pages to
-   proofread". Differences the content check found belong to the check report's step. #}
+   proofread". Differences the content check found belong to the accessibility report's step. #}
 {% macro review_todo(status, result) -%}
 {%- set parts = [] -%}
 {%- set n = status.alts_pending or status.alts_missing -%}
@@ -38,16 +45,6 @@
 {%- if t -%}{%- set _ = parts.append(t ~ " table number" ~ ("" if t == 1 else "s") ~ " that may be misread") -%}{%- endif -%}
 {%- endif -%}
 {{- (parts[0] if parts | length == 1 else (parts[:-1] | join(", ")) ~ ", and " ~ parts[-1]) | capitalize_first if parts else "Done" -}}
-{%- endmacro %}
-{# What is still left to do in the review, as one sentence part. Only names images when there are some. #}
-{% macro review_left(status, fields=True) -%}
-{%- set parts = [] -%}
-{%- if status.alts_pending -%}{%- set _ = parts.append(status.alts_pending ~ " of " ~ status.alts_total ~ " image" ~ ("" if status.alts_total == 1 else "s") ~ " still to approve") -%}{%- endif -%}
-{%- if status.alts_missing and not status.alts_pending -%}{%- set _ = parts.append(status.alts_missing ~ " image" ~ ("" if status.alts_missing == 1 else "s") ~ " still need alt text") -%}{%- endif -%}
-{%- if fields and status.fields_pending -%}{%- set _ = parts.append(status.fields_pending ~ " form box name" ~ ("" if status.fields_pending == 1 else "s") ~ " still to check") -%}{%- endif -%}
-{%- if status.ocr_pending -%}{%- set _ = parts.append("scanned text not yet proofread") -%}{%- endif -%}
-{%- if status.content_pending -%}{%- set _ = parts.append("content check differences not yet checked" if status.allowed_ok else "a change outside the allowed list needs a fix in the tool") -%}{%- endif -%}
-{{- (parts | join("; ")) | capitalize_first -}}
 {%- endmacro %}
 {# A text field with its label, hint and error, for the account and admin forms. #}
 {% macro text_field(name, label, errors, value="", type="text", hint="", autocomplete="off", optional=False, extra="") -%}

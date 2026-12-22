@@ -57,7 +57,7 @@ PDFs store them before or after the letter, √ ignored because it's drawn) must
 with no character added or missing, raised and lowered characters in the same places, and no plain word cut. Only
 then the text is replaced by a placeholder; the renderer writes MathML with the original text in
 `data-a11y-original` (HTML), or the original styled text inside a span that `render._tag_inline_formulas` tags as
-`<Formula>` with `/Alt` (PDF). Unmatched formulas stay as styled text and are listed on the Check Formulas page.
+`<Formula>` with `/Alt` (PDF). Unmatched formulas stay as styled text and are listed on the Review Formulas page.
 
 **The layout check** (`pdfa11y/math_layout.py`, with every reading). The character check can't see where a
 character sits: a display equation's layout, a fraction, an accent, a script inside a script. So a formula that

@@ -32,7 +32,7 @@ ALLOWED = {
     "inline_math": ("Inline formula given as MathML (HTML) or a Formula tag with spoken text (PDF); it shows exactly "
                     "the printed characters, and the original is kept for the check", "WCAG 1.3.1 / 1.1.1"),
     "scan_math": ("Scans only: a printed formula read as MathML (HTML) or a Formula tag with spoken text (PDF) from "
-                  "its picture; the OCR text is kept for the check, and each one is listed on Check Formulas for a "
+                  "its picture; the OCR text is kept for the check, and each one is listed on Review Formulas for a "
                   "person to compare with the page", "WCAG 1.3.1 / 1.1.1"),
     "link_text": ("A raw web address used as link text renamed to a descriptive name; the original is kept",
                   "WCAG 2.4.4 Link Purpose (In Context)"),

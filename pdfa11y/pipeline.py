@@ -638,7 +638,7 @@ def read_scan_math(doc, outdir, name, prev, adding=False) -> dict | None:
     """Scanned pages: the formulas the layout model found (each a paragraph of its own, extract_scan) are read
     from their pictures by the free formula model, and placed as math with the OCR'd text kept as the original.
     There are no printed characters to prove a reading against, so each one is marked for a person to look at
-    on Check Formulas ("scanned"), and plainly wrong readings stay as text (scan_reading_ok). A rebuild reuses the
+    on Review Formulas ("scanned"), and plainly wrong readings stay as text (scan_reading_ok). A rebuild reuses the
     saved readings, with the reviewer's edits and "leave as text" choices.
     adding=True (a file of typed and scanned pages): the typed pages' formulas are already placed; these are added
     to them, and the reading is returned under "_info" for read_mixed_math to save with the typed one."""
@@ -738,7 +738,7 @@ def read_scan_math(doc, outdir, name, prev, adding=False) -> dict | None:
     if blocks:
         doc.notes.append(f"Read {counts['used']} of {len(blocks)} formulas on the scanned pages as math, from their "
                          "pictures. A scan has no printed characters to compare them with, so each is listed on "
-                         "Check Formulas for a person to look at; the rest stay as the scanned text.")
+                         "Review Formulas for a person to look at; the rest stay as the scanned text.")
     out = {"counts": counts if blocks else None, "error": info.get("error"),
            "reading": {"this_run": bool(todo)}, "models": info["log"][-1:], "arxiv": {"id": None, "log": []}}
     if adding:
@@ -873,7 +873,7 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_
                 doc.notes.append(f"{off} formula{'' if off == 1 else 's'} matched the printed characters, but "
                                  "the parts sit somewhere else on the page than the reading says (a raised or "
                                  "lowered part, a fraction, an accent, or a bar). They stay as printed and are "
-                                 "listed first on Check Formulas.")
+                                 "listed first on Review Formulas.")
             if dsp["used"]:
                 doc.notes.append(f"Read {dsp['used']} numbered display equations as math. {dsp['not_matched']} didn’t "
                                  "match the printed characters exactly and stay as a picture with spoken text.")
@@ -943,7 +943,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     math_started = start_math_reading(math_src, outdir, math_json, math_scanned)
 
     fixes = json.load(open(fixes_json)) if fixes_json else {}
-    # names the reviewer gave a form's fill-in boxes (Check Form Boxes page), by box
+    # names the reviewer gave a form's fill-in boxes (Review Form Boxes page), by box
     field_labels = fixes.pop("__field_labels__", {}) if isinstance(fixes, dict) else {}
     scan_raw_lines = None
     if split:

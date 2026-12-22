@@ -70,15 +70,17 @@ def _edit_result(webapp, job_id, fn):
         json.dump(r, f)
 
 
-def test_content_check_differences_keep_files_as_drafts(app_env):
+def test_content_check_differences_keep_files_locked(app_env):
     client, webapp, pdfdir = app_env
     job_id = _job(client, webapp, pdfdir, "diff.pdf")
     tok = csrf(client)
     key = re.search(r'name="key_0" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
-    client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "alt_0": "Gray box", "approved_0": "1"})
+    client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "alt_0": "Gray box", "action": "approve:0"})
     webapp.worker.run_job(webapp.db.claim_next())
+    client.get(f"/jobs/{job_id}/report")
     job = webapp.db.get(job_id)
     assert webapp.jobs.review_status(job, webapp.jobs.load_result(job), webapp.jobs.load_review(job_id))["complete"]
+    webapp.db.update(job_id, status="review")
 
     def fail(r):
         r["content_check"]["identical"] = False
@@ -88,7 +90,7 @@ def test_content_check_differences_keep_files_as_drafts(app_env):
     st = lambda: webapp.jobs.review_status(webapp.db.get(job_id), webapp.jobs.load_result(webapp.db.get(job_id)),
                                            webapp.jobs.load_review(job_id))
     assert not st()["complete"] and st()["content_pending"]
-    assert "These Are Drafts" in client.get(f"/jobs/{job_id}/download").text
+    assert "Not Ready Yet" in client.get(f"/jobs/{job_id}/download").text
     page = client.get(f"/jobs/{job_id}/report").text
     assert "Check These Differences Before Using the Files" in page and "words are unchanged" in page
 
@@ -122,9 +124,14 @@ def test_review_lists_automatic_ocr_corrections_and_undo(app_env):
     tok = csrf(client)
     key = re.search(r'name="key_0" value="([^"]+)"', page).group(1)
     r = client.post(f"/jobs/{job_id}/review", follow_redirects=False, data={
-        "csrf": tok, "key_0": key, "alt_0": "Gray box", "auto_count": "1",
+        "csrf": tok, "key_0": key, "alt_0": "Gray box", "auto_count": "1", "action": "approve:0",
         "auto_before_0": "rnan", "auto_after_0": "man", "auto_undo_0": "1"})
-    assert r.headers["location"].endswith("msg=rebuilding")         # undoing a correction rebuilds
+    assert r.headers["location"].endswith("/review#image-0") and webapp.db.get(job_id)["status"] == "review"
+    # undoing a correction rebuilds, once the last item on the page is approved
+    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False, data={
+        "csrf": tok, "key_0": key, "alt_0": "Gray box", "auto_count": "1", "action": "approve:ocr",
+        "auto_before_0": "rnan", "auto_after_0": "man", "auto_undo_0": "1"})
+    assert r.headers["location"].endswith("msg=rebuilding")
     review = webapp.jobs.load_review(job_id)
     assert review["keep_as_read"] == {"rnan": "man"}
     _, fixes_path = webapp.jobs.write_sidecars(job_id, review, str(pdfdir))
@@ -289,7 +296,7 @@ def test_cover_page_toggle_and_change_log(app_env):
     assert "About this accessible copy" not in open(webapp.jobs.outputs(job)["html"]).read()
 
     key = re.search(r'name="key_0" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
-    client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "alt_0": "Gray box", "approved_0": "1"})
+    client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "alt_0": "Gray box", "action": "approve:0"})
     events = webapp.jobs.read_changes(job_id)
     assert [e["event"] for e in events][:2] == ["uploaded", "run"]
     assert any("Fair use cover page removed" in c for e in events if e["event"] == "review" for c in e["changes"])

@@ -45,7 +45,7 @@ def _allowed_table(ac):
     rows = "".join(f"<tr><th scope='row'>{html.escape(d)}</th><td>{html.escape(src)}</td><td>{html.escape(q)}</td>"
                    f"<td>{ac['counts'].get(k, 0):,}</td></tr>" for k, d, src, q in itemized())
     viol = ac["violations"]
-    out = ("<h3 id='accessibility-checklist'>Accessibility Check</h3>"
+    out = ("<h3 id='accessibility-checklist'>Accessibility Changes</h3>"
            f"<p><strong>{'Passed: nothing outside this list was changed.' if ok else 'Failed: changes outside the list are shown below.'}</strong></p>"
            "<table aria-labelledby='accessibility-checklist'><thead><tr><th scope='col'>Change the tool may make</th>"
            f"<th scope='col'>Required by</th><th scope='col'>Rule</th><th scope='col'>Times in this document</th></tr></thead><tbody>{rows}</tbody></table>")
@@ -133,8 +133,8 @@ def build(results, out_path):
             sec.append(f"<details><summary>Removed — {html.escape(cat)} ({len(items)})</summary><ul>" + "".join(
                 f"<li>p. {d.get('page', '')}: {html.escape(d['text'])}</li>" for d in items) + "</ul></details>")
         sections.append("\n".join(sec))
-    heading = ("Content Check Report: " + LABELS.get(results[0][0], results[0][0])) if len(results) == 1 \
-        else "Content Check Report: Remediated Documents"
+    heading = ("Accessibility Report: " + LABELS.get(results[0][0], results[0][0])) if len(results) == 1 \
+        else "Accessibility Report: Remediated Documents"
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(heading)}</title>
 <style>body{{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;line-height:1.5;color:#1a1a1a}}

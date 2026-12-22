@@ -129,4 +129,9 @@ def test_job_and_review_pages_list_numbers_to_check(app_env):  # noqa: F811
     form.update({"csrf": tok, "table_fix_0": "11"})
     client.post(f"/jobs/{job_id}/review", data=form)
     assert webapp.jobs.load_review(job_id)["table_fixes"] == {"t2-r1-c3": "11"}
-    assert webapp.db.get(job_id)["status"] == "queued"            # the printed number goes into a rebuild
+    # the printed number goes into a rebuild once the last item on the page is approved
+    for i, k in enumerate(webapp.jobs.load_review(job_id)["alts"]):
+        client.post(f"/jobs/{job_id}/review", data={**form, f"key_{i}": k, f"alt_{i}": "A picture", "action": f"approve:{i}"})
+    client.post(f"/jobs/{job_id}/review", data={**form, **{f"alt_{i}": "A picture" for i in range(len(webapp.jobs.load_review(job_id)["alts"]))},
+                                                "action": "approve:ocr"})
+    assert webapp.db.get(job_id)["status"] == "queued"

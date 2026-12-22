@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf_field, review_title %}
+{% from "_macros.html" import csrf_field, review_title, approve_row %}
 {% block content %}
 <h1>{{ review_title(status) | titlecase }}: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
@@ -7,7 +7,7 @@
 <div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back to review.</p></div>
 {% else %}
 {% if notice %}<div class="notice" role="status"><p>{{ notice }}{% if left %} {{ left.text }} <a href="#{{ left.anchor }}">{{ left.link }}</a>{% endif %}</p></div>{% endif %}
-{% if items %}<p>Check that each image’s alt text says what the image means here, change it if needed, and tick <strong>Approved</strong>.{% if status.scanned %} Then proofread the scanned text below.{% endif %}</p>
+{% if items %}<p>Check that each image’s alt text says what the image means here, change it if needed, and choose <strong>Approve</strong>.{% if status.scanned %} Then proofread the scanned text below.{% endif %}</p>
 {% elif status.scanned %}<p>Proofread the scanned text below.</p>{% endif %}
 <p class="summary-line">{% filter capitalize_first %}{% if status.alts_total %}{{ status.alts_total - status.alts_pending }} of {{ status.alts_total }} image{{ '' if status.alts_total == 1 else 's' }} approved{% if status.scanned %}; {% endif %}{% endif %}{% if status.scanned %}{{ 'scanned text proofread' if not status.ocr_pending else 'scanned text not yet proofread' }}{% endif %}{% if not status.alts_total and not status.scanned %}Nothing needs review{% endif %}{% endfilter %}.</p>
 
@@ -21,7 +21,7 @@
   {% set err = (errors | selectattr(0, 'equalto', 'alt_' ~ it.i) | list) %}
   <fieldset id="image-{{ it.i }}" class="review-item {% if it.approved %}is-approved{% endif %} {% if err %}has-error{% endif %}">
     <legend>Image {{ it.i + 1 }} of {{ items|length }}{% if it.kind == 'icon' %} (inline icon){% elif it.kind == 'equation' %} (equation){% endif %}
-      <span class="badge badge-src-{{ it.source or 'none' }}">{% if it.approved %}Approved{% elif it.source == 'ai-draft' %}AI draft{% elif it.source == 'remembered' %}Suggested{% elif it.source == 'carried' %}From earlier copy{% elif it.source == 'missing' %}Needs alt text{% else %}Not yet approved{% endif %}</span></legend>
+      {% if not it.approved %}<span class="badge badge-src-{{ it.source or 'none' }}">{% if it.source == 'ai-draft' %}AI draft{% elif it.source == 'remembered' %}Suggested{% elif it.source == 'carried' %}From earlier copy{% elif it.source == 'missing' %}Needs alt text{% else %}Not yet approved{% endif %}</span>{% endif %}</legend>
     <input type="hidden" name="key_{{ it.i }}" value="{{ it.key }}">
     <div class="review-grid">
       <div class="review-image">
@@ -52,10 +52,7 @@
           <label for="decorative_{{ it.i }}">Decorative: screen readers should skip it</label>
         </div>
         {% endif %}
-        <div class="checkbox approve">
-          <input type="checkbox" id="approved_{{ it.i }}" name="approved_{{ it.i }}" value="1" {% if it.approved %}checked{% endif %}>
-          <label for="approved_{{ it.i }}">Approved</label>
-        </div>
+        <div class="approve-row">{{ approve_row(it.i, it.approved, 'image ' ~ (it.i + 1)) }}</div>
       </div>
     </div>
   </fieldset>
@@ -140,7 +137,7 @@
   <p>None.</p>
   {% endif %}
   <input type="hidden" name="auto_count" value="{{ auto_fixes|length }}">
-  {% if result.corrections %}<p>The <a href="/jobs/{{ job.id }}/report#corrections">check report</a> lists the other small fixes to the scanned text.</p>{% endif %}
+  {% if result.corrections %}<p>The <a href="/jobs/{{ job.id }}/report#corrections">accessibility report</a> lists the other small fixes to the scanned text.</p>{% endif %}
 
   {% set suspect_words = suspects | map(attribute='word') | list %}
   {% set others = [] %}
@@ -161,9 +158,10 @@
     {% endfor %}
     <input type="hidden" name="extra_count" value="{{ rows|length }}">
   </fieldset>
-  <div class="checkbox approve">
-    <input type="checkbox" id="ocr_reviewed" name="ocr_reviewed" value="1" {% if review.ocr_reviewed %}checked{% endif %}>
-    <label for="ocr_reviewed">I have proofread the scanned text, including the tool’s automatic corrections, against the original pages</label>
+  <div class="approve-all" id="approve-ocr">
+    {% if review.ocr_reviewed %}{{ approve_row('ocr', true, 'scanned text') }}
+    {% else %}<button type="submit" class="button" name="action" value="approve:ocr" aria-describedby="approve-ocr-hint">Approve Scanned Text</button>
+    <span class="hint" id="approve-ocr-hint">Confirms that you compared the words{% if tsus %}, table numbers,{% endif %} and corrections above with the original pages.</span>{% endif %}
   </div>
   {% endif %}
 

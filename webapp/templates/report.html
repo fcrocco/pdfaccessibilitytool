@@ -2,7 +2,7 @@
 {% from "_macros.html" import csrf_field %}
 {% block content %}
 {% set cc = result.content_check %}{% set pt = result.pdf_text_check %}
-<h1>Check Report: {{ job.original_name }}</h1>
+<h1>Accessibility Report: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/report">Download this report as a file</a></p>
 
 <h2 id="content-check">Document Integrity Check</h2>
@@ -52,7 +52,7 @@
 
 {% set ac = result.allowed_changes_check %}
 {% if ac %}
-<h2 id="accessibility-checklist">Accessibility Check</h2>
+<h2 id="accessibility-checklist">Accessibility Changes</h2>
 <p>{% if ac.ok %}<strong>Passed.</strong> The tool made only changes that accessibility or copyright rules call for.{% else %}<strong>Failed.</strong> The tool made a change that is not on its list of allowed changes.{% endif %}</p>
 <details><summary>Allowed changes made in this document</summary>
 <table class="data" aria-labelledby="accessibility-checklist">
@@ -73,12 +73,12 @@
 <div class="panel panel-warn">
   <h3>Check These Differences Before Using the Files</h3>
   {% if not status.allowed_ok %}
-  <p>The tool made a change that is not on the list of allowed accessibility changes. That is a problem in the tool, not in your document, so it can’t be confirmed away: these files stay drafts. Please report it with this page so it can be fixed.</p>
+  <p>The tool made a change that is not on the list of allowed accessibility changes. That is a problem in the tool, not in your document, so it can’t be confirmed away: these files stay locked. Please report it with this page so it can be fixed.</p>
   {% elif status.diffs_confirmed %}
   <p>You confirmed that you compared each difference above with the original and the author’s words are unchanged. The confirmation applies to this version only; a rebuild is checked again.</p>
   <form method="post" action="/jobs/{{ job.id }}/report/confirm">{{ csrf_field(csrf) }}<button class="button button-plain" type="submit">Withdraw my confirmation</button></form>
   {% else %}
-  <p>The files stay drafts until a person looks at each difference. {% if result.kind == 'scanned' %}For a scan, most differences are OCR misreads: fix them on the <a href="/jobs/{{ job.id }}/review">review page</a> and the document is checked again. {% endif %}If a difference is only a quirk of the comparison and the author’s words are unchanged, confirm it here.</p>
+  <p>The files stay locked until a person looks at each difference. {% if result.kind == 'scanned' %}For a scan, most differences are OCR misreads: fix them on the <a href="/jobs/{{ job.id }}/review">review page</a> and the document is checked again. {% endif %}If a difference is only a quirk of the comparison and the author’s words are unchanged, confirm it here.</p>
   <form method="post" action="/jobs/{{ job.id }}/report/confirm" class="stack">{{ csrf_field(csrf) }}
     <div class="checkbox"><input type="checkbox" id="confirmed" name="confirmed" value="1" required>
       <label for="confirmed">I compared each difference with the original document, and the author’s words are unchanged</label></div>
@@ -109,7 +109,7 @@
     <tr><th scope="row">Figures in the PDF with alt text</th><td>WCAG 1.1.1</td><td>{{ ps.figures_with_alt }} of {{ ps.figures }}</td></tr>
     {% if ps.form_fields and ps.form_fields.count %}{% set pf = ps.form_fields %}{% set doubtful = (result.form_fields.boxes or []) | selectattr("flag") | list %}
     <tr><th scope="row">Fill-in boxes have spoken names, and each has its own tag</th><td>WCAG 1.3.1 and 4.1.2; PDF/UA</td>
-      <td>{% if pf.unnamed or pf.untagged %}Failed: {% if pf.unnamed %}{{ pf.unnamed }} without a name{% endif %}{% if pf.unnamed and pf.untagged %}, {% endif %}{% if pf.untagged %}{{ pf.untagged }} without a tag{% endif %}{% else %}Passed: {{ pf.count }} of {{ pf.count }}{% endif %}{% if doubtful %}. {{ doubtful | length }} name{{ '' if doubtful | length == 1 else 's' }} to check: <a href="/jobs/{{ job.id }}/fields">Check Form Boxes</a>{% endif %}</td></tr>
+      <td>{% if pf.unnamed or pf.untagged %}Failed: {% if pf.unnamed %}{{ pf.unnamed }} without a name{% endif %}{% if pf.unnamed and pf.untagged %}, {% endif %}{% if pf.untagged %}{{ pf.untagged }} without a tag{% endif %}{% else %}Passed: {{ pf.count }} of {{ pf.count }}{% endif %}{% if doubtful %}. {{ doubtful | length }} name{{ '' if doubtful | length == 1 else 's' }} to review: <a href="/jobs/{{ job.id }}/fields">Review Form Boxes</a>{% endif %}</td></tr>
     <tr><th scope="row">Tab order through the fill-in boxes follows the reading order</th><td>WCAG 2.4.3; PDF/UA</td>
       <td>{% if pf.tab_order_pages %}Not set on page{{ '' if pf.tab_order_pages|length == 1 else 's' }} {{ pf.tab_order_pages|join(', ') }}{% else %}Yes, on every page{% endif %}</td></tr>
     {% endif %}

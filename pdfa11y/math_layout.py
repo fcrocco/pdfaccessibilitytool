@@ -16,7 +16,7 @@ place, size, and font) and tests what the MathML says against those places:
 
 Two printed copies of the same character can't be told apart by the text, so before a rule counts as broken the
 other copies are tried (Check.refine). A formula that breaks a rule is not put in as math: it stays as printed (a
-display equation stays a picture) and is listed on Check Formulas, where a person can use it as math all the same.
+display equation stays a picture) and is listed on Review Formulas, where a person can use it as math all the same.
 Switch: MATH_LAYOUT_CHECK=0 turns the check off."""
 from __future__ import annotations
 
@@ -502,7 +502,7 @@ def check(mathml: str, glyphs: list, bars=(), display: bool = True) -> list[tupl
 
 
 def why(flags: list[tuple]) -> str:
-    """Words for Check Formulas."""
+    """Words for Review Formulas."""
     seen = []
     for name, _ in flags:
         if name in WHY and WHY[name] not in seen:

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf_field %}
+{% from "_macros.html" import csrf_field, approve_row %}
 {% macro see_page(p) -%}
 <a href="/jobs/{{ job.id }}/source-page/{{ p }}.png" target="_blank" rel="noopener">See page {{ p }} as printed<span class="visually-hidden"> (opens in a new tab)</span></a>
 {%- endmacro %}
@@ -8,13 +8,14 @@
   <summary>Edit<span class="visually-hidden"> the LaTeX of this formula</span></summary>
   <p class="hint">Your LaTeX must match the printed characters.</p>
   <label for="latex_{{ i }}">LaTeX</label>
+  <input type="hidden" name="was_{{ i }}" value="{{ latex }}">
   <textarea id="latex_{{ i }}" name="latex_{{ i }}" rows="2" class="mono" spellcheck="false">{{ latex }}</textarea>
   <button type="submit" class="button button-outline" name="do" value="edit:{{ i }}">Save Edit</button>
 </details>
 {%- endmacro %}
 {% macro formula_row(f, i, flagged) -%}
-<fieldset class="review-item formula-item" id="row-{{ i }}">
-  <legend>{% if f.ids | length > 1 %}Formula used {{ f.ids | length }} times, first on page {{ f.page }}{% else %}Formula on page {{ f.page }}{% endif %}{% if f.state == 'checked' %} <span class="badge badge-ready">Approved</span>{% elif f.edited or f.pending_edit %} <span class="badge">Edited</span>{% endif %}</legend>
+<fieldset class="review-item formula-item{% if f.approved %} is-approved{% endif %}" id="row-{{ i }}">
+  <legend>{% if f.ids | length > 1 %}Formula used {{ f.ids | length }} times, first on page {{ f.page }}{% else %}Formula on page {{ f.page }}{% endif %}{% if f.edited or f.pending_edit %} <span class="badge">Edited</span>{% endif %}</legend>
   <input type="hidden" name="fid_{{ i }}" value="{{ f.ids | join(',') }}">
   <dl class="formula-facts">
     <dt>Printed characters</dt><dd><span class="mono">{{ f.orig_text }}</span> {{ see_page(f.page) }}</dd>
@@ -29,7 +30,7 @@
   {% if f.pending_edit %}<p class="formula-note">Your edit is saved.</p>{% endif %}
   {% if f.suggested %}<p class="formula-note">Suggested from an earlier review of the same formula. Check it against the page, then choose <strong>Save Edit</strong> to use it{% if flagged %}, or <strong>Approve</strong> to keep what the tool read{% endif %}.</p>{% endif %}
   <div class="actions-inline">
-    {% if flagged %}<button type="submit" class="button" name="do" value="right:{{ i }}">Approve</button>{% endif %}
+    {% if flagged or f.approved %}{{ approve_row(i, f.approved, 'formula on page ' ~ f.page, 'do', 'right') }}{% endif %}
     <button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Text</button>
   </div>
   {{ edit_box(i, f.edit_latex, f.suggested) }}
@@ -45,7 +46,7 @@
 {% endif %}
 {%- endmacro %}
 {% block content %}
-<h1>Check Formulas: {{ job.original_name }}</h1>
+<h1>Review Formulas: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
 {% if busy %}
 <div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back.</p></div>
@@ -54,7 +55,9 @@
 {% else %}
 {% if notice %}<p class="panel" role="status">{{ notice }}</p>{% endif %}
 <p class="summary-line">{{ math.counts.used }} formula{{ '' if math.counts.used == 1 else 's' }} read as math; {{ math.counts.not_matched + math.counts.not_converted + (math.counts.kept_as_text or 0) + (math.counts.held or 0) }} left as styled text.</p>
-<p>Checking is optional. Compare each formula with the printed page, then choose <strong>Approve</strong> or <strong>Leave as Text</strong>. If you know LaTeX, you can correct one with <strong>Edit</strong>.</p>
+{% if left %}<p>{{ left }} formula{{ ' needs' if left == 1 else 's need' }} your review. Compare each one with the printed page, then choose <strong>Approve</strong>. If you know LaTeX, you can correct one with <strong>Edit</strong>.</p>
+{% elif pending %}<p>Choose <strong>Rebuild the Document</strong> to finish this step.</p>
+{% else %}<p>This step is done.</p>{% endif %}
 
 <form method="post" action="/jobs/{{ job.id }}/formulas" novalidate>
   {{ csrf_field(csrf) }}
@@ -62,10 +65,10 @@
   {{ rebuild_panel() }}
   {% if start == 0 and unmatched %}
   <h2>Left as Styled Text ({{ unmatched | length }})</h2>
-  <p>The tool couldn’t read these for certain, so students get them as printed.</p>
+  <p>The tool couldn’t read these for certain, so students get them as printed. Approve each one to keep it that way.</p>
   {% for u in unmatched %}
   {% set i = 'u' ~ loop.index0 %}
-  <fieldset class="review-item formula-item" id="row-{{ i }}">
+  <fieldset class="review-item formula-item{% if u.approved %} is-approved{% endif %}" id="row-{{ i }}">
     <legend>Formula on page {{ u.page }}{% if u.pending_edit %} <span class="badge">Edited</span>{% endif %}</legend>
     <input type="hidden" name="fid_{{ i }}" value="{{ u.id }}">
     <p>{% if u.kept %}You chose to leave this as styled text{% if u.orig_text %}: <span class="mono">{{ u.orig_text }}</span>{% endif %}.{% else %}Why it stayed as {{ 'a picture' if u.layout and u.display else 'text' }}: {{ u.why }}.{% endif %} {{ see_page(u.page) }}</p>
@@ -87,7 +90,8 @@
     {% else %}
     {% if u.pending_edit %}<p class="formula-note">Your edit is saved.</p>{% endif %}
     {% if u.suggested %}<p class="formula-note">Suggested from an earlier review of the same formula. Check it against the page, then choose <strong>Save Edit</strong> to use it.</p>{% endif %}
-    {% if u.layout and u.mathml and not u.pending_edit %}<div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="use:{{ i }}">Use as Math</button></div>{% endif %}
+    {% if not u.pending_edit %}<div class="actions-inline">{{ approve_row(i, u.approved, 'formula on page ' ~ u.page, 'do', 'right') }}
+      {% if u.layout and u.mathml %}<button type="submit" class="button button-outline" name="do" value="use:{{ i }}">Use as Math</button>{% endif %}</div>{% endif %}
     {{ edit_box(i, u.edit_latex, u.suggested) }}
     {% endif %}
   </fieldset>
@@ -97,11 +101,12 @@
   <h2 id="worth">Worth a Look ({{ flagged | length }})</h2>
   {% for f in flagged %}{{ formula_row(f, 'w' ~ loop.index0, true) }}{% else %}<p>None left to look at.</p>{% endfor %}
   {% if approvable %}
-  <div class="approve-all"><a class="button button-outline" href="/jobs/{{ job.id }}/formulas/approve-all">Approve All Formulas…</a>
-    <span class="hint">{% if approvable < flagged | length %}Skips formulas with a suggested fix or left as text.{% else %}Approves the formulas under Worth a Look.{% endif %}</span></div>
+  <div class="approve-all"><button type="submit" class="button button-outline" name="do" value="approve_all" aria-describedby="approve-all-hint">Approve All Formulas…</button>
+    <span class="hint" id="approve-all-hint">Approves every formula{% if unmatched %}, including those left as text{% endif %}.</span></div>
   {% endif %}
   {% endif %}
-  {% if total %}<h2>Other Formulas ({{ start + 1 }} to {{ start + page_rows | length }} of {{ total }})</h2>{% endif %}
+  {% if total %}<h2>Other Formulas ({{ start + 1 }} to {{ start + page_rows | length }} of {{ total }})</h2>
+  <p>These don’t need your approval. The tool compared them with the page, or you already decided.</p>{% endif %}
   {% for f in page_rows %}{{ formula_row(f, 'o' ~ loop.index0, false) }}{% endfor %}
   {% if total > per_page %}<nav aria-label="More formulas" class="pager">
     {% if start > 0 %}<a href="/jobs/{{ job.id }}/formulas?start={{ [start - per_page, 0] | max }}">Previous {{ per_page }}</a>{% endif %}

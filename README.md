@@ -11,7 +11,7 @@ flags in Moodle, ahead of the ADA Title II deadline.
    lists, tables, links, and reading order, and turns the result into an accessible HTML page and a tagged PDF.
 3. **Review**: a person approves the alt text for each image and, for scans, proofreads the words the OCR may have
    misread. Saving rebuilds the document with those changes.
-4. **Check report**: proof that the text is unchanged (word for word, apart from allowed accessibility
+4. **Accessibility report**: proof that the text is unchanged (word for word, apart from allowed accessibility
    additions), plus the automated WCAG checks on the outputs.
 5. **Download** the HTML page, the tagged PDF, and the report.
 

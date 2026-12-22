@@ -1,30 +1,29 @@
 {% extends "base.html" %}
-{% from "_macros.html" import review_left %}
 {% block content %}
 <h1>Download: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
-{% if not status.complete %}
+{% if locked %}
 <div class="panel panel-warn">
-  <h2>These Are Drafts</h2>
-  <p>The review isn’t finished: {{ review_left(status) | lower_first }}. Don’t share these files with students until the <a href="/jobs/{{ job.id }}/review">review</a> is done.</p>
+  <h2>Not Ready Yet</h2>
+  <p>{% if job.status in ('queued', 'running') %}The files are being rebuilt. You can download them when that finishes and every step is done.{% else %}<a href="/jobs/{{ job.id }}">Finish the steps on the document’s page</a> to download the files for students.{% endif %}</p>
 </div>
 {% else %}
 <div class="notice"><p>These are the final files.</p></div>
 {% endif %}
-{% if notice %}<p>These files start with the fair use cover page. You can <a href="/jobs/{{ job.id }}">remove it on the document’s page</a>.</p>{% endif %}
+{% if notice and not locked %}<p>These files start with the fair use cover page. You can <a href="/jobs/{{ job.id }}">remove it on the document’s page</a>.</p>{% endif %}
 {% if delete_on %}<p>These files are deleted on {{ delete_on | day }}, so keep your downloaded copies.</p>{% endif %}
 <h2>Accessible Files</h2>
-<ul class="downloads file-cards for-students">
-  {% if outputs.html %}<li class="file-html"><a href="/jobs/{{ job.id }}/files/html" download>Accessible HTML page</a>
+<ul class="downloads file-cards for-students{% if locked %} is-locked{% endif %}">
+  {% if outputs.html %}<li class="file-html">{% if locked %}<span class="file-name">Accessible HTML page <span class="visually-hidden">(locked)</span></span>{% else %}<a href="/jobs/{{ job.id }}/files/html" download>Accessible HTML page</a>{% endif %}
     <span class="hint">Upload it to Moodle as a File, or paste it into a Page. <a href="/jobs/{{ job.id }}/preview">Preview it</a> (only you can open the preview).</span></li>{% endif %}
-  {% if outputs.pdf %}<li class="file-pdf"><a href="/jobs/{{ job.id }}/files/pdf" download>Tagged PDF (PDF/UA)</a>
+  {% if outputs.pdf %}<li class="file-pdf">{% if locked %}<span class="file-name">Tagged PDF (PDF/UA) <span class="visually-hidden">(locked)</span></span>{% else %}<a href="/jobs/{{ job.id }}/files/pdf" download>Tagged PDF (PDF/UA)</a>{% endif %}
     <span class="hint">The same content as a PDF.</span></li>{% endif %}
 </ul>
 <h2>Reports</h2>
 <p>For your records, not for students.</p>
 <ul class="downloads file-cards">
-  {% if outputs.report %}<li class="file-report"><a href="/jobs/{{ job.id }}/files/report" download>Content check report</a>
-    <span class="hint">Shows that the text matches the original. <a href="/jobs/{{ job.id }}/report">Read it in the browser<span class="visually-hidden">: content check report</span></a>.</span></li>{% endif %}
+  {% if outputs.report %}<li class="file-report"><a href="/jobs/{{ job.id }}/files/report" download>Accessibility report</a>
+    <span class="hint">Shows that the text matches the original. <a href="/jobs/{{ job.id }}/report">Read it in the browser<span class="visually-hidden">: accessibility report</span></a>.</span></li>{% endif %}
   <li class="file-report"><a href="/jobs/{{ job.id }}/files/changelog" download>Change log</a>
     <span class="hint">Lists every change, and who made it. <a href="/jobs/{{ job.id }}/changes">Read it in the browser<span class="visually-hidden">: change log</span></a>.</span></li>
   <li class="file-report"><a href="/jobs/{{ job.id }}/files/ai-log" download>AI use log</a>
