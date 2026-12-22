@@ -251,3 +251,45 @@ def test_one_letter_icon_name_is_not_used():
     with pytest.raises(BadReply):
         parse_reply("A", "icon")
     assert parse_reply("Warning", "icon")["alt"] == "Warning"
+
+
+def test_an_unreadable_reply_is_asked_again_once():
+    from pdfa11y.alt_text import resolve
+
+    class Flaky:
+        name, model = "local", "m"
+
+        def __init__(self, replies):
+            self.replies, self.calls = list(replies), 0
+
+        def describe(self, png, prompt, max_tokens=300):
+            self.calls += 1
+            return self.replies.pop(0)
+    good = json.dumps({"latex": "a=b", "speech": "a equals b"})
+    p, log = Flaky(["{ not json at all", good]), []
+    out = resolve({"e": b"eq"}, None, {}, {"e": "equation"}, provider=p, ai_log=log)
+    assert p.calls == 2 and out["e"]["alt"] == "a equals b" and out["e"]["source"] == "ai-draft"
+    assert len(log) == 2 and "error" in log[0] and "Asked again" in log[1]["note"] and "error" not in log[1]
+    assert log[0]["reply"] == "{ not json at all" and "reply" not in log[1]   # kept, to see why next time
+    # two unreadable replies: left for a person, no third request
+    p, log = Flaky(["nope", "still nope"]), []
+    out = resolve({"e": b"eq"}, None, {}, {"e": "equation"}, provider=p, ai_log=log)
+    assert p.calls == 2 and out["e"]["source"] == "missing" and "error" in log[1]
+
+
+def test_equation_replies_that_are_nearly_json_are_read():
+    from pdfa11y.alt_text import parse_reply
+    # a line break inside the LaTeX of a two-line equation
+    r = parse_reply('{"latex": "a &= b \\\\\\\\\n c &= d", "speech": "a equals b, c equals d"}', "equation")
+    assert r["alt"] == "a equals b, c equals d" and r["latex"].startswith("a &= b")
+    # a bare quotation mark in the LaTeX
+    r = parse_reply('{"latex": "\\\\text{"x"} = 1", "speech": "x equals 1"}', "equation")
+    assert r["alt"] == "x equals 1" and r["latex"] == '\\text{"x"} = 1'
+
+
+def test_font_commands_in_spoken_equations_are_said_as_styles():
+    from pdfa11y.alt_text import _plain_speech
+    assert _plain_speech("the mathscr L of x") == "the script L of x"
+    assert _plain_speech("\\mathcal{F} sub k") == "script F sub k"
+    assert _plain_speech("mathbb R to the n") == "double-struck R to the n"
+    assert _plain_speech("mathematics") == "mathematics"
