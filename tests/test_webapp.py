@@ -72,7 +72,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     job = webapp.db.get(job_id)
     assert job["status"] == "review", job["error"]
     done = client.get(f"/jobs/{job_id}").text
-    assert "Steps to Finish Your Document" in done and "1 image to approve" in done and "No problems found" in done and "Is Being Processed" not in done
+    assert "Steps to Finish Your Document" in done and "1 image to approve" in done and "Some tests need your review" in done and "Is Being Processed" not in done
     assert "Off for this document" in done and "Accessibility Problems Found and Fixed" not in done      # details: accessibility report
     report = client.get(f"/jobs/{job_id}/report").text
     assert "Accessibility Problems Found and Fixed" in report
@@ -86,7 +86,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
         assert "<td>WCAG 1.3.1 Info and Relationships (A)</td>" in text
         assert "To respect copyright, the tool checks that" in text and ">Allowed differences</th>" in text and "<details" not in text.split('id="found-and-fixed"')[0].split('id="content-check"')[1]
         results = re.findall(r"<td>([^<]*(?:<strong>[^<]*</strong>[^<]*)?)</td></tr>", text[text.index("Accessibility Test Results"):])
-        assert len(results) > 15 and all(re.match(r"\s*(<strong>Not passed:</strong> .|Passed|Not applicable|Didn’t run)", r)
+        assert len(results) > 15 and all(re.match(r"\s*(<strong>Failed:</strong> .|Passed|Not applicable)", r)
                                          for r in results), results
         assert "Changes made" not in text and "emediat" not in text
     assert "1.3.1 Info and Relationships" in client.get(f"/jobs/{job_id}/changes").text      # the rule behind each change
@@ -121,7 +121,10 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
 
     r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
                     data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "action": "approve:0"})
-    assert r.status_code == 303 and "rebuilding" in r.headers["location"]
+    assert r.status_code == 303 and r.headers["location"].endswith("/review#image-0")
+    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
+                    data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "action": "save"})
+    assert "rebuilding" in r.headers["location"]
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)
     job = webapp.db.get(job_id)
@@ -153,7 +156,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
 
     # approvals alone don't rebuild
     r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
-                    data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "action": "approve:0"})
+                    data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "action": "save"})
     assert "msg=saved" in r.headers["location"] and webapp.db.get(job_id)["run_no"] == 2
 
     for label, ctype in (("html", "text/html"), ("pdf", "application/pdf"), ("report", "text/html")):
@@ -328,34 +331,40 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
 
 
-def test_approve_all(app_env):
+def test_approve_all_then_save_review(app_env):
+    """Approve All saves what was typed and approves it; Save Review, gray until then, ends the step and rebuilds."""
     client, webapp, pdfdir = app_env
     pdf = make_pdf(str(pdfdir / "approve.pdf"))
     job_id = upload(client, pdf).headers["location"].split("/jobs/")[1].split("?")[0]
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)
     tok = csrf(client)
-    key = re.search(r'name="key_0" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
+    page = client.get(f"/jobs/{job_id}/review").text
+    bar = lambda text: text.split('<div class="actions">')[1].split("</form>")[0]
+    assert ">Approve All<" in bar(page) and 'data-wait="Approve each item, or choose Approve All, before you save."' in bar(page)
+    key = re.search(r'name="key_0" value="([^"]+)"', page).group(1)
 
-    # an image with no alt text is never approved by "Approve all"
-    page = client.get(f"/jobs/{job_id}/review/approve-all").text
-    assert "still need alt text" in page and "Yes, approve" not in page
-    client.post(f"/jobs/{job_id}/review/approve-all", data={"csrf": tok})
-    assert webapp.jobs.load_review(job_id)["alts"][key]["approved"] is False
+    # an image with no alt text is never approved by Approve All
+    def post(action, alt=""):
+        return client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "alt_0": alt, "action": action}, follow_redirects=False)
+    page = client.get(post("approve_all").headers["location"]).text
+    assert "1 image still needs alt text." in page and "data-wait" in bar(page)
+    v = lambda: webapp.jobs.load_review(job_id)["alts"][key]
+    assert v()["approved"] is False
+    # Save Review before that (no JavaScript, so the button isn't stopped): keeps what was typed, and stays here
+    r = post("save", "Gray box")
+    assert r.headers["location"] == f"/jobs/{job_id}/review?done=saved" and v()["alt"] == "Gray box" and not v()["approved"]
+    assert "Saved. 1 image still needs your approval." in client.get(r.headers["location"]).text
 
-    # "Save and approve all" saves the edit first, then asks for confirmation with the AI warning
-    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
-                    data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "action": "approve_all"})
-    assert r.headers["location"] == f"/jobs/{job_id}/review/approve-all"
+    r = post("approve_all", "Gray placeholder box")
+    assert v()["approved"] and v()["source"] == "reviewer" and v()["alt"] == "Gray placeholder box"
     page = client.get(r.headers["location"]).text
-    assert "Yes, approve 1 image" in page and "misread small text" in page
-    assert webapp.jobs.load_review(job_id)["alts"][key]["approved"] is False   # nothing approved yet
-
-    r = client.post(f"/jobs/{job_id}/review/approve-all", data={"csrf": tok}, follow_redirects=False)
-    assert "approved=1" in r.headers["location"]
-    assert "Approved 1 image(s)." in client.get(r.headers["location"]).text
-    v = webapp.jobs.load_review(job_id)["alts"][key]
-    assert v["approved"] and v["source"] == "reviewer"
+    assert "All approved" in bar(page) and "data-wait" not in page and "to finish this step" in page
+    # approved, but not saved: the step isn't done, and nothing is rebuilt. Enter in a text box doesn't finish it either
+    assert "Open this step and choose Save Review" in client.get(f"/jobs/{job_id}").text
+    assert post("keep", "Gray placeholder box").headers["location"].endswith("/review?done=saved")
+    assert webapp.db.get(job_id)["status"] == "review"
+    assert post("save", "Gray placeholder box").headers["location"] == f"/jobs/{job_id}?msg=rebuilding"
     # the edit queued a rebuild; when it finishes, reading the report is the last step
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)
@@ -406,17 +415,35 @@ def test_folder_filter_and_editing(app_env):
         webapp.jobs.remove(j); webapp.db.delete(j)
 
 
-def test_review_wording_for_scans_without_images(app_env):
-    _, webapp, _ = app_env
-    m = webapp.main.templates.env.get_template("_macros.html").module
-    st = lambda **k: {"alts_total": 0, "alts_pending": 0, "alts_missing": 0, "scanned": False, "ocr_pending": False, **k}
-    scan = st(scanned=True, ocr_pending=True)
-    assert str(m.review_title(scan)) == "Review Scanned Text"
-    assert str(m.review_todo(scan, {})) == "Scanned text to proofread"          # no "0 of 0 images"
-    both = st(alts_total=2, alts_pending=1, scanned=True, ocr_pending=True)
-    assert str(m.review_title(both)) == "Review Alt Text and Scanned Text"
-    assert str(m.review_todo(both, {})) == "1 image to approve, and scanned text to proofread"
-    assert str(m.review_title(st(alts_total=1, alts_pending=1))) == "Review Alt Text"
+def test_each_kind_of_review_is_its_own_step(app_env):
+    """A scan with an image: alt text and scanned text are separate steps, each saving only its own answers, and the
+    document is rebuilt once, after the last one."""
+    client, webapp, pdfdir = app_env
+    job_id = upload(client, make_pdf(str(pdfdir / "steps.pdf"))).headers["location"].split("/jobs/")[1].split("?")[0]
+    while (j := webapp.db.claim_next()) not in (job_id, None):      # set aside jobs other tests left waiting
+        webapp.db.update(j, status="failed")
+    webapp.worker.run_job(job_id)
+    steps = lambda: re.findall(r'class="todo-name"[^>]*>([^<]+)', client.get(f"/jobs/{job_id}").text)
+    assert steps() == ["Review the Accessibility Report", "Review Alt Text", "Download the Accessible Files"]
+    job = webapp.db.get(job_id)
+    p = Path(webapp.jobs.run_dir(job_id, 1)) / f"{job['short_name']}_result.json"
+    p.write_text(json.dumps(json.loads(p.read_text()) | {"kind": "scanned"}))
+    assert steps() == ["Review the Accessibility Report", "Review Alt Text", "Review Scanned Text", "Download the Accessible Files"]
+    alt, scan = client.get(f"/jobs/{job_id}/review").text, client.get(f"/jobs/{job_id}/scanned").text
+    assert "extra_from_0" not in alt and "alt_0" not in scan and "<h1>Review Scanned Text: steps.pdf</h1>" in scan
+    assert "Approve All<" in scan and "data-wait" in scan
+    tok = csrf(client)
+    post = lambda step, action, **form: client.post(f"/jobs/{job_id}/{step}", follow_redirects=False,
+                                                    data={"csrf": tok, "action": action, **form}).headers["location"]
+    words = {"extra_count": "1", "extra_from_0": "tbe", "extra_to_0": "the"}
+    assert post("scanned", "approve_all", **words).endswith("/scanned?done=approved_all")
+    assert post("scanned", "save", **words) == f"/jobs/{job_id}?msg=step_saved"      # one more step: no rebuild yet
+    assert webapp.db.get(job_id)["status"] == "review" and "1 image to approve" in client.get(f"/jobs/{job_id}").text
+    alts = {"key_0": re.search(r'name="key_0" value="([^"]+)"', alt).group(1), "alt_0": "Gray box"}
+    assert post("review", "approve:0", **alts).endswith("/review#image-0")
+    assert webapp.jobs.load_review(job_id)["fixes"] == {"tbe": "the"}          # the other step's answers are kept
+    assert post("review", "save", **alts) == f"/jobs/{job_id}?msg=rebuilding" and webapp.db.get(job_id)["status"] == "queued"
+    webapp.jobs.remove(job_id); webapp.db.delete(job_id)
 
 
 def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
@@ -485,12 +512,14 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     r = do("edit", i, fp, **{f"latex_{i}": "x_1"})
     assert r.status_code == 303 and "/formulas?" in r.headers["location"] and "done=edit" in r.headers["location"]
     assert webapp.jobs.load_review(job_id)["math_edits"] == {"1.0": "x_1"} and webapp.db.get(job_id)["status"] != "queued"
-    assert "aren’t in the document yet" in client.get(f"/jobs/{job_id}").text
+    assert "All of them match" not in client.get(f"/jobs/{job_id}").text
     used = next(f["id"] for f in webapp.jobs.load_math(webapp.db.get(job_id))["formulas"])
     r = do("text", row_of(fp, used), fp)
     fp = client.get(r.headers["location"]).text
-    assert "You have 2 changes" in fp and "Use as Math Again" in fp and "stay as styled text" in fp
-    r = do("rebuild", "")
+    assert "choose <strong>Save Review" not in fp and "Use as Math Again" in fp and "stay as styled text" in fp
+    r = do("approve_all", "", fp)
+    assert "to finish this step" in client.get(r.headers["location"]).text
+    r = do("save", "")
     assert r.status_code == 303 and webapp.db.get(job_id)["status"] == "queued"
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)
@@ -501,32 +530,31 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     assert any("Formula 1.0: LaTeX changed" in c for c in changes) and f"Formula {used}: left as styled text" in changes
     # the edited formula is worth a look (raised and lowered characters aren't marked on this page): Approve
     fp = client.get(f"/jobs/{job_id}/formulas").text
-    assert "Worth a Look (1)" in fp and "You have" not in fp
-    # Approve All asks first, then approves what is under Worth a Look
-    assert "Approve All Formulas" in fp
-    assert "Yes, approve 1 formula<" in client.get(f"/jobs/{job_id}/formulas/approve-all").text
-    assert not webapp.jobs.load_review(job_id).get("math_checked")
-    r = client.post(f"/jobs/{job_id}/formulas/approve-all", data={"csrf": tok}, follow_redirects=False)
+    assert "Worth a Look (1)" in fp
+    # Approve All approves what is under Worth a Look, and Save Review ends the step
+    assert ">Approve All<" in fp and "data-wait" in fp
+    r = do("approve_all", "", fp)
     assert webapp.jobs.load_review(job_id)["math_checked"] == ["1.0"]
-    done = client.get(r.headers["location"]).text
+    fp2 = client.get(r.headers["location"]).text
+    assert "Everything is approved." in fp2 and "data-wait" not in fp2 and ">Approve All<" not in fp2
+    done = client.get(do("save", "", fp2).headers["location"]).text
     assert "Your review was saved." in done and "Review Formulas" in done
-    assert "Approve All Formulas" not in client.get(f"/jobs/{job_id}/formulas").text
     assert webapp.jobs.formulas_status(m, webapp.jobs.load_review(job_id))["left"] == 0
     review = webapp.jobs.load_review(job_id)
     review["math_checked"] = []
     webapp.jobs.save_review(job_id, review)
     r = do("right", row_of(fp.split("Other Formulas")[0], "1.0"), fp)
     assert webapp.jobs.load_review(job_id)["math_checked"] == ["1.0"] and webapp.db.get(job_id)["status"] != "queued"
-    assert "msg=saved" in r.headers["location"]                 # the last one: back to the steps
+    assert "done=right" in r.headers["location"]                # the last one: Save Review ends the step
     fp = client.get(f"/jobs/{job_id}/formulas").text
-    assert "Worth a Look (0)" in fp and "</span> Approved</span>" in fp and "You have" not in fp
+    assert "Worth a Look (0)" in fp and "</span> Approved</span>" in fp
     r = do("undo", row_of(fp, "1.0"), fp)
     assert "Worth a Look (1)" in client.get(r.headers["location"]).text
     # LaTeX typed in a row is kept, whichever button is pressed
     fp = client.get(f"/jobs/{job_id}/formulas").text
     i = row_of(fp, "1.0")
     r = do("approve_all", "", fp, **{f"was_{i}": "x_1", f"latex_{i}": "x_{1}"})
-    assert r.headers["location"].endswith("/formulas/approve-all")
+    assert "done=approve_all" in r.headers["location"]
     review = webapp.jobs.load_review(job_id)
     assert review["math_edits"] == {"1.0": "x_{1}"}
     review.update(math_edits={"1.0": "x_1"}, math_checked=["1.0"])
@@ -560,7 +588,7 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     r = post("use")
     assert "done=use" in r.headers["location"] and webapp.jobs.load_review(again)["math_layout_ok"] == ["r1.7"]
     fp2 = client.get(r.headers["location"]).text
-    assert "will be read as math" in fp2 and "Leave as Printed" in fp2 and "You have 1 change" in fp2
+    assert "will be read as math" in fp2 and "Leave as Printed" in fp2
     assert webapp.jobs.inputs_hash(webapp.jobs.load_review(again)) != job["inputs_hash"]
     side = webapp.jobs.write_math_sidecar(again, job, webapp.jobs.load_review(again), str(tmp_path))
     assert _j.load(open(side))["layout_ok"] == ["r1.7"]
@@ -620,7 +648,7 @@ def test_check_form_boxes_page(app_env):
     assert "Review Form Boxes" in jp and "1 name to review" in jp
     assert "Not Ready Yet" in client.get(f"/jobs/{job_id}/download").text
     rep = client.get(f"/jobs/{job_id}/report").text
-    assert "Fill-in boxes have spoken names" in rep and "Passed. 1 name still to review" in rep
+    assert "Fill-in boxes have spoken names" in rep and "<strong>Failed:</strong> 1 form box name needs your review in Review Form Boxes." in rep
     assert "The Tab key moves through the fill-in boxes in reading order" in rep
 
     fp = client.get(f"/jobs/{job_id}/fields").text
@@ -635,7 +663,7 @@ def test_check_form_boxes_page(app_env):
     tok = csrf(client)
     r = client.post(f"/jobs/{job_id}/fields", follow_redirects=False,
                     data={"csrf": tok, "count": "2", f"key_{doubtful}": rows[doubtful], f"name_{doubtful}": "Comments",
-                          f"key_{other}": rows[other], f"name_{other}": "Name"})
+                          f"key_{other}": rows[other], f"name_{other}": "Name", "action": "save"})
     assert r.status_code == 303 and "rebuilding" in r.headers["location"]
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)
@@ -682,35 +710,18 @@ def test_formulas_status(app_env):
     assert left(math_keep_text=["2", "3", "4"], math_edits={"5": "c"}, math_layout_ok=["6"]) == 0      # choices, not approvals
 
 
-def test_saving_names_what_is_left(app_env):
-    """Ticking "I have proofread" while an image still needs the person saves it, and says what is left."""
+def test_what_a_step_still_needs(app_env):
     _, webapp, _ = app_env
-    left = webapp.main._review_left
+    left = lambda review: webapp.main._left("review", {}, review)
     img = lambda alt, approved=False, **k: {"alt": alt, "approved": approved, **k}
-    review = {"alts": {"a": img("A map", True), "b": img(""), "c": img("A chart"), "d": img("")}}
-    got = left({"ocr_pending": False}, review)
-    assert got["text"] == "2 images still need alt text. 1 image still needs your approval." and got["anchor"] == "image-1"
-    review = {"alts": {"a": img("A map", True), "b": img("", True, decorative=True)}}
-    assert left({"ocr_pending": False}, review) == {}
-    got = left({"ocr_pending": True}, review)
-    assert got["text"] == "The scanned text still needs proofreading." and got["anchor"] == "ocr-heading"
-
-
-def test_saving_with_an_image_left_stays_on_the_review_page(app_env):
-    client, webapp, pdfdir = app_env
-    job_id = upload(client, make_pdf(str(pdfdir / "left.pdf"))).headers["location"].split("/jobs/")[1].split("?")[0]
-    assert webapp.db.claim_next() == job_id
-    webapp.worker.run_job(job_id)
-    key = re.search(r'name="key_0" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
-    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
-                    data={"csrf": csrf(client), "key_0": key, "alt_0": "", "action": "approve:ocr"})
-    page = client.get(r.headers["location"]).text
-    assert "Saved. 1 image still needs alt text." in page and 'href="#image-0"' in page and 'id="image-0"' in page
-    assert webapp.jobs.load_review(job_id)["ocr_reviewed"] and webapp.db.get(job_id)["status"] == "review"
+    got = left({"alts": {"a": img("A map", True), "c": img("A chart"), "b": img(""), "d": img("")}})
+    assert got["text"] == "2 images still need alt text. 1 image still needs your approval." and got["anchor"] == "image-2"
+    assert left({"alts": {"a": img("A map", True), "b": img("", True, decorative=True)}}) == {}
+    assert webapp.main._left("scanned", {"ocr_pending": True}, {})["text"] == "The scanned text still needs your approval."
 
 
 def test_approve_all_form_box_names(app_env):
-    """The button saves typed names first, asks, and then approves; the boxes left are counted."""
+    """Approve All saves typed names first, then approves; the boxes it leaves are counted."""
     import pymupdf
     client, webapp, pdfdir = app_env
     d = pymupdf.open()
@@ -732,14 +743,9 @@ def test_approve_all_form_box_names(app_env):
     flags = {b["label"]: b["flag"] for b in webapp.jobs.load_result(webapp.db.get(job_id))["form_fields"]["boxes"]}
     assert flags.get("Home phone") == "form" and "none" in flags.values(), flags
     tok = csrf(client)
-    assert "Approve All Names" in client.get(f"/jobs/{job_id}/fields").text
     r = client.post(f"/jobs/{job_id}/fields", data={"csrf": tok, "count": "0", "action": "approve_all"}, follow_redirects=False)
-    assert r.headers["location"].endswith("/fields/approve-all")
     page = client.get(r.headers["location"]).text
-    assert "Yes, approve 1 form box name<" in page and "Not Included: 1 Form Box Name<" in page
-    r = client.post(f"/jobs/{job_id}/fields/approve-all", data={"csrf": tok}, follow_redirects=False)
-    page = client.get(r.headers["location"]).text
-    assert "1 name approved. 1 name still needs your review." in page and "Approve All Names" not in page
+    assert "Approved. 1 name still needs your review." in page and "Names to Review (1 of 2 left)" in page and "data-wait" in page
     assert webapp.db.get(job_id)["status"] == "review"       # the box with no name still keeps the files drafts
 
 
@@ -901,9 +907,9 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     p.write_text(json.dumps(r))
     for path in ("report", "files/report"):
         text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/{path}").text))
-        for words in ("Every table has a caption LMS checker rule Not applicable", "Not passed: 2 vague links",
-                      "Not passed: 2 figures have no alt text", "Not passed: no language", "Not passed: 1 empty tag",
-                      "without sideways scrolling WCAG 1.4.10 Didn’t run", "Copyright notices match the original None Not passed: 1 difference, listed below",
+        for words in ("Every table has a caption LMS checker rule Not applicable", "Failed: 2 vague links",
+                      "Failed: 1 image needs your review in Review Alt Text.", "Failed: no language", "Failed: 1 empty tag",
+                      "without sideways scrolling WCAG 1.4.10 Failed: this test didn’t run.", "Copyright notices match the original None Failed: 1 difference, listed below",
                       "Text in the PDF matches the original None Passed", "Images in the HTML page and PDF match the original None Passed",
                       "Copyright notice © 2021 Example Missing", "The formula reading didn’t finish"):
             assert words in text, (path, words)
@@ -916,40 +922,39 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     r2["pdf_text_check"].update(identical=False, differences=[{"type": "only in PDF", "token": "zeta", "count": 2}])
     p.write_text(json.dumps(r2))
     flat = lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/report").text))
-    assert "PDF matches the original None Not passed: 1 difference, listed below" in flat() and "Not in the original zeta (2 times), in the PDF only" in flat()
+    assert "PDF matches the original None Failed: 1 difference, listed below" in flat() and "Not in the original zeta (2 times), in the PDF only" in flat()
     assert "The tool made only" not in flat()
     # words the HTML page lost are lost in the PDF too: it is compared with the original through the HTML page
     r3 = json.loads(saved_result)
     r3["attribution_check"].update(ok=True, violations=[])
     r3["content_check"].update(identical=False, unexplained_count=1, unexplained=[{"type": "missing from copy", "token": "eta", "context": "eta"}])
     p.write_text(json.dumps(r3))
-    assert flat().count("matches the original None Not passed: 1 difference, listed below") == 2
+    assert flat().count("matches the original None Failed: 1 difference, listed below") == 2
     p.write_text(saved_result)
     # a scan was compared as the tool read it, so its text matches the original once a person has approved the text
     r3 = json.loads(saved_result) | {"kind": "scanned"}
     p.write_text(json.dumps(r3))
-    waiting = "matches the original None Waiting for the scanned text to be approved"
+    waiting = "matches the original None Failed: the scanned text needs your review in Review Scanned Text."
     assert flat().count(waiting) == 2 and "Images in the HTML page and PDF match the original None Passed" in flat()
     review = webapp.jobs.load_review(job_id)
     webapp.jobs.save_review(job_id, review | {"ocr_reviewed": True})
     assert waiting not in flat() and flat().count("matches the original None Passed") == 2
     webapp.jobs.save_review(job_id, review)
     p.write_text(saved_result)
-    # each failure says what to do: the page links to the page that fixes it, and the downloaded copy names it
+    # each failure says what to do: a review step is named, not linked (the document's steps lead there)
     ORIGINAL, TOOL = "This comes from the original.", \
         "This is a problem in the tool. Please tell the tool’s administrator."
     page, saved = client.get(f"/jobs/{job_id}/report").text, client.get(f"/jobs/{job_id}/files/report").text
-    assert f'Fix this on <a href="/jobs/{job_id}/review">Review Alt Text</a>.' in page
-    assert "Fix this on Review Alt Text." in saved and f"/jobs/{job_id}/" not in saved
+    assert f'href="/jobs/{job_id}/review' not in page and f"/jobs/{job_id}/" not in saved
     for text in (page, saved):
         flat = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text))
-        assert f"2 vague links {ORIGINAL}" in flat and f"1 empty tag {TOOL}" in flat
+        assert f"2 vague links. {ORIGINAL}" in flat and f"1 empty tag. {TOOL}" in flat
         assert "This Document Is Locked The copyright notice is missing from the accessible version." in flat
-        assert flat.count(ORIGINAL) == 1 and flat.count("Fix this on") == 1
+        assert flat.count(ORIGINAL) == 1 and flat.count("1 image needs your review in Review Alt Text.") == 1
     # a full-page image waits for its alt text to be approved, and then passes
     r["after_pdf"]["issues"] = [{"check": "image-of-text-review", "wcag": "1.4.5", "severity": "minor", "message": "Needs a person"}]
     p.write_text(json.dumps(r))
-    assert "Waiting for the alt text to be approved" in client.get(f"/jobs/{job_id}/report").text
+    assert "the alt text needs your review in Review Alt Text." in client.get(f"/jobs/{job_id}/report").text
     review = webapp.jobs.load_review(job_id)
     for v in review["alts"].values():
         v.update(alt="A chart.", approved=True)

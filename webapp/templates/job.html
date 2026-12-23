@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_badge, csrf_field, review_title, review_todo, locked_panel, tell_admin %}
+{% from "_macros.html" import status_badge, csrf_field, locked_panel, tell_admin %}
 {% block content %}
 <h1>{{ job.original_name }}</h1>
 <dl class="meta meta-row">
@@ -38,20 +38,28 @@
   {# The to-do list. The boxes are marks the tool sets by itself, not controls; the first step still to do gets a button.
      A finished document from before a step was added counts as finished until its next rebuild. #}
   {% set steps = [] %}
-  {% set problems = 'No problems found' if status.content_ok and status.axe_ok else 'Some checks were not passed' %}
+  {% set problems = 'Some tests need your review' if status.review_left and status.content_ok and status.axe_ok else 'No problems found' if status.content_ok and status.axe_ok else 'Some tests failed' %}
   {% set _ = steps.append({'url': 'report', 'name': 'Review the Accessibility Report', 'done': status.report_read, 'state': 'Done' if status.report_read else problems}) %}
-  {% set todo = review_todo(status, result) %}
-  {% set _ = steps.append({'url': 'review', 'name': review_title(status), 'done': todo == 'Done', 'state': todo}) %}
-  {% if (result.form_fields or {}).boxes %}
-  {% set _ = steps.append({'url': 'fields', 'name': 'Review Form Boxes', 'done': not status.fields_pending,
-                           'state': status.fields_pending ~ ' name' ~ ('' if status.fields_pending == 1 else 's') ~ ' to review' if status.fields_pending else 'Done'}) %}
+  {# one step for each kind of review the document needs. Nothing left to approve isn't enough: Save Review ends a step #}
+  {% macro n_of(n, one, after, many=None) %}{{ n }} {{ one if n == 1 else (many or one ~ 's') }} {{ after }}{% endmacro %}
+  {% set todo = [] %}
+  {% if status.text_total %}{% set _ = todo.append(('text', n_of(status.text_pending, 'place', 'to approve') if status.text_pending)) %}{% endif %}
+  {% if status.alts_total %}{% set _ = todo.append(('review', n_of(status.alts_pending, 'image', 'to approve') if status.alts_pending else n_of(status.alts_missing, 'image', 'without alt text') if status.alts_missing)) %}{% endif %}
+  {% if status.scanned %}
+  {% set pages = ((result.page_readers or {}).scanned or []) | length %}{% set numbers = (result.table_suspects or []) | length %}
+  {% set _ = todo.append(('scanned', ((n_of(pages, 'scanned page', 'to proofread') if pages else 'Scanned text to proofread')
+                                      ~ (', and ' ~ n_of(numbers, 'table number', 'that may be misread') if numbers else '')) if status.ocr_pending)) %}
   {% endif %}
-  {% if status.formulas_total %}
-  {% set _ = steps.append({'url': 'formulas', 'name': 'Review Formulas', 'done': not status.formulas_left and not math_pending,
-                           'state': status.formulas_left ~ ' formula' ~ ('' if status.formulas_left == 1 else 's') ~ ' to review' if status.formulas_left
-                           else 'Your choices aren’t in the document yet. Open this page and choose Rebuild the Document' if math_pending
-                           else ('Done' if status.formulas_flagged else 'All of them match the printed page')}) %}
-  {% endif %}
+  {% if (result.form_fields or {}).boxes %}{% set _ = todo.append(('fields', n_of(status.fields_pending, 'name', 'to review') if status.fields_pending)) %}{% endif %}
+  {% if status.formulas_total %}{% set _ = todo.append(('formulas', n_of(status.formulas_left, 'formula', 'to review') if status.formulas_left)) %}{% endif %}
+  {# changes nobody saved with Save Review (from before it ended each step): the last step asks for it #}
+  {% set stuck = status.unbuilt and not status.review_left and job.status == 'review' %}
+  {% for url, state in todo %}
+  {% set waits = url in status.unsaved or (stuck and loop.last) %}
+  {% set _ = steps.append({'url': url, 'name': step_names[url], 'done': not state and not waits,
+                           'state': state or ('Everything is approved. Open this step and choose Save Review' if waits
+                           else 'All of them match the printed page' if url == 'formulas' and not status.formulas_flagged else 'Done')}) %}
+  {% endfor %}
   {% set _ = steps.append({'url': 'download', 'name': 'Download the Accessible Files', 'done': seen.download and not locked, 'locked': locked,
                            'state': ('Locked until the rebuild finishes' if job.status in ('queued', 'running') else 'Finish the steps above to download') if locked
                            else ('Downloaded' if seen.download else 'Ready to download')}) %}

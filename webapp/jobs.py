@@ -321,6 +321,11 @@ def text_matches(result, review, formulas_left: int) -> bool:
         and not (formulas_left and any(it.get("formulas_page") for it in places))
 
 
+# the review steps, in the order of a document's to-do list: the page's address, and the step's name
+REVIEW_STEPS = {"text": "Review Text", "review": "Review Alt Text", "scanned": "Review Scanned Text",
+                "fields": "Review Form Boxes", "formulas": "Review Formulas"}
+
+
 def review_status(job, result, review) -> dict:
     """What still needs a person before the files can be called final."""
     alts = review.get("alts", {})
@@ -353,14 +358,16 @@ def review_status(job, result, review) -> dict:
     s = seen(job)
     # read once: the report informs, and the other steps are where things get fixed, so a rebuild asks for no second look
     report_read = s["report_before"]
-    review_done = not pending and not missing and not ocr_pending and not text_left and allowed_ok
+    # steps changed since their last Save Review: not done, even with nothing left to approve
+    unsaved = [k for k in REVIEW_STEPS if k in (review.get("unsaved") or [])]
+    left = bool(pending or missing or ocr_pending or text_left or fields_left or math["left"] or unsaved)
     return {"pdf_ok": pdf_ok, "fields_pending": fields_left, "alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
             "scanned": scanned, "ocr_pending": ocr_pending, "content_ok": content_ok, "axe_ok": axe_ok,
             "allowed_ok": allowed_ok,
             "formulas_total": math["total"], "formulas_left": math["left"], "formulas_flagged": math["flagged"], "unbuilt": unbuilt,
             "text_total": len(texts), "text_pending": text_left, "text_ok": text_ok,
-            "report_read": report_read, "review_done": review_done,
-            "complete": review_done and not fields_left and not math["left"] and not unbuilt and report_read}
+            "report_read": report_read, "unsaved": unsaved, "review_left": left,
+            "complete": allowed_ok and not left and not unbuilt and report_read}
 
 
 def settled_status(status: dict) -> str:

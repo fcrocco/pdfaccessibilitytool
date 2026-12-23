@@ -151,6 +151,16 @@
   var summary = document.getElementById('error-summary');
   if (summary) summary.focus();
 
+  // Review steps: Save Review stays gray until everything on the step is approved. Like the delete button, it stays
+  // focusable and says why when it's pressed. Without JavaScript, the server saves the page and says what is left.
+  document.querySelectorAll('button[data-wait]').forEach(function (btn) {
+    btn.setAttribute('aria-disabled', 'true');
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      btn.parentElement.querySelector('.wait-note').textContent = btn.getAttribute('data-wait');
+    });
+  });
+
   // Delete a document: the button looks unavailable (gray) until "Yes, delete this document" is ticked, then turns
   // blue. It stays focusable (aria-disabled, not disabled) so screen reader users can find it and hear why.
   // Pressing it early shows the same message the server would and moves focus to the box. Without JavaScript,

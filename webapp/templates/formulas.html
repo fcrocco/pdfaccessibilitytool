@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf_field, approve_row %}
+{% from "_macros.html" import csrf_field, approve_row, review_bar, review_notice %}
 {% macro see_page(p) -%}
 <a href="/jobs/{{ job.id }}/source-page/{{ p }}.png" target="_blank" rel="noopener">See page {{ p }} as printed<span class="visually-hidden"> (opens in a new tab)</span></a>
 {%- endmacro %}
@@ -37,14 +37,6 @@
   {% endif %}
 </fieldset>
 {%- endmacro %}
-{% macro rebuild_panel() -%}
-{% if pending %}
-<div class="panel formula-pending">
-  <p>You have {{ pending }} change{{ '' if pending == 1 else 's' }} that {{ 'isn\'t' if pending == 1 else 'aren\'t' }} in the document yet.</p>
-  <button type="submit" class="button" name="do" value="rebuild">Rebuild the Document</button>
-</div>
-{% endif %}
-{%- endmacro %}
 {% block content %}
 <h1>Review Formulas: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
@@ -53,16 +45,15 @@
 {% elif not math.counts %}
 <p>This document has no formulas read as math.{% if math.error %} Math reading didn’t finish: {{ math.error }}{% endif %}</p>
 {% else %}
-{% if notice %}<p class="panel" role="status">{{ notice }}</p>{% endif %}
+{% if formula_notice %}<div class="notice" role="status"><p>{{ formula_notice }}</p></div>{% endif %}
 <p class="summary-line">{{ math.counts.used }} formula{{ '' if math.counts.used == 1 else 's' }} read as math; {{ math.counts.not_matched + math.counts.not_converted + (math.counts.kept_as_text or 0) + (math.counts.held or 0) }} left as styled text.</p>
-{% if left %}<p>{{ left }} formula{{ ' needs' if left == 1 else 's need' }} your review. Compare each one with the printed page, then choose <strong>Approve</strong>. If you know LaTeX, you can correct one with <strong>Edit</strong>.</p>
-{% elif pending %}<p>Choose <strong>Rebuild the Document</strong> to finish this step.</p>
+{% if left %}<p>{{ left.text }} Compare each one with the printed page, then choose <strong>Approve</strong>. If you know LaTeX, you can correct one with <strong>Edit</strong>.</p>
+{% elif waiting %}<p>Choose <strong>Save Review</strong> to finish this step.</p>
 {% else %}<p>This step is done.</p>{% endif %}
 
 <form method="post" action="/jobs/{{ job.id }}/formulas" novalidate>
   {{ csrf_field(csrf) }}
   <input type="hidden" name="start" value="{{ start }}">
-  {{ rebuild_panel() }}
   {% if start == 0 and unmatched %}
   <h2>Left as Styled Text ({{ unmatched | length }})</h2>
   <p>The tool couldn’t read these for certain, so readers get them as printed. Approve each one to keep it that way.</p>
@@ -80,10 +71,10 @@
     </dl>
     {% endif %}
     {% if u.use_math %}
-    <p class="formula-note">It will be read as math after you rebuild the document.</p>
+    <p class="formula-note">It will be read as math after you save your review.</p>
     <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Printed</button></div>
     {% elif u.back_to_math %}
-    <p class="formula-note">It will be read as math after you rebuild the document, if it matches the page.</p>
+    <p class="formula-note">It will be read as math after you save your review, if it matches the page.</p>
     <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Text</button></div>
     {% elif u.kept %}
     <div class="actions-inline"><button type="submit" class="button button-outline" name="do" value="math:{{ i }}">Use as Math Again</button></div>
@@ -100,10 +91,6 @@
   {% if start == 0 %}
   <h2 id="worth">Worth a Look ({{ flagged | length }})</h2>
   {% for f in flagged %}{{ formula_row(f, 'w' ~ loop.index0, true) }}{% else %}<p>None left to look at.</p>{% endfor %}
-  {% if approvable %}
-  <div class="approve-all"><button type="submit" class="button button-outline" name="do" value="approve_all" aria-describedby="approve-all-hint">Approve All Formulas…</button>
-    <span class="hint" id="approve-all-hint">Approves every formula{% if unmatched %}, including those left as text{% endif %}.</span></div>
-  {% endif %}
   {% endif %}
   {% if total %}<h2>Other Formulas ({{ start + 1 }} to {{ start + page_rows | length }} of {{ total }})</h2>
   <p>These don’t need your approval. The tool compared them with the page, or you already decided.</p>{% endif %}
@@ -112,7 +99,7 @@
     {% if start > 0 %}<a href="/jobs/{{ job.id }}/formulas?start={{ [start - per_page, 0] | max }}">Previous {{ per_page }}</a>{% endif %}
     {% if start + per_page < total %}<a href="/jobs/{{ job.id }}/formulas?start={{ start + per_page }}">Next {{ per_page }}</a>{% endif %}
   </nav>{% endif %}
-  {{ rebuild_panel() }}
+  {{ review_bar(left, "formulas", status.formulas_flagged, "do") }}
 </form>
 {% endif %}
 {% endblock %}

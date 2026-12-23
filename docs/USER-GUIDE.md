@@ -29,37 +29,41 @@ by itself when it's done; you can leave and come back.
 **Document Integrity Check** shows whether the accessible document keeps the original's text, images, title, author,
 and copyright notices (only allowed accessibility changes, such as alt text and table captions, may differ).
 **Accessibility Problems Found and Fixed** lists the problems in the original, and **Accessibility Test Results** shows
-whether the accessible document passed each test. A line beside each test that says "Not passed" says where to fix it,
-or that it comes from the original or from the tool. If the problem is in the tool, **Report This Problem** opens an
+whether the accessible document passed each test. Each result is Passed, Failed, or
+Not applicable. A failed test says why in a few words, such as the review step that settles it, so tests that depend on
+a review say Failed until that step is done. If the problem is in the tool, **Report This Problem** opens an
 email to the administrator, who can open that document until the problem is fixed. Opening the report completes the step.
 
 ## 3. Review
 
-Open the review step from the document's page. It is named for what the
-document needs: **Review Text**, **Review Alt Text**, **Review Scanned Text**, or a combination.
+Each kind of review is its own step on the document's page, and only the steps your document needs are listed.
+Every step works the same way:
 
-- **Check the Text** appears only when the tool isn't sure that a place matches the original. Each place has a picture of
-  the original and a box with the accessible version, already mended where the original shows how. Change it if needed,
-  then choose **Approve**, or **Approve All Text** for every place at once.
-- **Images.** For each image, check the alt text against the image and the text around it. Alt text should say
+1. Look over the items, and change what needs changing. **Approve** settles one item (**Undo** takes it back).
+2. **Approve All**, at the bottom of the page and always in view, approves everything on the step at once. It leaves
+   images with no alt text and form boxes that need a better name, and says how many are left.
+3. **Save Review**, beside it, stays gray until everything on the step is approved. It finishes the step.
+
+Every other button saves what you typed too, so you can stop partway through and come back. After the last step is
+saved, the document is rebuilt once with all your changes (about a minute).
+
+- **Review Text** appears only when the tool isn't sure that a place matches the original. Each place has a picture of
+  the original and a box with the accessible version, already mended where the original shows how.
+- **Review Alt Text.** For each image, check the alt text against the image and the text around it. Alt text should say
   what the image *means here*, in 120 characters or fewer ("Bar chart: enrollment doubled from 2020 to 2024",
   not "chart"). Put the detail of a chart or diagram in **Longer description**. Tick **Decorative** for images
-  that add nothing (a repeated logo, an ornament). Then choose **Approve** (**Undo** takes it back).
-- **Equations** show a spoken form (what a screen reader says) and the LaTeX (which becomes MathML).
-- **Scans: proofread the scanned text.** A scan's words were read from page images by text recognition (OCR), which can misread them, so a person confirms the text. The list shows words that aren't in the dictionary. Each has a picture of the printed word beside it.
-  If it's a misread, type what is printed. Use **Other corrections** for misreads that happen to be real words.
-  Only restore what's printed: don't fix the author's spelling or reword anything. Then choose
-  **Approve Scanned Text**, which also covers the table numbers and the tool's own corrections.
-
-**Approve All Images** approves every image that has alt text; the ones without it are left for you.
-
-Every button saves the whole page, so you can stop partway through and come back. When the last item is approved,
-the document is rebuilt with any changes you made (about a minute).
+  that add nothing (a repeated logo, an ornament). Equations show a spoken form (what a screen reader says) and the
+  LaTeX (which becomes MathML).
+- **Review Scanned Text** appears only when the document has scanned pages. Their words were read from page images by
+  text recognition (OCR), which can misread them. The list shows words that aren't in the dictionary, each with a
+  picture of the printed word beside it. If it's a misread, type what is printed. Use **Other corrections** for misreads
+  that happen to be real words. Only restore what's printed: don't fix the author's spelling or reword anything.
+  **Approve All** covers the words, the table numbers, and the tool's own corrections.
 
 ### Form boxes (when the PDF is a fillable form)
 
 **Review Form Boxes** lists first the boxes whose spoken name the tool isn't sure of. Type a better name, or choose
-**Approve** if the name is right. **Approve All Names** skips boxes that need a better name from you.
+**Approve** if the name is right.
 
 ### Formulas (when math reading is on)
 
@@ -70,10 +74,9 @@ say "X sub t" instead of "X t". The document page then shows **Review Formulas**
 used only when it matches the printed characters exactly, and the rest stay as they were. The page lists first the
 formulas that didn't match and stay as printed (if you know LaTeX, **Edit** lets you correct one). Next come the
 formulas whose letter style (script, double-struck, bold, or fraktur) or accents and fractions can't be compared
-with the page. Choose **Approve** on each (no typing needed), or **Approve All Formulas** after the list. **Leave as Text** on one of these
+with the page. Choose **Approve** on each (no typing needed), or **Approve All**. **Leave as Text** on one of these
 gives readers the printed characters, just as before. Formulas that match the page need no approval. If you know LaTeX, **Edit** opens the formula's LaTeX
-so you can correct it. The document is rebuilt with your choices when the last formula is
-approved, or when you choose **Rebuild the Document**.
+so you can correct it. Your choices reach the document when you choose **Save Review**.
 
 ## 4. Download
 

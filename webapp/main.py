@@ -42,6 +42,7 @@ MESSAGES = {
                      "picture descriptions, formulas, and form boxes. Share the accessible PDF from this document’s "
                      "Download page instead. To fix anything an accessibility checker flagged, use the review pages below."),
     "saved": "Your review was saved.",
+    "step_saved": "Your review was saved. The files are rebuilt with your changes after the last review step.",
     "rebuilding": "Your review was saved. The document is being rebuilt with your changes; this page updates when it is done.",
     "locked": "Finish the steps below before you download the files.",
     "retry": "The document was put back in line.",
@@ -50,7 +51,6 @@ MESSAGES = {
     "math_saved": "Math equation settings saved. They apply to new uploads and rebuilds whose AI switch is on.",
     "folder_saved": "Folder saved.",
     "rebuilding_notice": "Saved. The document is being rebuilt with your change to the cover page; this page updates when it is done.",
-    "approved_all": "Approved {approved} image(s).{missing_note}",
     "signed_out": "You are signed out.",
     "password_changed": "Your password was changed.",
     "prefs_saved": "Your preferences were saved.",
@@ -96,6 +96,7 @@ templates.env.globals["STATUS_LABELS"] = db.STATUS_LABELS
 templates.env.globals["status_label"] = db.status_label
 templates.env.globals["settings"] = settings
 templates.env.globals["contact_link"] = contact.link
+templates.env.globals["step_names"] = jobs.REVIEW_STEPS
 templates.env.globals["report_link"] = problems.report_link
 
 
@@ -225,13 +226,6 @@ def check_csrf(request: Request, token: str):
 
 def page(request, name, status_code=200, **ctx):
     msg = MESSAGES.get(request.query_params.get("msg", ""))
-    if msg and "{approved}" in msg:
-        def num(k):
-            v = request.query_params.get(k, "0")
-            return int(v) if v.isdigit() else 0
-        m = num("missing")
-        msg = msg.format(approved=num("approved"), missing_note=(
-            f" {m} still need alt text: open the review to write it." if m else ""))
     ctx.setdefault("message", msg)
     ctx["csrf"] = request.state.csrf
     ctx.setdefault("user", getattr(request.state, "user", None))
@@ -395,18 +389,11 @@ def _job_page(request, job, errors=None, status_code=200):
     if status and job["status"] in ("review", "locked") and jobs.settled_status(status) != job["status"]:
         db.update(job_id, status=jobs.settled_status(status))          # what it waited for is no longer a step
         job = db.get(job_id)
-    extra = {}
-    left = _review_left(status, review) if status else {}
-    if left and request.query_params.get("msg") == "rebuilding":
-        extra["message"] = f"{MESSAGES['rebuilding']} Then finish your review: {left['text'][0].lower()}{left['text'][1:]}"
-    return page(request, "job.html", **extra, status_code=status_code, errors=errors or [], title=job["original_name"], job=job, result=result, status=status,
+    return page(request, "job.html", status_code=status_code, errors=errors or [], title=job["original_name"], job=job, result=result, status=status,
                 folders=db.courses(job["owner_id"])[0], notice=bool(review.get("fair_use_notice")), delete_on=jobs.delete_on(job),
                 position=db.queue_position(job_id) if job["status"] == "queued" else None,
                 outputs=jobs.outputs(job), math=(jobs.load_math(job).get("counts") if result else None),
-                seen=jobs.seen(job), locked=job["status"] != "ready",
-                math_pending=bool(status) and status["unbuilt"] and not status["formulas_left"]
-                and job["status"] not in ("queued", "running")
-                and any(r["pending"] for rows in _formula_rows(jobs.load_math(job), review) for r in rows))
+                seen=jobs.seen(job), locked=job["status"] != "ready")
 
 
 @app.get("/jobs/{job_id}/status.json")
@@ -490,15 +477,6 @@ def _review_items(job, result, review):
     return items
 
 
-def _review_label(status) -> str:
-    """Name of the review step; matches review_title in _macros.html."""
-    if status["scanned"]:
-        return "Review Alt Text and Scanned Text" if status["alts_total"] else "Review Scanned Text"
-    if status["text_total"]:
-        return "Review Text and Alt Text" if status["alts_total"] else "Review Text"
-    return "Review Alt Text"
-
-
 LOOKALIKE = "OCR correction (look-alike characters)"
 
 
@@ -521,94 +499,192 @@ def _auto_corrections(result, review):
     return rows
 
 
-def _review_left(status, review) -> dict:
-    """What the review page still needs from a person, in words, with the place of the first item on that page:
-    {"text": "2 images still need alt text.", "anchor": "image-0"}, or {} when nothing is left."""
-    alts = list((review.get("alts") or {}).values())
-    empty = [i for i, v in enumerate(alts) if not v.get("decorative") and not (v.get("alt") or "").strip()]
-    waiting = [i for i, v in enumerate(alts) if not v.get("approved") and i not in empty]
-    one = lambda n: "image still needs" if n == 1 else "images still need"
-    n = status.get("text_pending", 0)
-    parts = ([f"{n} place{' in the text still needs' if n == 1 else 's in the text still need'} your approval."] if n else []) \
-        + ([f"{len(empty)} {one(len(empty))} alt text."] if empty else []) \
-        + ([f"{len(waiting)} {one(len(waiting))} your approval."] if waiting else []) \
-        + (["The scanned text still needs proofreading."] if status["ocr_pending"] else [])
-    if not parts:
-        return {}
-    if n:
-        return {"text": " ".join(parts), "anchor": "text-heading", "link": "Go to the text"}
-    first = f"image-{min(empty + waiting)}" if empty or waiting else ""
-    return {"text": " ".join(parts), "anchor": first or "ocr-heading",
-            "link": ("Go to the first one" if len(empty + waiting) > 1 else "Go to the image") if first
-            else "Go to the scanned text"}
+def _left(step, status, review, result=None) -> dict:
+    """What one review step still needs from a person, in words, with the place of the first item on its page:
+    {"text": "2 images still need alt text.", "anchor": "image-0", "link": "Go to the first one"}, or {}."""
+    link = lambda n: "Go to it" if n == 1 else "Go to the first one"
+    if step == "text":
+        waiting = [t["id"] for t in jobs.text_items(result, review) if not t["approved"]]
+        n = len(waiting)
+        return {"text": f"{n} place{' still needs' if n == 1 else 's still need'} your approval.",
+                "anchor": f"text-{waiting[0]}", "link": link(n)} if n else {}
+    if step == "review":
+        alts = list((review.get("alts") or {}).values())
+        empty = [i for i, v in enumerate(alts) if not v.get("decorative") and not (v.get("alt") or "").strip()]
+        waiting = [i for i, v in enumerate(alts) if not v.get("approved") and i not in empty]
+        one = lambda n: "image still needs" if n == 1 else "images still need"
+        # an image with no alt text comes first: Approve All can't settle it
+        parts = ([f"{len(empty)} {one(len(empty))} alt text."] if empty else []) \
+            + ([f"{len(waiting)} {one(len(waiting))} your approval."] if waiting else [])
+        first = empty or waiting
+        return {"text": " ".join(parts), "anchor": f"image-{first[0]}", "link": link(len(first))} if parts else {}
+    if step == "scanned":
+        return {"text": "The scanned text still needs your approval.", "anchor": "main", "link": "Go to the text"} \
+            if status["ocr_pending"] else {}
+    if step == "fields":
+        waiting = [j for j, r in enumerate(_field_rows(result, review)[0]) if not r["settled"]]
+        n = len(waiting)
+        return {"text": f"{n} name{' still needs' if n == 1 else 's still need'} your review.",
+                "anchor": f"box-{waiting[0]}", "link": link(n)} if n else {}
+    n = status["formulas_left"]
+    return {"text": f"{n} formula{' needs' if n == 1 else 's need'} your review.", "anchor": "worth",
+            "link": link(n)} if n else {}
 
 
-@app.get("/jobs/{job_id}/review", response_class=HTMLResponse)
-def review_page(request: Request, job_id: str, done: str = "", approved: int = 0):
-    job = get_job(request, job_id)
-    result = jobs.load_result(job)
+def _review_step(request, job, step, template, done="", errors=(), status_code=200, **ctx):
+    """One review step's page. Every step ends with the same bar: Approve All, and Save Review, which stays gray until
+    nothing on the step is left to approve."""
+    result, review = jobs.load_result(job), jobs.load_review(job["id"])
     if not result:
-        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
-    review = jobs.load_review(job_id)
+        return RedirectResponse(f"/jobs/{job['id']}", status_code=303)
     status = jobs.review_status(job, result, review)
-    return page(request, "review.html", title=f"{title_case(_review_label(status))}: {job['original_name']}", job=job,
-                result=result, review=review, items=_review_items(job, result, review),
-                suspects=result.get("ocr_suspects") or [], status=status, pictures=_image_index(job),
-                texts=jobs.text_items(result, review),
-                auto_fixes=_auto_corrections(result, review),
-                left=_review_left(status, review) if done else {},
-                notice={"saved": "Saved.", "approved_all": _approved_all_notice("image", approved)}.get(done, ""),
-                errors=[], alt_max=ALT_MAX, busy=job["status"] in ("queued", "running"))
+    name = jobs.REVIEW_STEPS[step]
+    left = _left(step, status, review, result)
+    notice = {"approved_all": "Approved." if left else "Everything is approved.", "saved": "Saved.",
+              "same": "Nothing changed."}.get(done, "")
+    return page(request, template, status_code=status_code, job=job, result=result, review=review, status=status,
+                title=f"{name}{' (Errors)' if errors else ''}: {job['original_name']}", step=step, step_name=name,
+                left=left, notice=notice, errors=list(errors), waiting=step in status["unsaved"],
+                busy=job["status"] in ("queued", "running"), **ctx)
 
 
-@app.post("/jobs/{job_id}/review")
-async def review_save(request: Request, job_id: str):
+async def _review_form(request, job_id, what):
+    """The posted form of a review step, once it's sure that the review can be changed now."""
     form = await request.form()
     check_csrf(request, form.get("csrf", ""))
     job = get_job(request, job_id)
     if job["status"] in ("queued", "running"):
-        raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then review it again.")
-    result = jobs.load_result(job)
-    review = jobs.load_review(job_id)
-    before = json.loads(json.dumps(review))
-    errors = []
-    # every button saves the whole page first; "approve:3" and "undo:3" are for one image, "approve:ocr" for the
-    # scanned text, and "approve_all" asks on its own page
+        raise HTTPException(409, f"This document is being rebuilt. Wait until it finishes, then {what} again.")
+    return form, job, jobs.load_result(job), jobs.load_review(job_id)
+
+
+def _save_step(request, job, result, before, review, step, finish=False) -> bool:
+    """Saves what a button on a review step changed. finish: Save Review was pressed; it ends the step only when
+    nothing on it is left to approve. Returns True when the step is finished. Until then the step counts as open
+    (review["unsaved"]), and no rebuild starts."""
+    changed = jobs.review_changes(before, review)
+    unsaved = set(before.get("unsaved") or [])
+    if changed:
+        unsaved.add(step)
+        jobs.log_change(job["id"], "review", by=who(request), changes=changed)
+    done = finish and not _left(step, jobs.review_status(job, result, review), review, result)
+    if done:
+        unsaved.discard(step)
+    review["unsaved"] = sorted(unsaved)
+    jobs.save_review(job["id"], review)
+    return done
+
+
+def _after_step(job, result, review, step, action, done, anchor=""):
+    """Where a review step's button leads: Save Review back to the document's steps, any other button to the same page."""
+    msg = _settle(job, result, review, save=done)
+    if done:
+        return RedirectResponse(f"/jobs/{job['id']}?msg={msg}", status_code=303)
+    if anchor:
+        return RedirectResponse(f"/jobs/{job['id']}/{step}#{anchor}", status_code=303)
+    return RedirectResponse(f"/jobs/{job['id']}/{step}?done={'approved_all' if action == 'approve_all' else 'saved'}",
+                            status_code=303)
+
+
+@app.get("/jobs/{job_id}/text", response_class=HTMLResponse)
+def text_page(request: Request, job_id: str, done: str = ""):
+    return _text_page(request, get_job(request, job_id), done=done)
+
+
+def _text_page(request, job, **kw):
+    return _review_step(request, job, "text", "review_text.html", what="places", pictures=_image_index(job),
+                        texts=jobs.text_items(jobs.load_result(job), jobs.load_review(job["id"])), **kw)
+
+
+@app.post("/jobs/{job_id}/text")
+async def text_save(request: Request, job_id: str):
+    """Text that may differ from the original. Every button saves every box first; "approve:t1" and "undo:t1" are for
+    one place."""
+    form, job, result, review = await _review_form(request, job_id, "review it")
+    before, errors = json.loads(json.dumps(review)), []
     action, _, item = str(form.get("action", "")).partition(":")
-    keys = list(review["alts"].keys())
-    for i, key in enumerate(keys):
-        if form.get(f"key_{i}") != key:
-            continue
-        v = review["alts"][key]
-        v["alt"] = " ".join(str(form.get(f"alt_{i}", "")).split())
-        v["description"] = str(form.get(f"desc_{i}", "")).strip()
-        v["decorative"] = bool(form.get(f"decorative_{i}"))
-        if v.get("kind") == "equation":
-            v["latex"] = str(form.get(f"latex_{i}", "")).strip()
-        # Approve and Undo are buttons: the one pressed changes that image, and the others keep what they had
-        approved = v.get("approved", False) if item != str(i) else action == "approve"
-        if approved and not v["decorative"] and not v["alt"]:
-            errors.append((f"alt_{i}", f"Image {i + 1}: write alt text or mark it decorative before approving it."))
-            approved = False
-        if approved and v.get("source") in ("ai-draft", "icon-text", "divider", "missing", "remembered", ""):
-            v["source"] = "reviewer"
-        v["approved"] = approved
-    # text that differs from the original: the wording in each box is kept, and Approve All Text approves every one
     answers = dict(review.get("text_review") or {})
     for t in jobs.text_items(result, review):
         if t["how"] != "look" and f"text_{t['id']}" not in form:
             continue
         text = " ".join(str(form.get(f"text_{t['id']}", "")).split())
-        approved = t["approved"] if item != t["id"] else action == "approve"
-        if action == "approve_text":
-            approved = True
+        approved = action == "approve_all" or (t["approved"] if item != t["id"] else action == "approve")
         if approved and t["how"] == "edit" and not text:
             errors.append((f"text_{t['id']}", f"Page {t['page']}: the text can’t be empty."))
             text, approved = t["text"], False
         answers[t["id"]] = {"text": text, "approved": approved, "page": t["page"],
                             "changes": t["how"] != "look" and text != t["passage"]}
-    if answers:
-        review["text_review"] = answers
+    review["text_review"] = answers
+    done = _save_step(request, job, result, before, review, "text", finish=action == "save")
+    if errors:
+        _settle(job, result, review)
+        return _text_page(request, job, errors=errors, status_code=400)
+    return _after_step(job, result, review, "text", action, done, f"text-{item}" if item in answers else "")
+
+
+@app.get("/jobs/{job_id}/review", response_class=HTMLResponse)
+def review_page(request: Request, job_id: str, done: str = ""):
+    return _alt_page(request, get_job(request, job_id), done=done)
+
+
+def _alt_page(request, job, **kw):
+    result, review = jobs.load_result(job), jobs.load_review(job["id"])
+    return _review_step(request, job, "review", "review.html", what="images", alt_max=ALT_MAX,
+                        items=_review_items(job, result, review) if result else [], **kw)
+
+
+@app.post("/jobs/{job_id}/review")
+async def review_save(request: Request, job_id: str):
+    """Alt text. Every button saves the whole page first; "approve:3" and "undo:3" are for one image. Approve All
+    leaves the images that have no alt text yet."""
+    form, job, result, review = await _review_form(request, job_id, "review it")
+    before, errors = json.loads(json.dumps(review)), []
+    action, _, item = str(form.get("action", "")).partition(":")
+    for i, (key, v) in enumerate(review["alts"].items()):
+        if form.get(f"key_{i}") != key:
+            continue
+        v["alt"] = " ".join(str(form.get(f"alt_{i}", "")).split())
+        v["description"] = str(form.get(f"desc_{i}", "")).strip()
+        v["decorative"] = bool(form.get(f"decorative_{i}"))
+        if v.get("kind") == "equation":
+            v["latex"] = str(form.get(f"latex_{i}", "")).strip()
+        has_text = bool(v["decorative"] or v["alt"])
+        # Approve and Undo are buttons: the one pressed changes that image, and the others keep what they had
+        approved = v.get("approved", False) if item != str(i) else action == "approve"
+        if action == "approve_all":
+            approved = has_text
+        if approved and not has_text:
+            errors.append((f"alt_{i}", f"Image {i + 1}: write alt text or mark it decorative before approving it."))
+            approved = False
+        if approved and v.get("source") in ("ai-draft", "icon-text", "divider", "missing", "remembered", ""):
+            v["source"] = "reviewer"
+        v["approved"] = approved
+    done = _save_step(request, job, result, before, review, "review", finish=action == "save")
+    jobs.remember_alts(job, result, before, review)     # offered as suggestions for the same picture later
+    if errors:
+        _settle(job, result, review)
+        return _alt_page(request, job, errors=errors, status_code=400)
+    return _after_step(job, result, review, "review", action, done, f"image-{item}" if item.isdigit() else "")
+
+
+@app.get("/jobs/{job_id}/scanned", response_class=HTMLResponse)
+def scanned_page(request: Request, job_id: str, done: str = ""):
+    return _scanned_page(request, get_job(request, job_id), done=done)
+
+
+def _scanned_page(request, job, **kw):
+    result = jobs.load_result(job)
+    return _review_step(request, job, "scanned", "review_scanned.html", what="scanned text",
+                        suspects=(result or {}).get("ocr_suspects") or [], pictures=_image_index(job),
+                        auto_fixes=_auto_corrections(result, jobs.load_review(job["id"])), **kw)
+
+
+@app.post("/jobs/{job_id}/scanned")
+async def scanned_save(request: Request, job_id: str):
+    """The words of scanned pages: corrections, table numbers, and the tool's own corrections, approved together."""
+    form, job, result, review = await _review_form(request, job_id, "review it")
+    before, errors = json.loads(json.dumps(review)), []
+    action = str(form.get("action", ""))
     # OCR corrections: suspects list + free-form rows
     fixes = {}
     for j in range(int(form.get("suspect_count", 0) or 0)):
@@ -636,60 +712,29 @@ async def review_save(request: Request, job_id: str):
         if b and form.get(f"auto_undo_{j}"):
             keep[b] = a
     review["keep_as_read"] = keep
-    if item == "ocr" and action in ("approve", "undo"):
-        review["ocr_reviewed"] = action == "approve"
-    jobs.save_review(job_id, review)
-    jobs.remember_alts(job, result, before, review)     # offered as suggestions for the same picture later
-    changed = jobs.review_changes(before, review)
-    if changed:
-        jobs.log_change(job_id, "review", by=who(request), changes=changed)
+    if action == "approve_all" and not errors:
+        review["ocr_reviewed"] = True
+    done = _save_step(request, job, result, before, review, "scanned", finish=action == "save" and not errors)
     if errors:
-        status = jobs.review_status(job, result, review)
-        return page(request, "review.html", status_code=400,
-                    title=f"{title_case(_review_label(status))} (Errors): {job['original_name']}",
-                    job=job, result=result, review=review, items=_review_items(job, result, review),
-                    suspects=result.get("ocr_suspects") or [], status=status, pictures=_image_index(job),
-                texts=jobs.text_items(result, review),
-                    auto_fixes=_auto_corrections(result, review),
-                    errors=errors, alt_max=ALT_MAX, busy=False)
-    left = _review_left(jobs.review_status(job, result, review), review)
-    if left:
-        _settle(job, result, review, left=True)
-        if action == "approve_all":
-            return RedirectResponse(f"/jobs/{job_id}/review/approve-all", status_code=303)
-        if action == "approve_text" or action in ("approve", "undo") and item in answers:
-            return RedirectResponse(f"/jobs/{job_id}/review#" + (f"text-{item}" if item else "text-heading"), status_code=303)
-        if action in ("approve", "undo") and item.isdigit():
-            return RedirectResponse(f"/jobs/{job_id}/review#image-{item}", status_code=303)
-        return RedirectResponse(f"/jobs/{job_id}/review?done=saved", status_code=303)     # and say what is left
-    return RedirectResponse(f"/jobs/{job_id}?msg={_settle(job, result, review)}", status_code=303)
+        _settle(job, result, review)
+        return _scanned_page(request, job, errors=errors, status_code=400)
+    return _after_step(job, result, review, "scanned", action, done)
 
 
-def _settle(job, result, review, left=False) -> str:
+def _settle(job, result, review, save=False) -> str:
     """After a review page is saved: sets the document's status, and returns the message for the document page.
-    left: that page still needs something, so a change waits (one rebuild when the page is done, not one for each
-    button). Otherwise a change to the files starts the rebuild. A document that was already finished stays
-    finished unless something is now left to do on the page."""
-    if not left and jobs.inputs_hash(review) != job["inputs_hash"]:
+    save: Save Review finished the step. When it was the last one, a change to the files starts the rebuild (one for
+    the whole review, not one for each step). A document that was already finished stays finished unless something is
+    now left to do."""
+    status = jobs.review_status(job, result, review)
+    if save and status["unbuilt"] and not status["review_left"]:
         db.update(job["id"], status="queued")
         return "rebuilding"
-    if jobs.review_status(job, result, review)["complete"]:
+    if status["complete"]:
         db.update(job["id"], status="ready")
-    elif left or job["status"] != "ready":
-        db.update(job["id"], status=jobs.settled_status(jobs.review_status(job, result, review)))
-    return "saved"
-
-
-def _approve_all_plan(review):
-    """Which images "Approve all" would approve, and which it must leave (no alt text yet)."""
-    will, skip = [], []
-    for i, (key, v) in enumerate(review["alts"].items()):
-        if v.get("approved"):
-            continue
-        has_text = v.get("decorative") or (v.get("alt") or "").strip()
-        (will if has_text else skip).append({"i": i, "key": key, "ai": v.get("source") == "ai-draft",
-                                             "kind": v.get("kind", "figure")})
-    return will, skip
+    elif status["review_left"] or job["status"] != "ready":
+        db.update(job["id"], status=jobs.settled_status(status))
+    return "step_saved" if status["unbuilt"] else "saved"
 
 
 FORMULAS_PER_PAGE = 100
@@ -720,7 +765,8 @@ def _formula_groups(formulas, suggestion=None):
 FORMULA_NOTICES = {"right": "Approved.", "text": "Saved: this formula will stay as styled text.",
                    "use": "Saved: this formula will be read as math.",
                    "math": "Saved: this formula will be read as math again.", "edit": "Your LaTeX was saved.",
-                   "undo": "Approval undone.", "same": "Nothing changed."}
+                   "undo": "Approval undone.", "same": "Nothing changed.", "approve_all": "Everything is approved.",
+                   "save": "Saved."}
 
 
 def _formula_rows(math, review):
@@ -759,10 +805,6 @@ def _flagged(groups):
     return [f for f in groups if (f.get("check") or f.get("suggested")) and f["state"] != "checked"]
 
 
-def _approved_all_notice(what: str, approved: int) -> str:
-    return f"{approved} {what}{'' if approved == 1 else 's'} approved."
-
-
 def _suggest(row, open_to_it: bool):
     """A reviewer's earlier fix for the same printed formula with the same nearby words (in any upload): shown
     as a suggestion in the Edit box; it is used only if this reviewer saves it."""
@@ -775,23 +817,16 @@ def _suggest(row, open_to_it: bool):
 @app.get("/jobs/{job_id}/formulas", response_class=HTMLResponse)
 def formulas_page(request: Request, job_id: str, start: int = 0, done: str = ""):
     job = get_job(request, job_id)
-    if not jobs.load_result(job):
-        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     math = jobs.load_math(job)
-    review = jobs.load_review(job_id)
-    groups, unmatched = _formula_rows(math, review)
+    groups, unmatched = _formula_rows(math, jobs.load_review(job_id))
     flagged = _flagged(groups)
     seen = {id(f) for f in flagged}
     others = [f for f in groups if id(f) not in seen]
     start = max(0, min(start, max(0, len(others) - 1)))
-    page_rows = others[start:start + FORMULAS_PER_PAGE]
-    pending = sum(1 for r in groups + unmatched if r["pending"])
-    return page(request, "formulas.html", title=f"Review Formulas: {job['original_name']}", job=job, math=math,
-                flagged=flagged if start == 0 else [], page_rows=page_rows, unmatched=unmatched,
-                total=len(others), start=start, per_page=FORMULAS_PER_PAGE, pending=pending,
-                approvable=len(_to_approve(groups, unmatched)), left=jobs.formulas_status(math, review)["left"],
-                notice=FORMULA_NOTICES.get(done), check_words=FORMULA_CHECK_WORDS,
-                busy=job["status"] in ("queued", "running"))
+    return _review_step(request, job, "formulas", "formulas.html", math=math,
+                        flagged=flagged if start == 0 else [], page_rows=others[start:start + FORMULAS_PER_PAGE],
+                        unmatched=unmatched, total=len(others), start=start, per_page=FORMULAS_PER_PAGE,
+                        formula_notice=FORMULA_NOTICES.get(done), check_words=FORMULA_CHECK_WORDS)
 
 
 @app.get("/jobs/{job_id}/source-page/{n}.png")
@@ -808,25 +843,19 @@ def source_page_image(request: Request, job_id: str, n: int):
 
 @app.post("/jobs/{job_id}/formulas")
 async def formulas_save(request: Request, job_id: str):
-    """One button at a time: Approve, Undo, Leave as Text, Use as Math Again, Save Edit, Approve All, or Rebuild the
-    Document. LaTeX typed in other rows is saved with it. The document is rebuilt once the last formula is approved,
-    or when asked, so several choices can be made first."""
-    form = await request.form()
-    check_csrf(request, form.get("csrf", ""))
-    job = get_job(request, job_id)
-    if job["status"] in ("queued", "running"):
-        raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then check the formulas again.")
+    """One button at a time: Approve, Undo, Leave as Text, Use as Math Again, Save Edit, Approve All, or Save Review.
+    LaTeX typed in other rows is saved with it."""
+    form, job, result, review = await _review_form(request, job_id, "check the formulas")
     math = jobs.load_math(job)
     read = {f["id"]: f.get("read_latex", f.get("latex", "")) for f in (math.get("formulas") or []) + (math.get("unmatched") or [])}
     records = {f["id"]: f for f in (math.get("formulas") or []) + (math.get("unmatched") or [])}
     jobs.use_remembered()
-    review = jobs.load_review(job_id)
     before = json.loads(json.dumps(review))
     action, _, row = str(form.get("do", "")).partition(":")
     back = f"/jobs/{job_id}/formulas?start={int(form.get('start', 0) or 0)}"
     ids_of = lambda r: [i for i in str(form.get(f"fid_{r}", "")).split(",") if i in read]   # a repeated formula has several
     ids = ids_of(row)
-    if action not in ("rebuild", "approve_all") and (action not in ("right", "undo", "text", "math", "edit", "use") or not ids):
+    if action not in ("save", "approve_all") and (action not in ("right", "undo", "text", "math", "edit", "use") or not ids):
         raise HTTPException(400, "Unknown choice. Go back to Review Formulas and try again.")
     edits = dict(review.get("math_edits") or {})
     keep = set(review.get("math_keep_text") or [])
@@ -835,7 +864,6 @@ async def formulas_save(request: Request, job_id: str):
     text_ok = set(review.get("math_text_ok") or [])      # left as printed, and approved that way
     as_printed = {u["id"] for u in math.get("unmatched") or []}
     off_place = {u["id"] for u in math.get("unmatched") or [] if u.get("layout")}
-    was_left = jobs.formulas_status(math, review)["left"]
     tidy = lambda text: " ".join(str(text).split())
 
     def save_edit(fid, latex):
@@ -881,19 +909,21 @@ async def formulas_save(request: Request, job_id: str):
         review["math_text_ok"] = sorted(text_ok)
     if layout_ok or review.get("math_layout_ok"):
         review["math_layout_ok"] = sorted(layout_ok)
-    jobs.save_review(job_id, review)
-    changed = jobs.review_changes(before, review)
-    if changed:
-        jobs.log_change(job_id, "review", by=who(request), changes=changed)
-    result = jobs.load_result(job)
-    left = jobs.formulas_status(math, review)["left"]
-    if action == "rebuild" or (action == "right" and was_left and not left):       # the step is done
-        return RedirectResponse(f"/jobs/{job_id}?msg={_settle(job, result, review)}", status_code=303)
-    _settle(job, result, review, left=bool(left) or jobs.inputs_hash(review) != job["inputs_hash"])
     if action == "approve_all":
-        return RedirectResponse(f"/jobs/{job_id}/formulas/approve-all", status_code=303)
+        will = _to_approve(*_formula_rows(math, review))
+        review["math_checked"] = sorted(checked | {i for f in will for i in f.get("ids", [])})
+        printed = text_ok | {f["id"] for f in will if "ids" not in f}
+        if printed:
+            review["math_text_ok"] = sorted(printed)
+    done = _save_step(request, job, result, before, review, "formulas", finish=action == "save")
+    if done:
+        return _after_step(job, result, review, "formulas", action, done)
+    _settle(job, result, review)
+    if not ids:
+        return RedirectResponse(f"{back}&done={action}", status_code=303)
+    same = not jobs.review_changes(before, review)
     anchor = "#worth" if action == "right" and ids[0] not in as_printed else f"#row-{row}"
-    return RedirectResponse(f"{back}&done={action if changed else 'same'}{anchor}", status_code=303)
+    return RedirectResponse(f"{back}&done={'same' if same else action}{anchor}", status_code=303)
 
 
 FIELD_KINDS = {"text": "Text box", "checkbox": "Tick box", "radio": "Option button", "select": "Drop-down list"}
@@ -920,20 +950,10 @@ def _field_rows(result, review):
 
 
 @app.get("/jobs/{job_id}/fields", response_class=HTMLResponse)
-def fields_page(request: Request, job_id: str, done: str = "", approved: int = 0):
+def fields_page(request: Request, job_id: str, done: str = ""):
     job = get_job(request, job_id)
-    result = jobs.load_result(job)
-    if not result:
-        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
-    review = jobs.load_review(job_id)
-    doubtful, others = _field_rows(result, review)
-    return page(request, "fields.html", title=f"Review Form Boxes: {job['original_name']}", job=job,
-                doubtful=doubtful, others=others, left=sum(1 for r in doubtful if not r["settled"]),
-                first_left=next((j for j, r in enumerate(doubtful) if not r["settled"]), None),
-                approvable=len(_approve_fields_plan(result, review)[0]),
-                notice={"approved_all": _approved_all_notice("name", approved), "saved": "Saved.",
-                        "same": "Nothing changed."}.get(done),
-                busy=job["status"] in ("queued", "running"))
+    doubtful, others = _field_rows(jobs.load_result(job), jobs.load_review(job_id))
+    return _review_step(request, job, "fields", "fields.html", done=done, doubtful=doubtful, others=others)
 
 
 @app.get("/jobs/{job_id}/field-image/{key}.png")
@@ -956,14 +976,8 @@ def field_image(request: Request, job_id: str, key: str):
 
 @app.post("/jobs/{job_id}/fields")
 async def fields_save(request: Request, job_id: str):
-    """Saves every box's name and approval at once; a changed name rebuilds the document."""
-    form = await request.form()
-    check_csrf(request, form.get("csrf", ""))
-    job = get_job(request, job_id)
-    if job["status"] in ("queued", "running"):
-        raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then check the boxes again.")
-    result = jobs.load_result(job)
-    review = jobs.load_review(job_id)
+    """Saves every box's name and approval at once. Approve All leaves the boxes that need a better name."""
+    form, job, result, review = await _review_form(request, job_id, "check the boxes")
     before = json.loads(json.dumps(review))
     # every button saves the whole page first; "approve:3" and "undo:3" are for one box
     action, _, item = str(form.get("action", "")).partition(":")
@@ -989,65 +1003,10 @@ async def fields_save(request: Request, job_id: str):
             (checked.add if action == "approve" else checked.discard)(key)
     review["field_labels"] = named
     review["fields_checked"] = sorted(checked)
-    jobs.save_review(job_id, review)
-    changed = jobs.review_changes(before, review)
-    if changed:
-        jobs.log_change(job_id, "review", by=who(request), changes=changed)
-    if jobs.fields_pending(result, review):
-        _settle(job, result, review, left=True)
-        if action == "approve_all":
-            return RedirectResponse(f"/jobs/{job_id}/fields/approve-all", status_code=303)
-        if item.isdigit():
-            return RedirectResponse(f"/jobs/{job_id}/fields#box-{item}", status_code=303)
-        return RedirectResponse(f"/jobs/{job_id}/fields?done={'saved' if changed else 'same'}", status_code=303)
-    return RedirectResponse(f"/jobs/{job_id}?msg={_settle(job, result, review)}", status_code=303)
-
-
-@app.get("/jobs/{job_id}/review/approve-all", response_class=HTMLResponse)
-def approve_all_confirm(request: Request, job_id: str):
-    job = get_job(request, job_id)
-    if not jobs.load_result(job):
-        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
-    review = jobs.load_review(job_id)
-    will, skip = _approve_all_plan(review)
-    kinds = {"icon": " (inline icon)", "equation": " (equation)"}
-    for s in skip:
-        s.update(anchor=f"image-{s['i']}", label=f"Image {s['i'] + 1}{kinds.get(s['kind'], '')}")
-    n_ai = sum(1 for w in will if w["ai"])
-    detail = f" of {len(review['alts'])} with the alt text {'it has' if len(will) == 1 else 'they have'} now"
-    if n_ai:
-        detail += f", including {n_ai} AI draft{'' if n_ai == 1 else 's'} no one has edited"
-    return page(request, "approve_all.html", title=f"Approve All Images? {job['original_name']}", job=job,
-                what="image", back="review", will=will, skip=skip, detail=detail,
-                warnings=["AI can misread small text, numbers, and codes, so check images that contain them.",
-                          "You’re responsible for the descriptions. You can change them later."],
-                skip_why="These still need alt text. Write it, or mark them decorative.",
-                busy=job["status"] in ("queued", "running"))
-
-
-@app.post("/jobs/{job_id}/review/approve-all")
-def approve_all_do(request: Request, job_id: str, csrf: str = Form("")):
-    check_csrf(request, csrf)
-    job = get_job(request, job_id)
-    result = jobs.load_result(job)
-    review = jobs.load_review(job_id)
-    will, skip = _approve_all_plan(review)
-    for w in will:
-        v = review["alts"][w["key"]]
-        v["approved"] = True
-        if v.get("source") in ("ai-draft", "icon-text", "divider", "missing", "remembered", ""):
-            v["source"] = "reviewer"
-    jobs.save_review(job_id, review)
-    if will:
-        jobs.log_change(job_id, "review", by=who(request),
-                        changes=[f"Approve all: image {w['i'] + 1} approved" for w in will])
-    if job["status"] not in ("queued", "running"):        # a running rebuild sets the status when it finishes
-        left = _review_left(jobs.review_status(job, result, review), review)
-        _settle(job, result, review, left=bool(left))
-        if left:
-            return RedirectResponse(f"/jobs/{job_id}/review?done=approved_all&approved={len(will)}", status_code=303)
-    q = f"approved={len(will)}&missing={len(skip)}"
-    return RedirectResponse(f"/jobs/{job_id}?msg=approved_all&{q}", status_code=303)
+    if action == "approve_all":
+        review["fields_checked"] = sorted(checked | {r["key"] for r in _approve_fields_plan(result, review)[0]})
+    done = _save_step(request, job, result, before, review, "fields", finish=action == "save")
+    return _after_step(job, result, review, "fields", action, done, f"box-{item}" if item.isdigit() else "")
 
 
 def _approve_fields_plan(result, review):
@@ -1058,86 +1017,11 @@ def _approve_fields_plan(result, review):
     return [r for r in left if ok(r)], [r for r in left if not ok(r)]
 
 
-@app.get("/jobs/{job_id}/fields/approve-all", response_class=HTMLResponse)
-def approve_fields_confirm(request: Request, job_id: str):
-    job = get_job(request, job_id)
-    result = jobs.load_result(job)
-    if not result:
-        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
-    review = jobs.load_review(job_id)
-    will, skip = _approve_fields_plan(result, review)
-    at = {r["key"]: j for j, r in enumerate(_field_rows(result, review)[0])}
-    skip = [{"anchor": f"box-{at[r['key']]}", "label": f"{r['kind_words']} on page {r['page']}: “{r['name']}”"} for r in skip]
-    return page(request, "approve_all.html", title=f"Approve All Form Box Names? {job['original_name']}", job=job,
-                what="form box name", back="fields", will=will, skip=skip, detail="",
-                warnings=["These names come from the form program, so check that each one says what goes in its box.",
-                          "You can change them later."],
-                skip_why="These need a better name. If a name is right as it is, approve it on its own.",
-                busy=job["status"] in ("queued", "running"))
-
-
-@app.post("/jobs/{job_id}/fields/approve-all")
-def approve_fields_do(request: Request, job_id: str, csrf: str = Form("")):
-    check_csrf(request, csrf)
-    job = get_job(request, job_id)
-    result = jobs.load_result(job)
-    review = jobs.load_review(job_id)
-    will, _ = _approve_fields_plan(result, review)
-    review["fields_checked"] = sorted(set(review.get("fields_checked") or []) | {r["key"] for r in will})
-    jobs.save_review(job_id, review)
-    if will:
-        jobs.log_change(job_id, "review", by=who(request),
-                        changes=[f"Approve all: form box {r['key']} name approved" for r in will])
-    if job["status"] not in ("queued", "running"):       # a running rebuild sets the status when it finishes
-        left = bool(jobs.fields_pending(result, review))
-        msg = _settle(job, result, review, left=left)
-        if not left:
-            return RedirectResponse(f"/jobs/{job_id}?msg={msg}", status_code=303)
-    return RedirectResponse(f"/jobs/{job_id}/fields?done=approved_all&approved={len(will)}", status_code=303)
-
-
 def _to_approve(groups, unmatched):
     """The Review Formulas rows with an Approve button: under Worth a Look, and those left as printed. One the
     reviewer already decided on (left as text, or waiting for a rebuild) needs no approval."""
     return [f for f in _flagged(groups) if f["state"] != "text"] + \
         [u for u in unmatched if not u["approved"] and not u.get("kept") and not u["pending"]]
-
-
-@app.get("/jobs/{job_id}/formulas/approve-all", response_class=HTMLResponse)
-def approve_formulas_confirm(request: Request, job_id: str):
-    job = get_job(request, job_id)
-    if not jobs.load_result(job):
-        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
-    groups, unmatched = _formula_rows(jobs.load_math(job), jobs.load_review(job_id))
-    will = _to_approve(groups, unmatched)
-    printed = sum(1 for f in will if "ids" not in f)
-    suggested = sum(1 for f in will if f.get("suggested"))
-    warnings = ["The tool couldn’t fully compare these with the page, so check them first.", "You can change them later."]
-    if suggested:
-        warnings.insert(1, f"{suggested} {'has' if suggested == 1 else 'have'} a suggested fix. Approving keeps what the tool read.")
-    return page(request, "approve_all.html", title=f"Approve All Formulas? {job['original_name']}", job=job,
-                what="formula", back="formulas", will=will, skip=[], warnings=warnings,
-                detail=f", including {printed} that stay{'s' if printed == 1 else ''} as printed" if printed else "",
-                busy=job["status"] in ("queued", "running"))
-
-
-@app.post("/jobs/{job_id}/formulas/approve-all")
-def approve_formulas_do(request: Request, job_id: str, csrf: str = Form("")):
-    check_csrf(request, csrf)
-    job = get_job(request, job_id)
-    if job["status"] in ("queued", "running"):
-        raise HTTPException(409, "This document is being rebuilt. Wait until it finishes, then check the formulas again.")
-    review = jobs.load_review(job_id)
-    will = _to_approve(*_formula_rows(jobs.load_math(job), review))
-    ids, printed = {i for f in will for i in f.get("ids", [])}, {f["id"] for f in will if "ids" not in f}
-    review["math_checked"] = sorted(set(review.get("math_checked") or []) | ids)
-    review["math_text_ok"] = sorted(set(review.get("math_text_ok") or []) | printed)
-    jobs.save_review(job_id, review)
-    if will:
-        jobs.log_change(job_id, "review", by=who(request),
-                        changes=[f"Approve all: formula {i} approved" for i in sorted(ids)]
-                        + [f"Approve all: formula {i} approved as printed" for i in sorted(printed)])
-    return RedirectResponse(f"/jobs/{job_id}?msg={_settle(job, jobs.load_result(job), review)}", status_code=303)
 
 
 @app.get("/jobs/{job_id}/images/{fn}")

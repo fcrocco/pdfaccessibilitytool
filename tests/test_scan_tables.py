@@ -121,18 +121,18 @@ def test_job_and_review_pages_list_numbers_to_check(app_env):  # noqa: F811
                             "changed_to": "1", "page": 8, "key": "t2-r1-c3", "r": 1, "c": 3}]
     json.dump(r, open(p, "w"))
     page = client.get(f"/jobs/{job_id}").text
-    assert "1 table number that may be misread" in page and "changed to 1" in client.get(f"/jobs/{job_id}/review").text
-    assert "1 number in scanned tables may be misread" in client.get(f"/jobs/{job_id}/report").text
-    review = client.get(f"/jobs/{job_id}/review").text
+    assert "1 table number that may be misread" in page and "changed to 1" in client.get(f"/jobs/{job_id}/scanned").text
+    assert "Found in This Document" not in client.get(f"/jobs/{job_id}/report").text       # it's in the review step
+    review = client.get(f"/jobs/{job_id}/scanned").text
     assert "Check Numbers in Scanned Tables" in review and 'name="table_key_0" value="t2-r1-c3"' in review
     tok = csrf(client)
     form = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', review))
     form.update({"csrf": tok, "table_fix_0": "11"})
-    client.post(f"/jobs/{job_id}/review", data=form)
-    assert webapp.jobs.load_review(job_id)["table_fixes"] == {"t2-r1-c3": "11"}
-    # the printed number goes into a rebuild once the last item on the page is approved
-    for i, k in enumerate(webapp.jobs.load_review(job_id)["alts"]):
-        client.post(f"/jobs/{job_id}/review", data={**form, f"key_{i}": k, f"alt_{i}": "A picture", "action": f"approve:{i}"})
-    client.post(f"/jobs/{job_id}/review", data={**form, **{f"alt_{i}": "A picture" for i in range(len(webapp.jobs.load_review(job_id)["alts"]))},
-                                                "action": "approve:ocr"})
+    for action in ("approve_all", "save"):
+        client.post(f"/jobs/{job_id}/scanned", data={**form, "action": action})
+    assert webapp.jobs.load_review(job_id)["table_fixes"] == {"t2-r1-c3": "11"} and webapp.db.get(job_id)["status"] == "review"
+    # the printed number goes into a rebuild once the last step is saved
+    alts = {k: v for i, key in enumerate(webapp.jobs.load_review(job_id)["alts"]) for k, v in ((f"key_{i}", key), (f"alt_{i}", "A picture"))}
+    for action in ("approve_all", "save"):
+        client.post(f"/jobs/{job_id}/review", data={"csrf": tok, **alts, "action": action})
     assert webapp.db.get(job_id)["status"] == "queued"

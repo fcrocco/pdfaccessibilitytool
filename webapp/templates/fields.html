@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf_field, approve_row %}
+{% from "_macros.html" import csrf_field, approve_row, review_bar, review_notice, keep_button %}
 {% macro box_row(r, j, doubtful) -%}
 <fieldset class="review-item field-item{% if doubtful and r.approved %} is-approved{% endif %}" id="box-{{ j }}">
   <legend>{{ r.kind_words }} on page {{ r.page }}{% if r.renamed %} <span class="badge">Named by You</span>{% endif %}</legend>
@@ -17,35 +17,27 @@
 <h1>Review Form Boxes: {{ job.original_name }}</h1>
 <p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
 {% if busy %}
-<div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back.{% if left %} {{ left }} name{{ ' still needs' if left == 1 else 's still need' }} your review.{% endif %}</p></div>
+<div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back.</p></div>
 {% elif not doubtful and not others %}
 <p>This document has no fill-in boxes that the accessible copies keep.</p>
 {% else %}
-{% if notice %}<div class="notice" role="status"><p>{{ notice }}{% if left %} {{ left }} name{{ ' still needs' if left == 1 else 's still need' }} your review. <a href="#box-{{ first_left }}">Go to {{ 'it' if left == 1 else 'the first one' }}</a>{% endif %}</p></div>{% endif %}
+{{ review_notice(notice, left) }}
 <p>A screen reader speaks each box’s name. A good name says what goes in the box, such as “Date of birth (MM/DD/YYYY).”</p>
 {% if doubtful %}<p>The tool isn’t sure of {{ 'the first name' if doubtful | length == 1 else 'the first ' ~ (doubtful | length) ~ ' names' }}. Type a better name, or choose <strong>Approve</strong> if the name is right. The other boxes are optional.</p>{% else %}<p>Reviewing these is optional.</p>{% endif %}
 
 <form method="post" action="/jobs/{{ job.id }}/fields" novalidate>
   {{ csrf_field(csrf) }}
-  {# pressing Enter in a text box uses the form's first button, so that is Save #}
-  <button type="submit" class="visually-hidden" name="action" value="save" tabindex="-1" aria-hidden="true">Save</button>
+  {{ keep_button() }}
   <input type="hidden" name="count" value="{{ doubtful | length + others | length }}">
   {% if doubtful %}
-  <h2>Names to Review ({{ left }} of {{ doubtful | length }} left)</h2>
+  <h2>Names to Review ({{ status.fields_pending }} of {{ doubtful | length }} left)</h2>
   {% for r in doubtful %}{{ box_row(r, loop.index0, true) }}{% endfor %}
-  {% if approvable %}
-  <div class="approve-all"><button type="submit" class="button button-outline" name="action" value="approve_all" aria-describedby="approve-all-hint">Approve All Names…</button>
-    <span class="hint" id="approve-all-hint">Skips boxes that need a better name.</span></div>
-  {% endif %}
   {% endif %}
   {% if others %}
   <h2>Other Boxes ({{ others | length }})</h2>
   {% for r in others %}{{ box_row(r, doubtful | length + loop.index0, false) }}{% endfor %}
   {% endif %}
-  <div class="actions">
-    <button type="submit" class="button">Save Names</button>
-    
-  </div>
+  {{ review_bar(left, "names", doubtful) }}
 </form>
 {% endif %}
 {% endblock %}
