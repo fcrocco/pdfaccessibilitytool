@@ -4,13 +4,6 @@
 <h1>Admin: Accounts and Usage</h1>
 <p>Administrators manage accounts and see how much the tool is used. They can open someone else’s document only when that person reports a problem with it.</p>
 
-<h2>Right Now</h2>
-<ul>
-  <li>Waiting in line: {{ queue.get('queued', 0) }}</li>
-  <li>Being processed: {{ queue.get('running', 0) }} (up to {{ settings.workers }} at a time; up to {{ settings.ai_workers }} at a time using AI)</li>
-  <li>Documents kept on the server: {{ queue.values() | sum }} (each is deleted {{ settings.retention_days }} days after upload)</li>
-</ul>
-
 {% if new_password and created %}
 <div class="notice" role="status">
   <p>Account <strong>{{ created.username }}</strong> created. Give them this temporary password (it isn’t shown again); they choose their own the first time they sign in:</p>
@@ -20,8 +13,15 @@
 <div class="notice" role="status"><p>Account <strong>{{ created.username }}</strong> created. They sign in with their university account.</p></div>
 {% endif %}
 
-<table class="data">
-  <caption>Accounts ({{ accounts|length }})</caption>
+<h2>Right Now</h2>
+<ul>
+  <li>Waiting in line: {{ queue.get('queued', 0) }}</li>
+  <li>Being processed: {{ queue.get('running', 0) }} (up to {{ settings.workers }} at a time; up to {{ settings.ai_workers }} at a time using AI)</li>
+  <li>Documents kept on the server: {{ queue.values() | sum }} (each is deleted {{ settings.retention_days }} days after upload)</li>
+</ul>
+
+<h2 id="accounts">Accounts</h2>
+<table class="data" aria-labelledby="accounts">
   <thead><tr><th scope="col">Name</th><th scope="col">{{ 'Email' if settings.auth_mode == 'local' else 'Sign-in name' }}</th><th scope="col">Role</th><th scope="col">Documents now</th><th scope="col">Uploaded in total</th><th scope="col">AI requests in total</th><th scope="col">Last active</th></tr></thead>
   <tbody>
   {% for a in accounts %}
@@ -37,22 +37,6 @@
   {% endfor %}
   </tbody>
 </table>
-
-<h2>Error Log</h2>
-{% if problem_log %}
-<table class="data">
-  <caption>Problems in the last 90 days</caption>
-  <thead><tr><th scope="col">Date</th><th scope="col">What went wrong</th><th scope="col">Documents</th></tr></thead>
-  <tbody>{% for p in problem_log %}<tr><td>{{ p.at | day }}</td><th scope="row">{{ p.what }}</th><td>{{ p.documents or '—' }}</td></tr>{% endfor %}</tbody>
-</table>
-{% else %}<p>No problems in the last 90 days.</p>{% endif %}
-
-<h2>Contact Email</h2>
-<form method="post" action="/admin/contact" class="stack" novalidate>
-  {{ csrf_field(csrf) }}
-  {{ text_field("contact_email", "Administrator’s email", errors, contact_email, type="email", optional=True, hint="Reported problems and questions go to this address. Leave it empty to show no links.") }}
-  <button type="submit" class="button">Save email</button>
-</form>
 
 <h2>Add an Account</h2>
 {% if settings.auth_mode == 'sso' %}
@@ -77,4 +61,20 @@
   </div></div>
   <button type="submit" class="button">Add account</button>
 </form>
+
+<h2>Contact Email</h2>
+<form method="post" action="/admin/contact" class="stack" novalidate>
+  {{ csrf_field(csrf) }}
+  {{ text_field("contact_email", "Administrator’s email", errors, contact_email, type="email", optional=True, hint="Reported problems and questions go to this address. Leave it empty to show no links.") }}
+  <button type="submit" class="button">Save email</button>
+</form>
+
+<h2 id="error-log">Error Log</h2>
+{% if problem_log %}
+<p>Problems in the last 90 days.</p>
+<table class="data" aria-labelledby="error-log">
+  <thead><tr><th scope="col">Date</th><th scope="col">What went wrong</th><th scope="col">Documents</th></tr></thead>
+  <tbody>{% for p in problem_log %}<tr><td>{{ p.at | day }}</td><th scope="row">{{ p.what }}</th><td>{{ p.documents or '—' }}</td></tr>{% endfor %}</tbody>
+</table>
+{% else %}<p>No problems in the last 90 days.</p>{% endif %}
 {% endblock %}

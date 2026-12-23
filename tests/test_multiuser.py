@@ -257,7 +257,8 @@ def test_admin_page(local_env):
     _, webapp, pdfdir = local_env
     boss = signed_in(webapp, "boss", admin=True)
     page = boss.get("/admin").text
-    assert "Accounts (" in page and "Waiting in line" in page
+    assert "Waiting in line" in page
+    assert re.findall(r"<h2[^>]*>([^<]+)</h2>", page) == ["Right Now", "Accounts", "Add an Account", "Contact Email", "Error Log"]
     assert 'href="/settings"' in page and boss.get("/settings").status_code == 200   # admins keep AI settings
     t = tok(boss, "/admin")
     assert "University emails are preferred, though personal emails can be used." in page
