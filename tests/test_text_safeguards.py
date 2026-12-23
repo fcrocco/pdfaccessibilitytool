@@ -439,7 +439,7 @@ def test_cover_page_toggle_and_change_log(app_env):
     html = open(webapp.jobs.outputs(job)["html"]).read()
     assert "About this accessible copy" in html and "share, post, or sell it without permission" in html and "student" not in html
     page = client.get(f"/jobs/{job_id}").text
-    assert "Remove the cover page" in page and "Deleted automatically" in page and "Change log" in page
+    assert "Remove the cover page" in page and "Deleted automatically" in page and "Change log" not in page
 
     tok = csrf(client)
     r = client.post(f"/jobs/{job_id}/notice", data={"csrf": tok, "notice": ""}, follow_redirects=False)
@@ -456,8 +456,7 @@ def test_cover_page_toggle_and_change_log(app_env):
     assert any("alt text changed" in c for e in events if e["event"] == "review" for c in e["changes"])
     run = next(e for e in events if e["event"] == "run")
     assert run["text_unchanged"] and run["only_allowed_changes"] and run["attribution_kept"]
-    log = client.get(f"/jobs/{job_id}/changes").text
-    assert "Processing Run 1" in log and "Image 1: alt text changed" in log and "Deleted on " in log
+    assert "Image 1: “Gray box”" in client.get(f"/jobs/{job_id}/report").text.split('id="changes-made"')[1]
     # the log is deleted with the document
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
     assert not os.path.exists(webapp.jobs.job_dir(job_id))

@@ -14,9 +14,11 @@
 <h2>How Is AI Used?</h2>
 {% if ai_available %}
 {% set outside = alt_available and (ai.provider == 'anthropic' or ai.where == 'online') %}
-<p>Only if you turn it on for a document. It {% if alt_available %}suggests picture descriptions{% endif %}{% if alt_available and math_on %} and {% endif %}{% if math_on %}helps read formulas{% endif %}, and you review its suggestions. {% if outside %}Each picture and the text near it are sent to an outside company: {{ ai.label }}.{% else %}It runs on our own system. Your document isn’t sent to an outside AI company or used to train AI.{% endif %}{% if math_arxiv %} To read formulas, the tool may look up an article’s title on arXiv, a public research library.{% endif %}</p>
+<p>Only if you turn it on for a document. It {% if alt_available %}suggests picture descriptions{% endif %}{% if alt_available and math_on %} and {% endif %}{% if math_on %}helps read formulas{% endif %}, and you review its suggestions. {% if outside %}Each picture and the text near it are sent to an outside company: {{ ai.label }}.{% else %}It runs on our own system. Your document isn’t sent to an outside AI company or used to train AI.{% endif %}{% if math_arxiv %} To read formulas, the tool may look up an article’s title or arXiv number on arXiv, a public research library.{% endif %}</p>
 {% else %}
-<p>It isn’t. AI is turned off, so nothing is sent to it.</p>
+<p>AI is turned off, so nothing is sent to it.</p>
+{% endif %}
+{% if scan_models %}<p>For scanned files, the tool uses text recognition and small AI models on our own system to read the page and find its pictures and tables, even when AI is off.</p>
 {% endif %}
 {% if contact_link() %}<h2>Who Can I Ask?</h2>
 <p><a href="{{ contact_link() }}">Email the Administrator</a> with questions or problems.</p>

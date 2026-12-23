@@ -55,6 +55,23 @@ _PLAIN = {
 _PLAIN_OF = {name: plain for plain, names in _PLAIN.items() for name in names}
 
 
+# The report's Changes Made: what each allowed change (allowed_changes.ALLOWED) is called there.
+CHANGES = {
+    "structure": "Headings, paragraphs, lists, tables, images, and links marked for screen readers",
+    "reading_order": "Reading order fixed", "title": "Document title set", "language": "Document language set",
+    "artifacts": "Page headers, footers, numbers, and other page layout hidden from screen readers",
+    "alt_text": "Alt text for images", "image_description": "Longer image descriptions",
+    "equation": "Equations readable as math", "inline_math": "Formulas in the text readable as math",
+    "scan_math": "Scanned formulas readable as math", "link_text": "Web addresses given descriptive link names",
+    "email_links": "Email addresses made into links", "form_fields": "Form boxes given spoken names",
+    "contents": "Contents list that links to the headings",
+    "contents_links": "Page numbers in the contents list replaced by links",
+    "table_caption": "Table captions taken from the text", "notes_heading": "“Notes” heading above the footnotes",
+    "labels": "Labels for margin notes, handwritten notes, and highlighted text",
+    "fair_use_notice": "Fair use cover page", "ocr_restoration": "Scanned text corrected",
+}
+
+
 def allowed_differences(counts: dict) -> list:
     """[(plain name, count)] for the report's table, most frequent first."""
     total = {}

@@ -142,7 +142,8 @@ def _dictionary(lang: str):
 
 def proof_pictures(suspects, doc) -> dict:
     """What the scan prints where the reviewer has something to proofread, so nobody has to open the original:
-    {"word:<as read>" | "fix:<as read>" | "table:<cell key>": PNG}. Adds each suspect word's page to its entry."""
+    {"word:<as read>" | "fix:<as read>" | "table:<cell key>" | "formula:<id>": PNG}. Adds each suspect word's page to
+    its entry."""
     from . import extract_scan
     fixed = list(dict.fromkeys([c["before"] for c in doc.corrections or []
                                 if c.get("category") == "OCR correction (look-alike characters)" and c.get("before")]
@@ -150,6 +151,7 @@ def proof_pictures(suspects, doc) -> dict:
     wanted = [(s["word"], s["context"]) for s in suspects] + [(max(w.split() or [""], key=len), "") for w in fixed]
     found = extract_scan.word_pictures(wanted)
     out = {f"table:{k}": png for k, png in extract_scan.TABLE_PNG.items()}
+    out.update({f"formula:s{k}": png for k, png in extract_scan.FORMULA_PNG.items()})
     for s, hit in zip(suspects, found):
         if hit:
             s["page"], out["word:" + s["word"]] = hit
@@ -690,7 +692,7 @@ def read_scan_math(doc, outdir, name, prev, adding=False) -> dict | None:
             got = {}
         info["scan_readings"].update({k: v for k, v in got.items() if isinstance(v, str)})
     edits, keep = info["edits"], set(info["keep_text"])
-    plan = []
+    plan, guesses = [], []
     for b in blocks:
         fid = fid_of[id(b)]
         read = info["scan_readings"].get(fid)
@@ -705,18 +707,22 @@ def read_scan_math(doc, outdir, name, prev, adding=False) -> dict | None:
         if why:
             counts["not_matched"] += 1
             doc.math_unmatched.append(entry | {"why": why})
+            guesses.append(doc.math_unmatched[-1])
         elif fid in keep:
             counts["kept_as_text"] += 1
             counts["display"]["kept_as_text"] += 1
             doc.math_unmatched.append(entry | {"why": "you chose to leave it as styled text", "kept": True})
         else:
             plan.append((b, entry))
-    uniq = sorted({e["latex"] for _, e in plan})
+    uniq = sorted({e["latex"] for _, e in plan} | {u["latex"] for u in guesses if len(u["latex"]) < 1000})
     try:
         conv = dict(zip(uniq, math_reader.convert(uniq)))
     except Exception as e:                           # noqa: BLE001
         info["error"] = str(e)[:500]
         conv = {}
+    for u in guesses:                                # shown to the person who is asked for the formula
+        if "mathml" in (conv.get(u["latex"]) or {}):
+            u.update(mathml=math_reader._compact(conv[u["latex"]]["mathml"]), speech=conv[u["latex"]].get("speech", ""))
     for b, entry in plan:
         c = conv.get(entry["latex"]) or {}
         if "mathml" not in c or not c.get("speech"):        # no spoken text: no Formula tag could carry it
@@ -877,7 +883,7 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_
         if counts:
             info["counts"] = counts
             info["formulas"] = [{k: f.get(k) for k in ("id", "page", "latex", "read_latex", "speech", "orig_text",
-                                                       "near", "mathml", "edited", "check", "display", "style_fixed")}
+                                                       "near", "mathml", "edited", "check", "display", "style_fixed", "rect")}
                                 for f in doc.math.values()]
             info["unmatched"] = doc.math_unmatched
             if counts["used"]:

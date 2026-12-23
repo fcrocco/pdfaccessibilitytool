@@ -4,7 +4,7 @@
 
 On a shared server you sign in first, with your university account or with the name and temporary password
 the tool's administrator gave you (you then choose your own password). Your documents are private: only you
-can open them, their review, change log, and downloads. On a shared server the documents page is called
+can open them, their review, and their downloads. On a shared server the documents page is called
 **My documents**. **Your account** has your upload preferences (start each upload with the AI switch on, or the
 fair use cover page ticked) and **Sign out**. Uploads from everyone wait in one line and take turns, so the
 document's page may say it is waiting behind others; it updates by itself.
@@ -40,8 +40,9 @@ Each kind of review is its own step on the document's page, and only the steps y
 Every step works the same way:
 
 1. Look over the items, and change what needs changing. **Approve** settles one item (**Undo** takes it back).
-2. **Approve All**, at the bottom of the page and always in view, approves everything on the step at once. It leaves
-   images with no alt text and form boxes that need a better name, and says how many are left.
+2. **Approve All**, at the bottom of the page and always in view, approves everything on the step at once.
+   When the tool has no answer for an item (an image with no alt text, a form box with no name, or a formula it couldn't
+   read), you fill it in first. Until then, that item's **Approve** and the step's **Approve All** stay gray.
 3. **Save Review**, beside it, stays gray until everything on the step is approved. It finishes the step.
 
 Every other button saves what you typed too, so you can stop partway through and come back. After the last step is
@@ -62,40 +63,30 @@ saved, the document is rebuilt once with all your changes (about a minute).
 
 ### Form boxes (when the PDF is a fillable form)
 
-**Review Form Boxes** lists first the boxes whose spoken name the tool isn't sure of. Type a better name, or choose
-**Approve** if the name is right.
+**Review Form Boxes** lists every box with a picture of the printed form around it and the name a screen reader speaks.
+Boxes the tool found no name for come first. Type a name for those, change any other name if needed, and approve them.
 
 ### Formulas (when math reading is on)
 
 If your administrator has turned on math reading (from the article's own LaTeX on arXiv, the Marker model on the
 server, or both) and you turn on the document's AI switch, formulas inside
-sentences become real math, so screen readers
-say "X sub t" instead of "X t". The document page then shows **Review Formulas**. A formula is
-used only when it matches the printed characters exactly, and the rest stay as they were. The page lists first the
-formulas that didn't match and stay as printed (if you know LaTeX, **Edit** lets you correct one). Next come the
-formulas whose letter style (script, double-struck, bold, or fraktur) or accents and fractions can't be compared
-with the page. Choose **Approve** on each (no typing needed), or **Approve All**. **Leave as Text** on one of these
-gives readers the printed characters, just as before. Formulas that match the page need no approval. If you know LaTeX, **Edit** opens the formula's LaTeX
-so you can correct it. Your choices reach the document when you choose **Save Review**.
+sentences become real math, so screen readers say "X sub t" instead of "X t". **Review Formulas** lists every formula
+once, each with its picture, how it was read, and its LaTeX. Those the tool couldn't read come first, with an empty LaTeX
+box. Type the LaTeX, or choose **Use This Reading** to start from the tool's guess. **Leave as Text** gives readers the
+printed characters instead, which a screen reader may not read correctly. When more than 10 are unread, one button at
+the top leaves all of them as text. The LaTeX you approve is used as you typed it.
 
 ## 4. Download
 
-- **Accessible HTML page**: one file. Upload it to your LMS as a file, or paste it into a page.
-- **Tagged PDF**: same content as the HTML, as a single-column PDF/UA file.
-
-Under **Reports** (for your records), each as one HTML file that opens in any browser:
-
-- **Accessibility report**: a snapshot of the latest version, comparing its text word for word with the
-  original PDF. Keep it as evidence that the text is unchanged.
-- **Change log**: the dated history of everything that happened to the document (upload, each run of the
-  tool with its accessibility changes and the rule behind each, AI drafts, every edit and approval in the review, and who made it). The server deletes its copy with
-  the document's files, so download it if you want to keep it.
-- **AI use log**: every request the document sent to an AI model, with the exact text sent with each image.
+- **Accessible Web Page (HTML)**: one file. Upload it to your LMS as a file, or paste it into a page.
+- **Accessible PDF (PDF/UA)**: the same content as a tagged, single-column PDF.
+- **Accessibility Report**: one HTML file for your records. It has the check results, compares the text word for word
+  with the original, and ends with every change made, such as each alt text and corrected word.
 
 The two accessible files are locked until every step on the document's page is done, including opening the
-accessibility report. Until then, the preview says "Draft: Not Yet Reviewed." The reports are always open.
+accessibility report.
 
-Share the tagged PDF just as you downloaded it. Print or Save as PDF makes a new file without the tags, form
+Share the accessible PDF just as you downloaded it. Print or Save as PDF makes a new file without the tags, form
 boxes, picture descriptions, and formula readings. If such a printed copy is uploaded, the tool says so and
 asks for the downloaded PDF (or the original) instead of reading it again; a printed copy of one of your own
 documents takes you back to that document.

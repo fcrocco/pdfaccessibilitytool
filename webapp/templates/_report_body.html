@@ -182,5 +182,18 @@
 </div>
 {% endif %}
 
+<h2 id="changes-made">Changes Made</h2>
+{% if ai_did %}{% set waiting = "alt text" in ai_did and status.alts_pending or "formulas" in ai_did and (status.formulas_left or status.alts_pending) %}
+<p>AI suggested {{ ai_did | join(" and ") }} for this document{% if not waiting %}, and a person approved {{ "it" if ai_did == ["alt text"] else "them" }}{% endif %}.</p>{% endif %}
+<table class="data" aria-labelledby="changes-made">
+  <thead><tr><th scope="col">Change</th><th scope="col">Criterion</th><th scope="col">Number</th></tr></thead>
+  <tbody>{% for change, rule, n in made.kinds %}
+    <tr><th scope="row">{{ change }}</th><td>{{ rule }}</td><td>{{ '{:,}'.format(n) }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% for name, rows in made.lists %}
+<h3>{{ name }}</h3>
+<ul>{% for row in rows %}<li>{{ row }}</li>{% endfor %}</ul>
+{% endfor %}
 
 <p>Automated checks may not be 100% accurate. A manual review of the accessible document is always recommended.</p>

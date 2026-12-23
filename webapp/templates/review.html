@@ -15,9 +15,9 @@
   {{ keep_button() }}
   {% for it in items %}
   {% set err = (errors | selectattr(0, 'equalto', 'alt_' ~ it.i) | list) %}
-  <fieldset id="image-{{ it.i }}" class="review-item {% if it.approved %}is-approved{% endif %} {% if err %}has-error{% endif %}">
+  <fieldset id="image-{{ it.i }}" class="review-item {% if it.approved %}is-approved{% endif %} {% if err %}has-error{% endif %}" data-answer>
     <legend>Image {{ it.i + 1 }} of {{ items|length }}{% if it.kind == 'icon' %} (inline icon){% elif it.kind == 'equation' %} (equation){% endif %}
-      {% if not it.approved %}<span class="badge badge-src-{{ it.source or 'none' }}">{% if it.source == 'ai-draft' %}AI draft{% elif it.source == 'remembered' %}Suggested{% elif it.source == 'carried' %}From earlier copy{% elif it.source == 'missing' %}Needs alt text{% else %}Not yet approved{% endif %}</span>{% endif %}</legend>
+      {% if not it.approved %}<span class="badge badge-src-{{ it.source or 'none' }}">{% if not it.decorative and not (it.alt or '').strip() %}Needs alt text{% elif it.source == 'ai-draft' %}AI draft{% elif it.source == 'remembered' %}Suggested{% elif it.source == 'carried' %}From earlier copy{% else %}Not yet approved{% endif %}</span>{% endif %}</legend>
     <input type="hidden" name="key_{{ it.i }}" value="{{ it.key }}">
     <div class="review-grid">
       <div class="review-image">
@@ -28,7 +28,7 @@
         {% if err %}<p class="field-error" id="alt_{{ it.i }}-error"><span class="visually-hidden">Error:</span> {{ err[0][1] }}</p>{% endif %}
         {% if it.kind == 'equation' %}
         <label for="alt_{{ it.i }}">Spoken form (how a screen reader says the equation)</label>
-        <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="3" {% if err %}aria-invalid="true" aria-describedby="alt_{{ it.i }}-error"{% endif %}>{{ it.alt }}</textarea>
+        <textarea data-answer-box id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="3" {% if err %}aria-invalid="true" aria-describedby="alt_{{ it.i }}-error"{% endif %}>{{ it.alt }}</textarea>
         <label for="latex_{{ it.i }}">Equation in LaTeX (becomes MathML in the HTML)</label>
         {% if not it.approved and it.source == 'ai-draft' %}<p class="hint">AI wrote this. Check it against the image. Readers see the image until you approve it.</p>{% endif %}
         <textarea id="latex_{{ it.i }}" name="latex_{{ it.i }}" rows="2" class="mono">{{ it.latex }}</textarea>
@@ -37,23 +37,23 @@
         {% if not it.approved and it.source == 'remembered' %}<p class="hint">Suggested from an earlier review of the same picture. Check that it fits here.</p>{% endif %}
         {% if not it.approved and it.source == 'carried' %}<p class="hint">From your earlier accessible copy. Check that it still fits.</p>{% endif %}
         {% if not it.approved and it.source == 'divider' %}<p class="hint">Marked decorative because it looks like a divider or border. Untick Decorative if it carries meaning.</p>{% endif %}
-        <textarea id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="2" data-maxlen="{{ alt_max }}" aria-describedby="alt_{{ it.i }}-count{% if err %} alt_{{ it.i }}-error{% endif %}" {% if err %}aria-invalid="true"{% endif %}>{{ it.alt }}</textarea>
+        <textarea data-answer-box id="alt_{{ it.i }}" name="alt_{{ it.i }}" rows="2" data-maxlen="{{ alt_max }}" aria-describedby="alt_{{ it.i }}-count{% if err %} alt_{{ it.i }}-error{% endif %}" {% if err %}aria-invalid="true"{% endif %}>{{ it.alt }}</textarea>
         <p class="char-count" id="alt_{{ it.i }}-count">{{ it.alt|length }} of {{ alt_max }} characters</p>
         {% if it.kind != 'icon' %}
         <label for="desc_{{ it.i }}">Longer description <span class="optional">(optional, for charts and diagrams)</span></label>
         <textarea id="desc_{{ it.i }}" name="desc_{{ it.i }}" rows="3">{{ it.description }}</textarea>
         {% endif %}
         <div class="checkbox">
-          <input type="checkbox" id="decorative_{{ it.i }}" name="decorative_{{ it.i }}" value="1" {% if it.decorative %}checked{% endif %}>
+          <input data-answer-box type="checkbox" id="decorative_{{ it.i }}" name="decorative_{{ it.i }}" value="1" {% if it.decorative %}checked{% endif %}>
           <label for="decorative_{{ it.i }}">Decorative: screen readers should skip it</label>
         </div>
         {% endif %}
-        <div class="approve-row">{{ approve_row(it.i, it.approved, 'image ' ~ (it.i + 1)) }}</div>
+        <div class="approve-row">{{ approve_row(it.i, it.approved, 'image ' ~ (it.i + 1), need='Add alt text first' ~ ('.' if it.kind == 'equation' else ', or mark the image decorative.'), missing=not it.decorative and not (it.alt or '').strip()) }}</div>
       </div>
     </div>
   </fieldset>
   {% endfor %}
-  {{ review_bar(left, what) }}
+  {{ review_bar(left, what, need='Add alt text to each image that needs it first, or mark it decorative.', missing=status.alts_missing) }}
 </form>
 {% endif %}
 {% endblock %}

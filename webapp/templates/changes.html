@@ -1,8 +1,0 @@
-{% extends "base.html" %}
-{% block content %}
-<h1>Change Log: {{ job.original_name }}</h1>
-<p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/changelog" download>Download the change log</a></p>
-<p>Every change to this document, newest last.{% if delete_on %} Deleted on {{ delete_on | day }}.{% endif %}</p>
-{% if not entries %}<p>Nothing has been logged yet.</p>{% endif %}
-{% include "_changelog_entries.html" %}
-{% endblock %}

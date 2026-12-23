@@ -3,7 +3,7 @@
 data/jobs/<id>/
   source.pdf            the upload
   review.json           reviewer decisions: alt text, approvals, OCR corrections, cover page on/off
-  changes.jsonl         the change log: every change made to the document, by the tool or a person
+  changes.jsonl         the server's own history of the document: every run and every change a person made
   runs/<n>/             each remediation run (n = 1, 2, ...): outputs, result JSON, AI log, images
   runs/<n>/run.log      what the engine printed (for troubleshooting)
 """
@@ -116,7 +116,7 @@ def review_changes(before: dict, after: dict) -> list:
         out.append(f"Formula {fid}: approved" if fid in cb else f"Formula {fid}: approval withdrawn")
     ta, tb = set(before.get("math_text_ok") or []), set(after.get("math_text_ok") or [])
     for fid in sorted(ta ^ tb):
-        out.append(f"Formula {fid}: approved as printed" if fid in tb else f"Formula {fid}: approval withdrawn")
+        out.append(f"Formula {fid}: left as text" if fid in tb else f"Formula {fid}: approval withdrawn")
     la, lb = before.get("field_labels") or {}, after.get("field_labels") or {}
     for k in sorted(set(la) | set(lb)):
         if la.get(k) != lb.get(k):
@@ -352,7 +352,7 @@ def review_status(job, result, review) -> dict:
     pdf_ok = not ps.get("empty_tags") and not ps.get("heading_order_problems") and not [j for j in ps.get("reading_order_jumps") or [] if not j.get("in_table")] \
         and not ps.get("mcid_order_pages") and not ps.get("nested_link_pages")
     axe_ok = axe_ok and pdf_ok
-    fields_left = len(fields_pending(result, review))
+    fields_left = fields_pending(result, review)
     # a change that isn't in the built files yet (the page it was made on, or Review Formulas, rebuilds them)
     unbuilt = bool(result) and inputs_hash(review) != job["inputs_hash"]
     s = seen(job)
@@ -361,10 +361,11 @@ def review_status(job, result, review) -> dict:
     # steps changed since their last Save Review: not done, even with nothing left to approve
     unsaved = [k for k in REVIEW_STEPS if k in (review.get("unsaved") or [])]
     left = bool(pending or missing or ocr_pending or text_left or fields_left or math["left"] or unsaved)
-    return {"pdf_ok": pdf_ok, "fields_pending": fields_left, "alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
+    return {"pdf_ok": pdf_ok, "fields_pending": len(fields_left),
+            "fields_missing": sum(not field_answer(b, review).strip() for b in fields_left), "alts_total": len(alts), "alts_pending": len(pending), "alts_missing": len(missing),
             "scanned": scanned, "ocr_pending": ocr_pending, "content_ok": content_ok, "axe_ok": axe_ok,
             "allowed_ok": allowed_ok,
-            "formulas_total": math["total"], "formulas_left": math["left"], "formulas_flagged": math["flagged"], "unbuilt": unbuilt,
+            "formulas_total": math["total"], "formulas_left": math["left"], "formulas_missing": math["missing"], "unbuilt": unbuilt,
             "text_total": len(texts), "text_pending": text_left, "text_ok": text_ok,
             "report_read": report_read, "unsaved": unsaved, "review_left": left,
             "complete": allowed_ok and not left and not unbuilt and report_read}
@@ -376,30 +377,59 @@ def settled_status(status: dict) -> str:
     return "ready" if status["complete"] else "review" if status["allowed_ok"] else "locked"
 
 
+def formulas_asked(math: dict) -> list:
+    """The formulas the tool left as printed that a person is asked about: all but a lone letter ("a", or an accented
+    letter of a French word) or plain words ("* Corresponding authors") that couldn't be confirmed, which read the same
+    as text."""
+    return [u for u in math.get("unmatched") or [] if u.get("kept") or u.get("display") or u.get("layout")
+            or not (re.fullmatch(r"\s*[A-Za-z]\s*", u.get("latex") or "")
+                    or re.fullmatch(r"[*†‡]?\s*[A-Za-z]{4,}(?:\s+[A-Za-z]{4,})+\.?", u.get("orig_text") or ""))]
+
+
+def formula_unread(f: dict) -> bool:
+    """The tool couldn't make this formula out: its reading differs from the page, or couldn't be compared with it. Only
+    a person can say what it is. (A reading that only sits differently on the page, "layout", is an answer.)"""
+    return "why" in f and not f.get("layout") and (not f.get("kept") or bool(f.get("held")))
+
+
+def with_sets(review: dict) -> dict:
+    """The review with its formula lists as sets: a long article has thousands of formulas."""
+    return dict(review, **{k: set(review.get(k) or []) for k in ("math_keep_text", "math_text_ok", "math_checked", "math_layout_ok")})
+
+
+def formula_state(f: dict, review: dict) -> str:
+    """Where one formula stands: "approved", "text" (a person left it as text), "open" (it has LaTeX, and waits for
+    approval), or "missing" (nobody knows yet what it is)."""
+    has = lambda key: f["id"] in (review.get(key) or [])
+    if has("math_keep_text") or has("math_text_ok"):
+        return "text"
+    if has("math_checked") or "why" in f and has("math_layout_ok"):
+        return "approved"
+    return "missing" if formula_unread(f) and f["id"] not in (review.get("math_edits") or {}) else "open"
+
+
 def formulas_status(math: dict, review: dict) -> dict:
-    """How many formulas the document has, and how many a person still has to approve: those whose style or layout
-    couldn't be compared with the page, and those left as printed. The rest match the page character for character.
-    A formula used several times counts once. A choice waiting for a rebuild doesn't count: the rebuild settles it."""
-    formulas, unmatched = math.get("formulas") or [], math.get("unmatched") or []
-    checked, keep = set(review.get("math_checked") or []), set(review.get("math_keep_text") or [])
-    text_ok, layout_ok = set(review.get("math_text_ok") or []), set(review.get("math_layout_ok") or [])
-    edits = review.get("math_edits") or {}
-    left = {(f.get("latex"), f.get("orig_text")) for f in formulas
-            if f.get("check") and f["id"] not in checked and f["id"] not in keep}
-    n = sum(1 for u in unmatched if not u.get("kept") and u["id"] not in text_ok and u["id"] not in layout_ok
-            and edits.get(u["id"], u.get("read_latex", u.get("latex"))) == u.get("latex"))
-    return {"total": len(formulas) + len(unmatched), "left": len(left) + n,
-            "flagged": bool(unmatched) or any(f.get("check") for f in formulas)}
+    """How many formulas the document has, how many a person still has to approve, and how many of those have no LaTeX
+    yet. The same formula used several times counts once."""
+    formulas, unmatched = math.get("formulas") or [], formulas_asked(math)
+    quick = with_sets(review)
+    every = {(f.get("latex"), f.get("orig_text")) for f in formulas}
+    left = {(f.get("latex"), f.get("orig_text")) for f in formulas if formula_state(f, quick) == "open"}
+    states = [formula_state(u, quick) for u in unmatched]
+    missing = states.count("missing")
+    return {"total": len(every) + len(unmatched), "left": len(left) + missing + states.count("open"), "missing": missing}
 
 
 def fields_pending(result, review) -> list:
-    """A fillable form's boxes whose spoken name is doubtful (no printed words found, only the form program's own
-    name, a bare line number, or the same name as another box) and that the reviewer hasn't approved yet (typing a new
-    name approves it).
-    These must be settled before the files are final; other boxes are optional to look at."""
+    """A fillable form's boxes whose spoken name nobody approved yet."""
     checked = set(review.get("fields_checked") or [])
-    boxes = ((result or {}).get("form_fields") or {}).get("boxes") or []
-    return [b for b in boxes if b.get("flag") and b["key"] not in checked]
+    return [b for b in ((result or {}).get("form_fields") or {}).get("boxes") or [] if b["key"] not in checked]
+
+
+def field_answer(box: dict, review: dict) -> str:
+    """The spoken name a person can approve: the one they typed, or the tool's. A box with no printed words, or only a
+    number, has none until they type it."""
+    return (review.get("field_labels") or {}).get(box["key"]) or ("" if box.get("flag") in ("none", "number") else box["label"])
 
 
 def outputs(job) -> dict:
@@ -477,8 +507,8 @@ def html_bytes(job) -> bytes | None:
 
 
 def prune_old_runs(job_id, n) -> None:
-    """Only the latest run's files are used (downloads, review, reports); an earlier run keeps only its AI use
-    record, which the AI use page lists for every run."""
+    """Only the latest run's files are used (downloads, review, reports); an earlier run keeps only its
+    record of AI requests, which tells the report whether AI was used."""
     for d in glob.glob(os.path.join(job_dir(job_id), "runs", "*")):
         try:
             if not os.path.basename(d).isdigit() or int(os.path.basename(d)) >= n:

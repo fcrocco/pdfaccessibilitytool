@@ -85,7 +85,6 @@
   <p>None.</p>
   {% endif %}
   <input type="hidden" name="auto_count" value="{{ auto_fixes|length }}">
-  {% if result.corrections %}<p>The <a href="/jobs/{{ job.id }}/changes">change log</a> lists the other small fixes to the scanned text.</p>{% endif %}
 
   {% set suspect_words = suspects | map(attribute='word') | list %}
   {% set others = [] %}

@@ -5,6 +5,8 @@ Run:  uvicorn webapp.main:app --host 0.0.0.0 --port 8000
 from __future__ import annotations
 import base64
 import datetime
+import functools
+import glob
 import hmac
 import json
 import logging
@@ -24,7 +26,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from pdfa11y import remembered
 from . import ai_settings, contact, db, jobs, math_settings, problems, users, worker
-from .wording import allowed_differences, lock_reason, lost_details, lost_images, lost_notices, title_case
+from .wording import CHANGES, allowed_differences, lock_reason, lost_details, lost_images, lost_notices, title_case
 from .config import settings
 from pdfa11y.providers import _norm as _norm_provider, guess_where
 
@@ -195,8 +197,9 @@ async def security(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-    if settings.multi_user:
-        response.headers.setdefault("Cache-Control", "no-store")     # shared computers: don't keep pages around
+    # shared computers: don't keep pages around. A page is never kept anywhere, so Back shows which steps are done now
+    if settings.multi_user or response.headers.get("content-type", "").startswith("text/html"):
+        response.headers.setdefault("Cache-Control", "no-store")
     return response
 
 
@@ -424,16 +427,9 @@ def set_notice(request: Request, job_id: str, notice: str = Form(""), csrf: str 
 
 
 def _change_rules() -> dict:
-    """For the change log: each allowed change's description -> the rule that calls for it."""
+    """For the report's Changes Made: each allowed change -> the rule that calls for it."""
     from pdfa11y.allowed_changes import itemized
-    return {desc: f"{source}, {rule}" for _, desc, source, rule in itemized()}
-
-
-@app.get("/jobs/{job_id}/changes", response_class=HTMLResponse)
-def change_log(request: Request, job_id: str):
-    job = get_job(request, job_id)
-    return page(request, "changes.html", title=f"Change Log: {job['original_name']}", job=job,
-                entries=jobs.read_changes(job_id), rules=_change_rules(), delete_on=jobs.delete_on(job))
+    return {k: f"WCAG {rule}" if source.startswith("WCAG") else f"{source}, {rule}" for k, _, source, rule in itemized()}
 
 
 @app.post("/jobs/{job_id}/retry")
@@ -499,7 +495,7 @@ def _auto_corrections(result, review):
     return rows
 
 
-def _left(step, status, review, result=None) -> dict:
+def _left(step, status, review, result=None, job=None) -> dict:
     """What one review step still needs from a person, in words, with the place of the first item on its page:
     {"text": "2 images still need alt text.", "anchor": "image-0", "link": "Go to the first one"}, or {}."""
     link = lambda n: "Go to it" if n == 1 else "Go to the first one"
@@ -522,13 +518,16 @@ def _left(step, status, review, result=None) -> dict:
         return {"text": "The scanned text still needs your approval.", "anchor": "main", "link": "Go to the text"} \
             if status["ocr_pending"] else {}
     if step == "fields":
-        waiting = [j for j, r in enumerate(_field_rows(result, review)[0]) if not r["settled"]]
+        waiting = [j for j, r in enumerate(_field_rows(result, review)) if not r["approved"]]
         n = len(waiting)
         return {"text": f"{n} name{' still needs' if n == 1 else 's still need'} your review.",
                 "anchor": f"box-{waiting[0]}", "link": link(n)} if n else {}
     n = status["formulas_left"]
-    return {"text": f"{n} formula{' needs' if n == 1 else 's need'} your review.", "anchor": "worth",
-            "link": link(n)} if n else {}
+    if not n:
+        return {}
+    first = next((i for i, r in enumerate(_formula_rows(jobs.load_math(job), review)) if r["state"] in ("missing", "open")), 0)
+    return {"text": f"{n} formula{' needs' if n == 1 else 's need'} your review.",
+            "anchor": f"row-{first}", "link": link(n), "page": f"?start={first}"}
 
 
 def _review_step(request, job, step, template, done="", errors=(), status_code=200, **ctx):
@@ -539,7 +538,7 @@ def _review_step(request, job, step, template, done="", errors=(), status_code=2
         return RedirectResponse(f"/jobs/{job['id']}", status_code=303)
     status = jobs.review_status(job, result, review)
     name = jobs.REVIEW_STEPS[step]
-    left = _left(step, status, review, result)
+    left = _left(step, status, review, result, job)
     notice = {"approved_all": "Approved." if left else "Everything is approved.", "saved": "Saved.",
               "same": "Nothing changed."}.get(done, "")
     return page(request, template, status_code=status_code, job=job, result=result, review=review, status=status,
@@ -567,7 +566,7 @@ def _save_step(request, job, result, before, review, step, finish=False) -> bool
     if changed:
         unsaved.add(step)
         jobs.log_change(job["id"], "review", by=who(request), changes=changed)
-    done = finish and not _left(step, jobs.review_status(job, result, review), review, result)
+    done = finish and not _left(step, jobs.review_status(job, result, review), review, result, job)
     if done:
         unsaved.discard(step)
     review["unsaved"] = sorted(unsaved)
@@ -636,10 +635,12 @@ def _alt_page(request, job, **kw):
 @app.post("/jobs/{job_id}/review")
 async def review_save(request: Request, job_id: str):
     """Alt text. Every button saves the whole page first; "approve:3" and "undo:3" are for one image. Approve All
-    leaves the images that have no alt text yet."""
+    works once every image has alt text or is marked decorative."""
     form, job, result, review = await _review_form(request, job_id, "review it")
     before, errors = json.loads(json.dumps(review)), []
     action, _, item = str(form.get("action", "")).partition(":")
+    answered = lambda i: form.get(f"decorative_{i}") or str(form.get(f"alt_{i}", "")).strip()
+    all_answered = all(answered(i) for i, key in enumerate(review["alts"]) if form.get(f"key_{i}") == key)
     for i, (key, v) in enumerate(review["alts"].items()):
         if form.get(f"key_{i}") != key:
             continue
@@ -652,7 +653,7 @@ async def review_save(request: Request, job_id: str):
         # Approve and Undo are buttons: the one pressed changes that image, and the others keep what they had
         approved = v.get("approved", False) if item != str(i) else action == "approve"
         if action == "approve_all":
-            approved = has_text
+            approved = all_answered or v.get("approved", False) or not has_text      # the last: only for its message
         if approved and not has_text:
             errors.append((f"alt_{i}", f"Image {i + 1}: write alt text or mark it decorative before approving it."))
             approved = False
@@ -738,12 +739,6 @@ def _settle(job, result, review, save=False) -> str:
 
 
 FORMULAS_PER_PAGE = 100
-FORMULA_CHECK_WORDS = {"style": "The letter style (script, double-struck, bold, or fraktur) isn’t compared with the page.",
-                       "layout": "Where its accents, fraction parts, or roots sit isn’t compared with the page.",
-                       "scripts": "The page’s text doesn’t mark which characters are raised or lowered, so that isn’t compared.",
-                       "scanned": "Read from a picture of a scanned page, which has no printed characters to compare it with."}
-
-
 def _formula_groups(formulas, suggestion=None):
     """The same formula, read the same way, is checked once: [{..first formula.., "ids": [...], "pages": [...]}].
     suggestion(f): a remembered fix for that one formula (by its own nearby words), which splits a group."""
@@ -755,175 +750,257 @@ def _formula_groups(formulas, suggestion=None):
         if f["page"] not in g["pages"]:
             g["pages"].append(f["page"])
         g["edited"] = g.get("edited") or f.get("edited")
-        # any use that needs a look puts the row under Worth a Look (the first use may not need one)
-        more = [c for c in f.get("check") or [] if c not in (g.get("check") or [])]
-        if more:
-            g["check"] = [*(g.get("check") or []), *more]
     return list(groups.values())
 
 
-FORMULA_NOTICES = {"right": "Approved.", "text": "Saved: this formula will stay as styled text.",
-                   "use": "Saved: this formula will be read as math.",
-                   "math": "Saved: this formula will be read as math again.", "edit": "Your LaTeX was saved.",
-                   "undo": "Approval undone.", "same": "Nothing changed.", "approve_all": "Everything is approved.",
-                   "save": "Saved."}
+FORMULA_NOTICES = {"right": "Approved.", "text": "Left as text.", "text_all": "The remaining formulas are left as text.",
+                   "use": "The tool’s reading is in the LaTeX box. Check it, then choose Approve.", "undo": "Undone.",
+                   "keep": "Saved.", "same": "Nothing changed.", "approve_all": "Everything is approved.", "save": "Saved."}
+LEAVE_ALL_FROM = 11          # this many unread formulas or more: one button leaves them all as text
 
 
 def _formula_rows(math, review):
-    """The Review Formulas rows, with the reviewer's choices that the built files may not have yet."""
-    edits = review.get("math_edits") or {}
-    keep = set(review.get("math_keep_text") or [])
-    checked = set(review.get("math_checked") or [])
+    """The Review Formulas list: every formula once, those the tool couldn't read first, then in page order. Each row
+    has the LaTeX its box shows ("box", empty when only a person can say what it is) and its state."""
+    edits, typed = review.get("math_edits") or {}, review.get("math_typed") or {}
+    review = jobs.with_sets(review)
     jobs.use_remembered()
-    groups = _formula_groups(math.get("formulas") or [], remembered.formula)
-    for g in groups:
-        ids = g["ids"]
-        g["state"] = "text" if all(i in keep for i in ids) else "checked" if all(i in checked for i in ids) else ""
-        g["edit_latex"] = edits.get(ids[0], g["latex"])
-        g["approved"] = g["state"] == "checked"
-        g["pending_edit"] = any(edits.get(i, g.get("read_latex", g["latex"])) != g["latex"] for i in ids)
-        g["pending"] = g["state"] == "text" or g["pending_edit"]
-        _suggest(g, g["state"] == "" and not g["pending_edit"] and not g.get("edited"))
-    layout_ok = set(review.get("math_layout_ok") or [])
-    unmatched = [dict(u) for u in math.get("unmatched") or []]
-    text_ok = set(review.get("math_text_ok") or [])
-    for u in unmatched:
-        u["approved"] = u["id"] in text_ok
-        u["edit_latex"] = edits.get(u["id"], u["latex"])
-        u["pending_edit"] = not u.get("kept") and edits.get(u["id"], u.get("read_latex", u["latex"])) != u["latex"]
-        u["back_to_math"] = bool(u.get("kept")) and u["id"] not in keep
-        u["use_math"] = bool(u.get("layout")) and u["id"] in layout_ok
-        u["pending"] = u["pending_edit"] or u["back_to_math"] or u["use_math"]
-        _suggest(u, not u.get("kept") and not u["pending_edit"] and not u.get("edited") and not u["use_math"])
-    # the formulas whose layout differs from the page come first: each has a reading a person can judge
-    unmatched.sort(key=lambda u: not u.get("layout"))
-    return groups, unmatched
+    rows = _formula_groups(math.get("formulas") or [], remembered.formula) + \
+        [dict(u, ids=[u["id"]], suggestion=None if u.get("kept") else remembered.formula(u)) for u in jobs.formulas_asked(math)]
+    for r in rows:
+        states = [jobs.formula_state(dict(r, id=i), review) for i in r["ids"]]
+        r["state"] = next((x for x in ("missing", "open") if x in states), states[0])
+        r["unread"] = jobs.formula_unread(r)
+        edit = next((edits[i] for i in r["ids"] if i in edits), None)
+        r["box"] = edit if edit is not None else "" if r["unread"] else r["latex"]
+        # what the formula in the box looks and sounds like
+        if edit is not None and edit != r["latex"]:
+            r.update({"mathml": "", "speech": ""} | typed.get(edit, {}))
+        same = lambda a, b: "".join(a.split()) == "".join(b.split())
+        s = r["suggestion"]
+        r["suggested"] = s if s and r["state"] in ("missing", "open") and not same(s, r["box"]) else None
+    return sorted(rows, key=lambda r: (not r["unread"], r["page"]))
 
 
-def _flagged(groups):
-    """The rows under "Worth a Look"."""
-    return [f for f in groups if (f.get("check") or f.get("suggested")) and f["state"] != "checked"]
-
-
-def _suggest(row, open_to_it: bool):
-    """A reviewer's earlier fix for the same printed formula with the same nearby words (in any upload): shown
-    as a suggestion in the Edit box; it is used only if this reviewer saves it."""
-    s = (row["suggestion"] if "suggestion" in row else remembered.formula(row)) if open_to_it else None
-    if s and "".join(s.split()) != "".join((row.get("latex") or "").split()):
-        row["suggested"] = s
-        row["edit_latex"] = s
+def _formula_picture(job, index, r):
+    """The address of the picture of one printed formula."""
+    fn = index.get(f"formula:{r['id']}")
+    return f"/jobs/{job['id']}/images/{fn}" if fn else f"/jobs/{job['id']}/formula-image/{r['id']}.png"
 
 
 @app.get("/jobs/{job_id}/formulas", response_class=HTMLResponse)
 def formulas_page(request: Request, job_id: str, start: int = 0, done: str = ""):
-    job = get_job(request, job_id)
+    return _formulas_page(request, get_job(request, job_id), start, done)
+
+
+def _formulas_page(request, job, start=0, done="", typed=None, **kw):
+    """typed: {row number: LaTeX} that the tool couldn't read, shown again as the person typed it."""
     math = jobs.load_math(job)
-    groups, unmatched = _formula_rows(math, jobs.load_review(job_id))
-    flagged = _flagged(groups)
-    seen = {id(f) for f in flagged}
-    others = [f for f in groups if id(f) not in seen]
-    start = max(0, min(start, max(0, len(others) - 1)))
-    return _review_step(request, job, "formulas", "formulas.html", math=math,
-                        flagged=flagged if start == 0 else [], page_rows=others[start:start + FORMULAS_PER_PAGE],
-                        unmatched=unmatched, total=len(others), start=start, per_page=FORMULAS_PER_PAGE,
-                        formula_notice=FORMULA_NOTICES.get(done), check_words=FORMULA_CHECK_WORDS)
+    rows = _formula_rows(math, jobs.load_review(job["id"]))
+    start = max(0, min(start, max(0, len(rows) - 1)) // FORMULAS_PER_PAGE * FORMULAS_PER_PAGE)
+    index = _image_index(job)
+    shown = [dict(r, n=n, picture=_formula_picture(job, index, r), **({"box": typed[n]} if n in (typed or {}) else {}))
+             for n, r in enumerate(rows[start:start + FORMULAS_PER_PAGE], start)]
+    missing = [r for r in rows if r["state"] == "missing"]
+    return _review_step(request, job, "formulas", "formulas.html", math=math, rows=shown, total=len(rows), start=start,
+                        per_page=FORMULAS_PER_PAGE, missing=len(missing), leave_all=len(missing) >= LEAVE_ALL_FROM,
+                        elsewhere=len(missing) - sum(r["state"] == "missing" for r in shown),
+                        formula_notice=FORMULA_NOTICES.get(done), **kw)
 
 
-@app.get("/jobs/{job_id}/source-page/{n}.png")
-def source_page_image(request: Request, job_id: str, n: int):
-    """A page of the uploaded PDF as a picture, to compare formulas with the print."""
+@functools.lru_cache(maxsize=64)
+def _sideways(path):
+    """The pages the tool read turned upright: {page index: rotation}."""
+    import pymupdf
+    from pdfa11y.extract_digital import _sideways_pages
+    with pymupdf.open(path) as d:
+        return _sideways_pages(d)
+
+
+def _beside(pdf, f):
+    """[page, x0, y0, x1, y1] of the lines that hold the words just before and after a formula ("near"), for one whose
+    own place isn't known; or None."""
+    plain = lambda t: re.sub(r"\W+", "", t).lower()
+    sides = [[w for w in map(plain, side.split()) if w] for side in (f.get("near") or "").split("|")]
+    # the two words closest to it, for when a third is broken across lines or another formula stands among them
+    sides += [side[-2:] if k == 0 else side[:2] for k, side in enumerate(sides) if len(side) > 2]
+    for pno in (f["page"] - 1, f["page"], f["page"] - 2):
+        if not 0 <= pno < len(pdf):
+            continue
+        words = [(plain(w[4]), w[:4]) for w in pdf[pno].get_text("words") if plain(w[4])]
+        for side in sides:
+            hits = [k for k in range(len(words)) if len(side) > 1 and [w for w, _ in words[k:k + len(side)]] == side]
+            if len(hits) == 1:
+                at = [box for _, box in words[hits[0]:hits[0] + len(side)]]
+                return [pno + 1, min(b[0] for b in at), min(b[1] for b in at), max(b[2] for b in at), max(b[3] for b in at)]
+    return None
+
+
+@app.get("/jobs/{job_id}/formula-image/{fid}.png")
+def formula_image(request: Request, job_id: str, fid: str):
+    """One printed formula with the words around it, outlined, so nobody has to open the original. When only the words
+    beside it can be found, those lines without an outline; when nothing can, the whole page."""
     import pymupdf
     job = get_job(request, job_id)
-    with pymupdf.open(jobs.source_path(job["id"])) as d:
-        if not 1 <= n <= len(d):
+    math = jobs.load_math(job)
+    f = next((f for f in (math.get("formulas") or []) + (math.get("unmatched") or []) if f["id"] == fid), None)
+    if f is None:
+        raise HTTPException(404)
+    path = jobs.source_path(job["id"])
+    with pymupdf.open(path) as d, pymupdf.open() as one:
+        rect = f.get("rect") or _beside(d, f)
+        pno = (rect[0] if rect else f["page"] or 1) - 1
+        if not 0 <= pno < len(d):
             raise HTTPException(404)
-        png = d[n - 1].get_pixmap(dpi=150).tobytes("png")
+        pg, turn = d[pno], _sideways(path).get(pno)
+        if turn:                                     # its place was measured on the page turned upright
+            pg = one.new_page(width=d[pno].rect.height, height=d[pno].rect.width)
+            pg.show_pdf_page(pg.rect, d, pno, rotate=turn)
+        clip = pg.rect
+        if rect:
+            r = pymupdf.Rect(rect[1:])
+            clip = pymupdf.Rect(r.x0 - 90, r.y0 - 14, r.x1 + 90, r.y1 + 14) & pg.rect
+            if f.get("rect"):
+                pg.draw_rect(r + (-3, -3, 3, 3), color=(0.8, 0, 0), width=1)
+            else:
+                clip = pymupdf.Rect(r.x0 - 200, r.y0 - 14, r.x1 + 200, r.y1 + 14) & pg.rect
+        png = pg.get_pixmap(dpi=170 if rect else 110, clip=clip, annots=False).tobytes("png")
     return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
+def _read_latex(typed: list) -> dict:
+    """{LaTeX: {"mathml", "speech"}}, or {} for LaTeX that can't be read. When the program that reads LaTeX isn't there,
+    {LaTeX: None}: the LaTeX is accepted, and the rebuild reads it."""
+    from pdfa11y import math_reader
+    try:
+        return {t: {"mathml": math_reader._compact(c["mathml"]), "speech": c["speech"]} if c.get("mathml") and c.get("speech") else {}
+                for t, c in zip(typed, math_reader.convert(typed))}
+    except Exception:                                # noqa: BLE001
+        return dict.fromkeys(typed)
 
 
 @app.post("/jobs/{job_id}/formulas")
 async def formulas_save(request: Request, job_id: str):
-    """One button at a time: Approve, Undo, Leave as Text, Use as Math Again, Save Edit, Approve All, or Save Review.
-    LaTeX typed in other rows is saved with it."""
+    """Every button saves the LaTeX typed on the page first. For one formula: right (Approve), text (Leave as Text),
+    use (Use This Reading), and undo. For all of them: approve_all, text_all (leave every unread one as text), and save."""
     form, job, result, review = await _review_form(request, job_id, "check the formulas")
     math = jobs.load_math(job)
-    read = {f["id"]: f.get("read_latex", f.get("latex", "")) for f in (math.get("formulas") or []) + (math.get("unmatched") or [])}
     records = {f["id"]: f for f in (math.get("formulas") or []) + (math.get("unmatched") or [])}
-    jobs.use_remembered()
-    before = json.loads(json.dumps(review))
+    before, errors = json.loads(json.dumps(review)), []
     action, _, row = str(form.get("do", "")).partition(":")
-    back = f"/jobs/{job_id}/formulas?start={int(form.get('start', 0) or 0)}"
-    ids_of = lambda r: [i for i in str(form.get(f"fid_{r}", "")).split(",") if i in read]   # a repeated formula has several
+    start = int(form.get("start", 0) or 0)
+    # the formulas of a row, from the row's own hidden field (a repeated formula has several)
+    ids_of = lambda r: [i for i in str(form.get(f"fid_{r}", "")).split(",") if i in records]
     ids = ids_of(row)
-    if action not in ("save", "approve_all") and (action not in ("right", "undo", "text", "math", "edit", "use") or not ids):
+    if action not in ("save", "approve_all", "text_all", "keep") and (action not in ("right", "undo", "text", "use") or not ids):
         raise HTTPException(400, "Unknown choice. Go back to Review Formulas and try again.")
-    edits = dict(review.get("math_edits") or {})
-    keep = set(review.get("math_keep_text") or [])
-    checked = set(review.get("math_checked") or [])
-    layout_ok = set(review.get("math_layout_ok") or [])
-    text_ok = set(review.get("math_text_ok") or [])      # left as printed, and approved that way
-    as_printed = {u["id"] for u in math.get("unmatched") or []}
-    off_place = {u["id"] for u in math.get("unmatched") or [] if u.get("layout")}
+    rows = _formula_rows(math, review)
+    of_id = {i: r for r in rows for i in r["ids"]}
+    edits, seen_as = dict(review.get("math_edits") or {}), dict(review.get("math_typed") or {})
+    checked, keep, layout_ok, text_ok = (set(review.get(k) or []) for k in (
+        "math_checked", "math_keep_text", "math_layout_ok", "math_text_ok"))      # text_ok: left as printed, approved that way
+    printed = {u["id"] for u in math.get("unmatched") or [] if not u.get("kept")}
     tidy = lambda text: " ".join(str(text).split())
 
-    def save_edit(fid, latex):
-        if not latex or latex == tidy(read[fid]):
-            if edits.pop(fid, None) is not None:         # back to what the model read
-                remembered.remember_formula(records.get(fid) or {}, None)
-        else:
+    def answer(fid, latex):
+        """The LaTeX in a formula's box, once it changed. An emptied box is an answer taken back; where the tool has a
+        reading of its own, that one stays."""
+        f = records[fid]
+        unread = jobs.formula_unread(f)
+        if not latex and not unread:
+            return
+        # typed for one the tool couldn't read, it is an edit even when it equals the reading that wasn't certain
+        own = None if unread or f.get("edited") else tidy(f.get("read_latex") or f["latex"])
+        if latex and latex != own:
             edits[fid] = latex
-            remembered.remember_formula(records.get(fid) or {}, latex)   # suggested for look-alikes later
-        checked.discard(fid)                             # a new reading is a new formula to look at
-        text_ok.discard(fid)
+        else:
+            edits.pop(fid, None)
+        remembered.remember_formula(f, edits.get(fid))               # suggested for look-alikes later
+        reopen(fid)                                                  # a new reading is a new formula to approve
 
-    # LaTeX typed in any row (it differs from what the page showed) is kept, whichever button was pressed
-    typed = [k[4:] for k in form if k.startswith("was_") and tidy(form.get(f"latex_{k[4:]}", "")) != tidy(form[k])]
-    if action == "edit" and row not in typed:
-        typed.append(row)
-    for r in typed:
-        for fid in ids_of(r):
-            save_edit(fid, tidy(form.get(f"latex_{r}", "")))
-    for fid in ids:
-        if action == "right" and fid in as_printed:
-            text_ok.add(fid)
-        elif action == "right":
+    def reopen(fid):
+        for s in (checked, keep, text_ok):
+            s.discard(fid)
+        if "why" in records[fid]:                                    # one that is math already was let through before
+            layout_ok.discard(fid)
+
+    def settle(fid, as_text=False):
+        reopen(fid)
+        if as_text:
+            # one that is text already needs no rebuild
+            (text_ok if fid in printed else keep).add(fid)
+        else:
             checked.add(fid)
-            keep.discard(fid)
-        elif action == "undo":
-            checked.discard(fid)
-            text_ok.discard(fid)
-        elif action == "use":
-            if fid in off_place:                     # only a formula the layout check holds can be let through
-                layout_ok.add(fid)
-        elif action == "text" and fid in off_place:
-            layout_ok.discard(fid)                   # it is as printed already: only the choice is taken back
-        elif action == "text":
-            keep.add(fid)
-            checked.discard(fid)
-        elif action == "math":
-            keep.discard(fid)
+            if "why" in records[fid] and fid not in edits:
+                layout_ok.add(fid)                                   # the tool's reading, let through by a person
+
+    jobs.use_remembered()
+    typed = {}
+    for k in form:
+        r = k[6:]
+        if k.startswith("latex_") and r.isdigit() and ids_of(r):
+            text = tidy(form[k])
+            if text != tidy(of_id[ids_of(r)[0]]["box"] if ids_of(r)[0] in of_id else ""):
+                typed[r] = text
+    if action == "use":
+        r = of_id.get(ids[0]) or {}
+        typed[row] = tidy(r.get("suggested") or r.get("latex") or "")
+    read = _read_latex(sorted({t for t in typed.values() if t})) if any(typed.values()) else {}
+    wrong = {r: t for r, t in typed.items() if t and read[t] == {}}
+    for r, text in typed.items():
+        if r in wrong:
+            errors.append((f"latex_{r}", f"Page {records[ids_of(r)[0]]['page']}: the tool couldn’t read this LaTeX. Check it, and try again."))
+            continue
+        for fid in ids_of(r):
+            answer(fid, text)
+        if read.get(text):
+            seen_as[text] = read[text]
     review["math_edits"] = edits
-    review["math_keep_text"] = sorted(keep)
-    review["math_checked"] = sorted(checked)
-    if text_ok or review.get("math_text_ok"):
-        review["math_text_ok"] = sorted(text_ok)
-    if layout_ok or review.get("math_layout_ok"):
-        review["math_layout_ok"] = sorted(layout_ok)
-    if action == "approve_all":
-        will = _to_approve(*_formula_rows(math, review))
-        review["math_checked"] = sorted(checked | {i for f in will for i in f.get("ids", [])})
-        printed = text_ok | {f["id"] for f in will if "ids" not in f}
-        if printed:
-            review["math_text_ok"] = sorted(printed)
-    done = _save_step(request, job, result, before, review, "formulas", finish=action == "save")
+    if seen_as:
+        review["math_typed"] = {t: v for t, v in seen_as.items() if t in edits.values()}
+
+    def store():
+        review.update(math_checked=sorted(checked), math_keep_text=sorted(keep))
+        for key, value in (("math_text_ok", text_ok), ("math_layout_ok", layout_ok)):
+            if value or review.get(key):
+                review[key] = sorted(value)
+    store()
+    if action == "right" and row not in wrong:
+        if any(jobs.formula_state(records[i], review) == "missing" for i in ids):
+            errors.append((f"latex_{row}", f"Page {records[ids[0]]['page']}: type the LaTeX, or choose Leave as Text."))
+        else:
+            for fid in ids:
+                settle(fid)
+    elif action == "text":
+        for fid in ids:
+            settle(fid, as_text=True)
+    elif action == "undo":
+        for fid in ids:
+            reopen(fid)
+    elif action in ("approve_all", "text_all"):
+        open_ = [(r, i) for r in _formula_rows(math, review) for i in r["ids"] if r["state"] in ("missing", "open")]
+        missing = [i for r, i in open_ if r["state"] == "missing"]
+        if action == "text_all":
+            for fid in missing:
+                settle(fid, as_text=True)
+        elif missing:
+            n, first = len(missing), rows.index(of_id[missing[0]])
+            start = first                            # the page of the list that has it
+            errors.append((f"latex_{first}", f"{n} formula{' has' if n == 1 else 's have'} no LaTeX yet. Type it, or choose Leave as Text."))
+        elif not wrong:
+            for _, fid in open_:
+                settle(fid)
+    store()
+    done = _save_step(request, job, result, before, review, "formulas", finish=action == "save" and not wrong)
     if done:
         return _after_step(job, result, review, "formulas", action, done)
     _settle(job, result, review)
-    if not ids:
-        return RedirectResponse(f"{back}&done={action}", status_code=303)
-    same = not jobs.review_changes(before, review)
-    anchor = "#worth" if action == "right" and ids[0] not in as_printed else f"#row-{row}"
-    return RedirectResponse(f"{back}&done={'same' if same else action}{anchor}", status_code=303)
+    if errors:
+        return _formulas_page(request, job, start, errors=errors, status_code=400,
+                              typed={int(r): t for r, t in wrong.items()})
+    same = action != "use" and not jobs.review_changes(before, review)
+    return RedirectResponse(f"/jobs/{job_id}/formulas?start={start}&done={'same' if same else action}{f'#row-{row}' if ids else ''}",
+                            status_code=303)
 
 
 FIELD_KINDS = {"text": "Text box", "checkbox": "Tick box", "radio": "Option button", "select": "Drop-down list"}
@@ -934,26 +1011,22 @@ FIELD_WHY = {"none": "No printed words were found next to this box.",
 
 
 def _field_rows(result, review):
-    """The Review Form Boxes rows: doubtful boxes first, then the rest, with the reviewer's names and approvals."""
-    named = review.get("field_labels") or {}
-    checked = set(review.get("fields_checked") or [])
-    rows = []
-    for b in ((result or {}).get("form_fields") or {}).get("boxes") or []:
-        r = dict(b, kind_words=FIELD_KINDS.get(b["kind"], "Box"), why=FIELD_WHY.get(b.get("flag") or "", ""))
-        r["name"] = named.get(b["key"]) or b["label"]
-        r["renamed"] = bool(named.get(b["key"]))
-        r["approved"] = b["key"] in checked
-        r["settled"] = not b.get("flag") or r["approved"]
-        rows.append(r)
-    doubtful = [r for r in rows if r.get("flag")]
-    return doubtful, [r for r in rows if not r.get("flag")]
+    """The fill-in boxes, those that need a name from the person first, then in the form's order."""
+    named, checked = review.get("field_labels") or {}, set(review.get("fields_checked") or [])
+    rows = [dict(b, kind_words=FIELD_KINDS.get(b["kind"], "Box"), why=FIELD_WHY.get(b.get("flag") or "", ""),
+                 name=jobs.field_answer(b, review), renamed=bool(named.get(b["key"])), approved=b["key"] in checked)
+            for b in ((result or {}).get("form_fields") or {}).get("boxes") or []]
+    return sorted(rows, key=lambda r: r.get("flag") not in ("none", "number"))
 
 
 @app.get("/jobs/{job_id}/fields", response_class=HTMLResponse)
 def fields_page(request: Request, job_id: str, done: str = ""):
-    job = get_job(request, job_id)
-    doubtful, others = _field_rows(jobs.load_result(job), jobs.load_review(job_id))
-    return _review_step(request, job, "fields", "fields.html", done=done, doubtful=doubtful, others=others)
+    return _fields_page(request, get_job(request, job_id), done=done)
+
+
+def _fields_page(request, job, **kw):
+    return _review_step(request, job, "fields", "fields.html",
+                        rows=_field_rows(jobs.load_result(job), jobs.load_review(job["id"])), **kw)
 
 
 @app.get("/jobs/{job_id}/field-image/{key}.png")
@@ -976,10 +1049,10 @@ def field_image(request: Request, job_id: str, key: str):
 
 @app.post("/jobs/{job_id}/fields")
 async def fields_save(request: Request, job_id: str):
-    """Saves every box's name and approval at once. Approve All leaves the boxes that need a better name."""
+    """Every button saves every name first. A box can be approved once it has a name."""
     form, job, result, review = await _review_form(request, job_id, "check the boxes")
-    before = json.loads(json.dumps(review))
-    # every button saves the whole page first; "approve:3" and "undo:3" are for one box
+    before, errors = json.loads(json.dumps(review)), []
+    # "approve:3" and "undo:3" are for one box
     action, _, item = str(form.get("action", "")).partition(":")
     boxes = {b["key"]: b for b in ((result or {}).get("form_fields") or {}).get("boxes") or []}
     named = dict(review.get("field_labels") or {})
@@ -988,40 +1061,29 @@ async def fields_save(request: Request, job_id: str):
         key = str(form.get(f"key_{j}", ""))
         if key not in boxes:
             continue
-        name = " ".join(str(form.get(f"name_{j}", "")).split())[:120]
-        built = boxes[key]["label"]
-        if not name or name == built:
-            # empty or unchanged: the box keeps the name it has in the built files (a reviewer's earlier name
-            # stays, since the built name already is that name)
-            if not name:
-                named.pop(key, None)
-        else:
-            named[key] = name
-        if (named.get(key) or built) != (before.get("field_labels") or {}).get(key, built):
-            checked.add(key)                             # a name the reviewer types is one they approve
+        name, shown = " ".join(str(form.get(f"name_{j}", "")).split())[:120], jobs.field_answer(boxes[key], review)
+        if name != shown:
+            checked.discard(key)                         # a new name is approved like any other
+            if name and (name != boxes[key]["label"] or boxes[key].get("flag") in ("none", "number")):
+                named[key] = name
+            else:
+                named.pop(key, None)                     # an emptied box goes back to the tool's name, if it has one
         if item == str(j):
             (checked.add if action == "approve" else checked.discard)(key)
     review["field_labels"] = named
-    review["fields_checked"] = sorted(checked)
-    if action == "approve_all":
-        review["fields_checked"] = sorted(checked | {r["key"] for r in _approve_fields_plan(result, review)[0]})
+    rows = _field_rows(result, review)
+    empty = [j for j, r in enumerate(rows) if not r["name"].strip()]
+    if action == "approve_all" and not empty:
+        checked |= set(boxes)
+    if action == "approve_all" or action == "approve" and item in map(str, empty):
+        errors = [(f"name_{j}", f"Page {rows[j]['page']}: type a name for this box.") for j in empty
+                  if action == "approve_all" or item == str(j)]
+    review["fields_checked"] = sorted(checked - {rows[j]["key"] for j in empty})
     done = _save_step(request, job, result, before, review, "fields", finish=action == "save")
+    if errors:
+        _settle(job, result, review)
+        return _fields_page(request, job, errors=errors, status_code=400)
     return _after_step(job, result, review, "fields", action, done, f"box-{item}" if item.isdigit() else "")
-
-
-def _approve_fields_plan(result, review):
-    """Which doubtful form box names "Approve all" would approve: only names a person wrote for the form. A box
-    with no printed words, a bare number, or the same name as another box needs a better name from the reviewer."""
-    left = [r for r in _field_rows(result, review)[0] if not r["settled"]]
-    ok = lambda r: r.get("flag") == "form" and (r["name"] or "").strip()
-    return [r for r in left if ok(r)], [r for r in left if not ok(r)]
-
-
-def _to_approve(groups, unmatched):
-    """The Review Formulas rows with an Approve button: under Worth a Look, and those left as printed. One the
-    reviewer already decided on (left as text, or waiting for a rebuild) needs no approval."""
-    return [f for f in _flagged(groups) if f["state"] != "text"] + \
-        [u for u in unmatched if not u["approved"] and not u.get("kept") and not u["pending"]]
 
 
 @app.get("/jobs/{job_id}/images/{fn}")
@@ -1033,9 +1095,63 @@ def image(request: Request, job_id: str, fn: str):
 
 
 # ---------------------------------------------------------------- report, AI log, downloads
+def _ai_did(job) -> list:
+    """What AI suggested for this document, in any of its runs: ["alt text", "formulas"], or fewer. Formulas read from
+    arXiv or by the tool's own rules aren't AI's; the picture of an equation is a formula."""
+    did = set()
+    for p in glob.glob(os.path.join(jobs.job_dir(job["id"]), "runs", "*", "*_ai_log.json")):
+        with open(p) as f:
+            log = json.load(f)
+        for q in log.get("requests") or []:
+            if q.get("provider") != "none" and (q.get("image_bytes") or q.get("reused")) and not q.get("error"):
+                did.add("formulas" if q.get("kind") == "equation" else "alt text")
+        read = ((log.get("math_reading") or {}).get("counts") or {}).get("by_reading") or {}
+        if any(v.get("inline_used") or v.get("display_used") for k, v in read.items() if k not in ("arxiv", "rules", "carried")):
+            did.add("formulas")
+    return sorted(did)
+
+
+def _changes_made(job, result, review) -> dict:
+    """Every change to the document so far, for the end of the accessibility report: the tool's by kind, then lists of
+    the exact ones. Those a person made come from the review as it stands, without who or when."""
+    from pdfa11y.allowed_changes import ALLOWED
+    rules, page_of = _change_rules(), lambda x: f"Page {x['page']}: " if x.get("page") else ""
+    counts = (result.get("allowed_changes_check") or {}).get("counts") or {}
+    kinds = [(CHANGES.get(k, ALLOWED[k][0]), rules.get(k, ""), n) for k, n in counts.items() if k in ALLOWED and n]
+    swap = lambda a, b: f"“{a}” → “{b}”"
+    alt = []
+    for i, v in enumerate((review.get("alts") or {}).values(), 1):
+        if v.get("approved"):
+            alt.append(f"Image {i}: " + ("decorative, so screen readers skip it" if v.get("decorative") else f"“{v.get('alt') or ''}”"
+                       + (f" Longer description: “{v['description']}”" if v.get("description") else "")))
+    formulas, records = [], {f["id"]: f for f in jobs.load_math(job).get("formulas") or []}
+    records |= {f["id"]: f for f in jobs.load_math(job).get("unmatched") or []}
+    settled, built = set(review.get("math_checked") or []), jobs.inputs_hash(review) == job["inputs_hash"]
+    for fid, f in sorted(records.items(), key=lambda kv: kv[1].get("page") or 0):
+        edit = (review.get("math_edits") or {}).get(fid)
+        if fid in (review.get("math_keep_text") or []):
+            formulas.append(f"{page_of(f)}{f.get('orig_text') or f.get('latex')}, left as text")
+        elif edit and fid in settled and not ("why" in f and built):       # built, and still as printed: it has no place
+            read = f.get("read_latex") or ""
+            formulas.append(page_of(f) + (f"LaTeX {swap(read, edit)}" if read != edit and not jobs.formula_unread(f) else f"LaTeX “{edit}”"))
+    boxes = {b["key"]: b for b in (result.get("form_fields") or {}).get("boxes") or []}
+    lists = [
+        ("Alt Text", alt),
+        ("Text Corrected in the Review", [f"{page_of(t)}“{t['text']}”" for t in (review.get("text_review") or {}).values()
+                                          if t.get("changes") and t.get("approved")]),
+        ("Scanned Text Corrected", [swap(c.get("before"), c.get("after")) for c in result.get("corrections") or []]),
+        ("Numbers Corrected in Scanned Tables", [f"“{v}”" for v in (review.get("table_fixes") or {}).values()]),
+        ("Formulas", formulas),
+        ("Form Boxes Named in the Review", [f"{page_of(boxes[k])}“{v}”" for k, v in (review.get("field_labels") or {}).items() if k in boxes]),
+        ("Left Out as Page Layout", [f"{page_of(d)}{templates.env.filters['capitalize_first'](d.get('category') or '')}: “{d.get('text')}”"
+                                     for d in result.get("dispositions") or []])]
+    return {"kinds": kinds, "lists": [(name, rows) for name, rows in lists if rows]}
+
+
 def _report_context(job, result) -> dict:
     """What the accessibility report shows, on its page and in its downloadable copy."""
-    return {"result": result, "status": jobs.review_status(job, result, jobs.load_review(job["id"])),
+    review = jobs.load_review(job["id"])
+    return {"result": result, "status": jobs.review_status(job, result, review), "made": _changes_made(job, result, review), "ai_did": _ai_did(job),
             "notes_with": lambda words: [n for n in result.get("notes") or [] if words in n]}
 
 
@@ -1054,24 +1170,6 @@ def report_page(request: Request, job_id: str):
                 **_report_context(job, result))
 
 
-def _ai_runs(job) -> list:
-    """Each run's AI request log, as (run number, log)."""
-    runs = []
-    for n in range(1, job["run_no"] + 1):
-        p = os.path.join(jobs.run_dir(job["id"], n), f"{job['short_name']}_ai_log.json")
-        if os.path.exists(p):
-            with open(p) as f:
-                runs.append((n, json.load(f)))
-    return runs
-
-
-@app.get("/jobs/{job_id}/ai-log", response_class=HTMLResponse)
-def ai_log_page(request: Request, job_id: str):
-    job = get_job(request, job_id)
-    runs = _ai_runs(job)
-    return page(request, "ai_log.html", title=f"AI Use: {job['original_name']}", job=job, runs=runs)
-
-
 @app.get("/jobs/{job_id}/download", response_class=HTMLResponse)
 def download_page(request: Request, job_id: str):
     job = get_job(request, job_id)
@@ -1088,25 +1186,12 @@ MEDIA = {"html": "text/html", "pdf": "application/pdf"}
 
 
 def _record_file(template: str, filename: str, job: dict, **ctx) -> Response:
-    """A record to keep with the downloads (change log, AI use log) as one self-contained, accessible HTML file.
+    """A record to keep with the downloads (the accessibility report) as one self-contained, accessible HTML file.
     The server's copy is deleted with the document, so this is the faculty member's own copy."""
     body = templates.get_template(template).render(job=job, delete_on=jobs.delete_on(job), now=time.time(), **ctx)
     name = f"{os.path.splitext(job['original_name'])[0]} - {filename}.html"
     return Response(body, media_type="text/html", headers={
         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
-
-
-@app.get("/jobs/{job_id}/files/changelog")
-def download_change_log(request: Request, job_id: str):
-    job = get_job(request, job_id)
-    return _record_file("changelog_file.html", "change log", job, heading="Change Log",
-                        entries=jobs.read_changes(job_id), rules=_change_rules())
-
-
-@app.get("/jobs/{job_id}/files/ai-log")
-def download_ai_log(request: Request, job_id: str):
-    job = get_job(request, job_id)
-    return _record_file("ai_log_file.html", "AI use log", job, heading="AI Use Log", runs=_ai_runs(job))
 
 
 @app.get("/jobs/{job_id}/files/{label}")
@@ -1115,7 +1200,7 @@ def download_file(request: Request, job_id: str, label: str):
     out = jobs.outputs(job)
     if label not in out:
         raise HTTPException(404, "That file isn’t available for this document.")
-    if label in ("html", "pdf"):                          # the students' files are locked until every step is done
+    if label in ("html", "pdf"):                          # the accessible files are locked until every step is done
         if job["status"] != "ready":
             return RedirectResponse(f"/jobs/{job_id}?msg=locked", status_code=303)
         jobs.mark_seen(job, "download")
@@ -1197,7 +1282,9 @@ def reported_fixed(request: Request, job_id: str, code: str, csrf: str = Form(""
 
 @app.get("/about", response_class=HTMLResponse)
 def about(request: Request):
-    return page(request, "about.html", title="About and Privacy", **ai_context())
+    from pdfa11y import layout_model
+    scan_models = os.path.exists(os.path.join(layout_model.model_dir(), "model.safetensors"))
+    return page(request, "about.html", title="About and Privacy", scan_models=scan_models, **ai_context())
 
 
 # ---------------------------------------------------------------- AI settings

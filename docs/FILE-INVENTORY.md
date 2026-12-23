@@ -90,7 +90,7 @@ The files that are kept only on this Mac (not in the code repository) are listed
 
 | Location | Size | What It Is | Needed? |
 |---|---|---|---|
-| data/jobs | 286 MB | 23 documents: each original PDF, its latest fixed versions (earlier runs keep only their AI use record), review notes, and change history. The stored web copy names each picture of the review folder instead of holding a second copy; downloads put the pictures back in | Required (your work) |
+| data/jobs | 286 MB | 23 documents: each original PDF, its latest fixed versions (earlier runs keep only their record of AI requests), review notes, and change history. The stored web copy names each picture of the review folder instead of holding a second copy; downloads put the pictures back in | Required (your work) |
 | data/jobs.sqlite3 | 48 KB | The list of documents, the user accounts, who is signed in, and the Error Log | Required |
 | data/ai_settings.json | 4 KB | Which AI model writes alt text (gemma4:26b in Ollama) | Required |
 | data/contact.json | 4 KB | The address the Email the Administrator links write to, set on the Admin page (made the first time it is saved) | Optional |

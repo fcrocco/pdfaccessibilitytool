@@ -57,7 +57,7 @@
 {% elif last_admin %}
 <p>This is the only administrator. Make someone else an administrator before removing this account.</p>
 {% else %}
-<p>Deletes the account and all {{ account.docs_now }} of its documents, with their files and change logs. This can’t be undone.{% if settings.auth_mode == 'sso' and settings.sso_auto_create %} If the person signs in again through the university, they get a new, empty account; to stop that, turn off sign-in instead.{% endif %}</p>
+<p>Deletes the account and all {{ account.docs_now }} of its documents, with their files. This can’t be undone.{% if settings.auth_mode == 'sso' and settings.sso_auto_create %} If the person signs in again through the university, they get a new, empty account; to stop that, turn off sign-in instead.{% endif %}</p>
 <form method="post" action="/admin/users/{{ account.id }}" class="stack" novalidate>
   {{ csrf_field(csrf) }}
   {% set e = (errors | selectattr(0, 'equalto', 'confirm') | list) %}

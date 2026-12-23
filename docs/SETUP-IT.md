@@ -78,8 +78,8 @@ All settings are environment variables, listed with explanations in `.env.exampl
 
 ## Sign-in and accounts
 
-Every document belongs to the account that uploaded it. Only that person can open it, its review, change log
-and downloads; anyone else gets "No such document". Admins see an **Admin** page with each account's usage
+Every document belongs to the account that uploaded it. Only that person can open it, its review,
+and its downloads; anyone else gets "No such document". Admins see an **Admin** page with each account's usage
 (documents now, uploads and AI requests in total, last active) and can add accounts, give admin rights, turn
 off sign-in, or remove an account together with all its documents. Admins can't open other people's documents.
 The AI settings page affects everyone, so on a shared server only admins can change it.
@@ -182,8 +182,9 @@ server, enter its API address, model name and key, and test the connection). Set
 readable only by the app's user, and take priority over `.env`. To manage AI only through `.env`, set
 `AI_SETTINGS_LOCKED=1`; to turn AI off completely, set `ALLOW_AI=0`.
 
-Even with a provider configured, AI is off for each upload unless the uploader turns on its switch. Each document's
-"AI use" page lists every request: when, which model, the image size, and the exact text sent with it.
+Even with a provider configured, AI is off for each upload unless the uploader turns on its switch. The
+accessibility report says when AI suggested alt text or formulas. The server keeps a list of every request (when, which
+model, the image size, and the exact text sent with it) in the run's `_ai_log.json` until the document is deleted.
 `ALLOW_AI=0` hides the option entirely.
 
 ## Math reading (optional, off by default)
@@ -206,12 +207,12 @@ free reader both ticked, Marker is used.
    `JOB_TIMEOUT_SECONDS` to 5400: a 130-page math article takes about 20 minutes to read on an M4 Pro.
 3. An administrator ticks "Use the Marker model on this computer" under **Math Equations** on the **AI settings** page. It is AI, so it then runs only for documents
    whose uploader turns on the document's AI switch (the switch can be turned on when either AI alt text or math
-   reading is set up), and each run is listed in the document's AI use log.
+   reading is set up), and each run is listed in the run's `_ai_log.json`.
 
 How it stays faithful to the text: a formula is used only when every character Marker reads is the character
 printed on the page, in order, and its raised and lowered characters sit where they are printed. Anything else
 stays as styled text. The final check (`allowed_changes.py`) also refuses any MathML that shows other characters
-than the original. Speech comes from MathJax and Speech Rule Engine (`tools/math_speech.js`, `npm install` in
+than the original, unless a person typed and approved the formula's LaTeX on Review Formulas. Speech comes from MathJax and Speech Rule Engine (`tools/math_speech.js`, `npm install` in
 `tools/`), with fixes for math papers (Ω is "Omega", not "ohms"; ∧ is "wedge", not "and").
 
 The article's own LaTeX from arXiv: when an article is also posted on arXiv, the tool reads the formulas from the
@@ -220,7 +221,7 @@ not on arXiv get no math reading. This needs outbound HTTPS to `arxiv.org` and
 `export.arxiv.org` (for the title search). Only the article's title or its printed arXiv number is sent, never
 the document. The authors' own shorthand commands are expanded first (`\newcommand`, `\providecommand`,
 `\def` with arguments, `\let`, `\DeclareMathOperator`, `\DeclarePairedDelimiter`). Like Marker, it runs only for documents whose AI switch is on, and each lookup is
-listed in the document's AI use log. For the engine run from the command line, `MATH_READER=marker` runs Marker
+listed in the run's `_ai_log.json`. For the engine run from the command line, `MATH_READER=marker` runs Marker
 (plus arXiv unless `MATH_ARXIV=0`) and `MATH_READER=arxiv` uses arXiv alone.
 
 ### The free formula reader
@@ -234,7 +235,7 @@ root, overline, underline, or fraction. A formula with a drawn or stacked part t
 (a root sign with no bar found, a fraction the text stores out of order or with a lost index, limits whose sum
 sign the text left out, signs from an extension font) is held
 back: it stays the page's own styled text, never a formula that leaves the root or the bar out, and is listed on
-the Review Formulas page with the reason. When Granite is set up, the held formulas that stand whole on one text
+the Review Formulas page for a person to type. When Granite is set up, the held formulas that stand whole on one text
 line are read from their pictures too, and used only when the reading shows exactly the printed characters and
 says how they are set. An equation set on lines of its own inside a paragraph is sent whole, as one picture, and
 checked like a display equation (the same marks, the same number of times). A picture reading must also agree
@@ -267,8 +268,8 @@ Setup (models in their own Python environment, about 1.7 GB with the models):
    letters allow, and the settings page says the models aren't set up.
 
 Speed on the owner's M4 Pro (24 GB): Apple-chip Granite reads an equation in about 0.6 s (3.7 GB of memory).
-Reading several at once was slower, so they are read one at a time. Each run is listed in the document's AI use
-log. For the engine run from the command line, `MATH_READER=free`; `MATH_RULES=0` turns the page's-letters step off.
+Reading several at once was slower, so they are read one at a time. Each run is listed in the run's
+`_ai_log.json`. For the engine run from the command line, `MATH_READER=free`; `MATH_RULES=0` turns the page's-letters step off.
 
 Saved readings: each reading is kept in `DATA_DIR/math_cache/`, named by a fingerprint (SHA-256) of the PDF's
 bytes, the pages read, and the program's settings. Another upload of the exact same PDF reuses it, so a long math
@@ -291,7 +292,7 @@ with your legal or IT office before turning it on for course materials.
 - **Sent elsewhere:** nothing, unless an AI provider is configured *and* the uploader allows it for that document.
   Then only each image and up to 600 characters of nearby text go to the configured model, and each request is logged.
 - **Access:** each document is visible only to the account that uploaded it; admins see usage counts only.
-  Each change in a document's change log records who made it.
+  The server's own history of a document (`changes.jsonl`) records who made each change.
 - **Security measures:** sign-in (university SSO or local accounts), form tokens against cross-site requests, uploads checked to be PDFs, size limit,
   unguessable document IDs, the remediated HTML preview served in a sandbox, each job run in a separate process
   with a time limit, the service runs as an unprivileged user.

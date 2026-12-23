@@ -16,7 +16,7 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 }, colorScheme: process.env.COLOR_SCHEME || 'light' });
   const page = await ctx.newPage();
   const pages = ['/account', '/', '/jobs', '/jobs?folder=COM%20110', '/jobs?folder=ART%20999', '/about', '/settings', '/nope-404'];
-  if (jobId) for (const p of ['', '/text', '/review', '/scanned', '/fields', '/formulas', '/report', '/download', '/ai-log', '/changes']) pages.push(`/jobs/${jobId}${p}`);
+  if (jobId) for (const p of ['', '/text', '/review', '/scanned', '/fields', '/formulas', '/report', '/download']) pages.push(`/jobs/${jobId}${p}`);
   const results = {};
   async function check(label) {
     await page.addScriptTag({ path: axePath });
@@ -44,8 +44,8 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
     await page.goto(base + p);
     await check(p);
   }
-  // The record files offered for download (change log, AI use log) open as attachments, so load their HTML directly
-  if (jobId) for (const f of ['changelog', 'ai-log']) {
+  // The report offered for download opens as an attachment, so load its HTML directly
+  if (jobId) for (const f of ['report']) {
     const r = await ctx.request.get(`${base}/jobs/${jobId}/files/${f}`);
     await page.setContent(await r.text());
     await check(`/jobs/${jobId}/files/${f} (downloaded file)`);

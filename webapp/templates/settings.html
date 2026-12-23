@@ -72,7 +72,7 @@
 {% endif %}
 
 <h2>Math Equations</h2>
-<p>These settings read the formulas in a document (such as X<sub>t</sub> or k/2π) as math, so screen readers say "X sub t" instead of "X t". The HTML gets MathML, and the PDF gets Formula tags with spoken text. A formula is used only when it matches the printed characters exactly; the rest stay as they are. They run only for documents whose AI switch is on, and each run is listed in the document’s AI use log.</p>
+<p>These settings read the formulas in a document (such as X<sub>t</sub> or k/2π) as math, so screen readers say "X sub t" instead of "X t". The HTML gets MathML, and the PDF gets Formula tags with spoken text. A formula is used only when it matches the printed characters exactly; the rest stay as they are. They run only for documents whose AI switch is on.</p>
 {% set use_marker = math.on and math.installed %}{% set use_free = math.free and not use_marker %}
 <div class="panel"><p>Math reading is <strong>{{ 'on' if use_marker or use_free or math.arxiv else 'off' }}</strong>{% if math.arxiv and use_marker %}, using arXiv and Marker{% elif math.arxiv and use_free %}, using arXiv and the free reader{% elif math.arxiv %}, using arXiv only{% elif use_marker %}, using Marker only{% elif use_free %}, using the free reader only{% endif %}.
 {% if math.free and not math.models %}The free models aren’t set up on this computer, so formulas are rebuilt from the page’s own letters only. Setup steps are in docs/SETUP-IT.md.{% endif %}

@@ -186,6 +186,14 @@ def test_pipeline_end_to_end(tmp_path, fake_marker):
     assert r2["math"]["counts"]["used"] == 2 and r2["content_check"]["identical"] and r2["allowed_changes_check"]["ok"]
     m2 = json.load(open(tmp_path / "out2" / "n_math.json"))
     assert next(f for f in m2["formulas"] if f["latex"] == "x_1")["check"] == ["scripts"]
+    assert all(f["rect"][0] == 1 for f in m2["formulas"])            # where each is printed, for its picture
+    # LaTeX a person typed and approved is used as typed, even when the page stores other characters
+    info["edits"] = {info["formulas"][0]["id"]: "\\frac{q}{7}"}
+    side.write_text(json.dumps(info))
+    r3 = remediate(pdf, str(tmp_path / "out3"), name="n", ai=False, math_json=str(side))
+    assert r3["math"]["counts"]["used"] == 1 and r3["content_check"]["identical"] and r3["allowed_changes_check"]["ok"]
+    html = open(r3["outputs"]["html"]).read()
+    assert "<mfrac>" in html and 'data-a11y-original="y"' in html and not any("Took back" in n for n in r3["notes"])
 
 
 def test_switch_off_means_no_math(tmp_path, monkeypatch):

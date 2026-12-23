@@ -305,8 +305,10 @@ def check(html_str, dispositions: list | None = None, corrections: list | None =
                 # a scanned page has no characters to compare with: the reading is listed for a person instead
                 counts["scan_math"] += 1
             elif is_math:
-                # an inline formula read as math: its MathML must show exactly the printed characters
-                if _math_shows_printed(el.find("math"), el["data-a11y-original"]):
+                # an inline formula read as math: its MathML must show exactly the printed characters. One whose LaTeX
+                # a person typed from the page's picture and approved is theirs: often it was asked for because the
+                # page's stored characters aren't the ones it shows
+                if "imath-reviewed" in (el.get("class") or []) or _math_shows_printed(el.find("math"), el["data-a11y-original"]):
                     counts["inline_math"] += 1
                 else:
                     violation("inline formula whose math doesn’t show the printed characters", el)
