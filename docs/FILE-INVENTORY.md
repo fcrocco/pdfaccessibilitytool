@@ -2,7 +2,7 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 23, 2026. The tool’s code is at commit 97725f0 (PR 164).
+**Last updated:** December 23, 2026. The tool’s code is at PR 165.
 
 ## Summary
 
