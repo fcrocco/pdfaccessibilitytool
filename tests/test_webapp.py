@@ -86,6 +86,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
             ["Check", "Allowed differences", "Result"], ["Problem", "Criterion", "Result"], ["Test", "Criterion", "Result"],
             ["Change", "Criterion", "Number"]]
         assert "<td>WCAG 1.3.1 Info and Relationships (A)</td>" in text
+        assert "The tool only made changes that accessibility or copyright rules allow." in text
         assert "To respect copyright, the tool checks that" in text and ">Allowed differences</th>" in text and "<details" not in text.split('id="found-and-fixed"')[0].split('id="content-check"')[1]
         results = re.findall(r"<td>([^<]*(?:<strong>[^<]*</strong>[^<]*)?)</td></tr>", text[text.index("Accessibility Test Results"):text.index('id="changes-made"')])
         assert len(results) > 15 and all(re.match(r"\s*(<strong>Failed:</strong> .|Passed|Not applicable)", r)
@@ -177,7 +178,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     assert r.headers["content-disposition"] == "attachment; filename*=UTF-8''handout%20-%20accessibility%20report.html"
     assert '<html lang="en">' in r.text and "Image 1: “Gray placeholder box”" in r.text and "your review" not in r.text
     assert client.get(f"/jobs/{job_id}/preview").headers["content-security-policy"] == "sandbox"
-    assert "The tool made only changes that accessibility" in client.get(f"/jobs/{job_id}/report").text
+    assert "The tool only made changes that accessibility" in client.get(f"/jobs/{job_id}/report").text
 
     # the tool's own accessible copy uploaded again is sent back to its document, not read a second time
     out_pdf = webapp.jobs.outputs(job)["pdf"]
@@ -399,6 +400,15 @@ def test_folder_filter_and_editing(app_env):
     r = client.post(f"/jobs/{ids[3]}/folder", data={"csrf": tok, "folder": "  BIO   201 "}, follow_redirects=False)
     assert r.status_code == 303 and webapp.db.get(ids[3])["course"] == "BIO 201"
     assert names(client.get("/jobs", params={"folder": "BIO 201"}).text) & set(ids) == {ids[2], ids[3]}
+    # the document's page has the same menu: another folder, no folder, or a new one, which needs a name
+    row = webapp.db.get(ids[3])
+    for choice, typed, expect, said in (("COM 110", "", "COM 110", "folder_saved"), ("", "", "", "folder_saved"),
+                                        (webapp.main.NEW_FOLDER, " BIO  201", "BIO 201", "folder_saved"),
+                                        (webapp.main.NEW_FOLDER, " ", "BIO 201", "folder_unnamed")):
+        r = client.post(f"/jobs/{ids[3]}/folder", data={"csrf": tok, "folder_choice": choice, "folder": typed}, follow_redirects=False)
+        assert webapp.db.get(ids[3])["course"] == expect and f"msg={said}" in r.headers["location"]
+    now = webapp.db.get(ids[3])
+    assert (now["status"], now["run_no"], now["inputs_hash"]) == (row["status"], row["run_no"], row["inputs_hash"])
     home = client.get("/").text
     assert 'id="folder_choice"' in home and '<option value="BIO 201">' in home and 'name="folder"' in home
     assert "Course" not in home
@@ -944,8 +954,8 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
                       "Text in the PDF matches the original None Passed", "Images in the HTML page and PDF match the original None Passed",
                       "Copyright notice © 2021 Example Missing", "The formula reading didn’t finish"):
             assert words in text, (path, words)
-        assert "call for" not in text
-    assert "The tool made only" not in text and "The tool made a change that" not in text      # a lost notice, not a change
+        assert "copyright rules allow" not in text and "Content Check Results" not in text
+    assert "The tool only made" not in text and "The tool made a change that" not in text      # a lost notice, not a change
     # text that differs: the count is the result, each difference is listed
     saved_result = p.read_text()
     r2 = json.loads(saved_result)
@@ -954,7 +964,7 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     p.write_text(json.dumps(r2))
     flat = lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/report").text))
     assert "PDF matches the original None Failed: 1 difference, listed below" in flat() and "Not in the original zeta (2 times), in the PDF only" in flat()
-    assert "The tool made only" not in flat()
+    assert "The tool only made" not in flat()
     # words the HTML page lost are lost in the PDF too: it is compared with the original through the HTML page
     r3 = json.loads(saved_result)
     r3["attribution_check"].update(ok=True, violations=[])
@@ -1047,3 +1057,22 @@ def test_deleting_leaves_neither_the_file_nor_its_name(app_env, how, caplog):
     assert name.encode() not in db_file.read_bytes()
     assert name not in "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("webapp"))
     assert job_id in caplog.text                       # the log still says which run it was
+
+
+def test_form_box_picture_shows_where_the_box_is(app_env):
+    """A box in an empty part of the page isn't shown as a blank picture: it reaches the nearest printed words."""
+    import pymupdf
+    from webapp.main import _with_words
+    with pymupdf.open() as d:
+        p = d.new_page()
+        p.insert_text((72, 100), "Comments for the registrar:")
+        p.insert_text((72, 700), "Page one of the form")
+        box = pymupdf.Rect(300, 300, 450, 320)
+        near = _with_words(p, box, pymupdf.Rect(40, 270, 510, 336))
+        assert "Comments for the registrar:" in p.get_text(clip=near) and box in near and "Page one" not in p.get_text(clip=near)
+        # words are close: the picture stays small, and cuts no line in half
+        close = _with_words(p, pymupdf.Rect(230, 90, 400, 104), pymupdf.Rect(0, 92, 460, 120))
+        assert close.height < 45 and "Comments for the registrar:" in p.get_text(clip=close) and close.y0 < 90
+        # a scanned form has no text to look for
+        blank = d.new_page()
+        assert _with_words(blank, box, pymupdf.Rect(40, 270, 510, 336)).height > 200

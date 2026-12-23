@@ -97,15 +97,22 @@
   <div class="button-row"><button type="submit" class="button button-plain" {% if job.status in ('queued', 'running') %}disabled{% endif %}>{{ 'Remove the cover page' if notice else 'Add the cover page' }}</button></div>
 </form>
 
-<h2>Folder</h2>
-<form method="post" action="/jobs/{{ job.id }}/folder" class="inline-form">
+<h2 id="folder-heading">Folder</h2>
+<form method="post" action="/jobs/{{ job.id }}/folder" class="stack" data-folder-form>
   {{ csrf_field(csrf) }}
-  <label for="folder">Folder for this document</label>
-  <div class="actions-inline">
-    <input type="text" id="folder" name="folder" maxlength="100" autocomplete="off" value="{{ job.course or '' }}"{% if folders %} list="folder-list"{% endif %}>
-    <button type="submit" class="button button-plain">Save folder</button>
+  <div class="field">
+    <label for="folder_choice">Folder for this document</label>
+    <select id="folder_choice" name="folder_choice" data-folder-menu>
+      <option value="">No folder</option>
+      {% for c, n in folders %}<option value="{{ c }}"{% if c | lower == (job.course or "") | trim | lower %} selected{% endif %}>{{ c }}</option>
+      {% endfor %}<option value="{{ NEW_FOLDER }}">New folder…</option>
+    </select>
   </div>
-  {% if folders %}<datalist id="folder-list">{% for c, n in folders %}<option value="{{ c }}">{% endfor %}</datalist>{% endif %}
+  <div class="field" data-new-folder>
+    <label for="folder">New folder name</label>
+    <input type="text" id="folder" name="folder" maxlength="100" autocomplete="off">
+  </div>
+  <div class="button-row"><button type="submit" class="button button-plain">Save Folder</button></div>
 </form>
 
 {% if job.status != 'running' %}
