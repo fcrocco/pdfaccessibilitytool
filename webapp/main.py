@@ -1118,7 +1118,7 @@ def _changes_made(job, result, review) -> dict:
     rules, page_of = _change_rules(), lambda x: f"Page {x['page']}: " if x.get("page") else ""
     counts = (result.get("allowed_changes_check") or {}).get("counts") or {}
     kinds = [(CHANGES.get(k, ALLOWED[k][0]), rules.get(k, ""), n) for k, n in counts.items() if k in ALLOWED and n]
-    swap = lambda a, b: f"“{a}” → “{b}”"
+    swap = lambda a, b: f"“{a}” changed to “{b}”"
     alt = []
     for i, v in enumerate((review.get("alts") or {}).values(), 1):
         if v.get("approved"):
