@@ -120,6 +120,33 @@
     sync();
   }
 
+  // Upload page: Enter never starts the upload (only the Upload button does). In "New folder name" it finishes the
+  // name: the folder is picked in the menu, the box closes, and focus goes to the menu, which says the name.
+  var uploadForm = document.querySelector('[data-upload-form]');
+  if (uploadForm) {
+    uploadForm.addEventListener('keydown', function (e) {
+      var el = e.target;
+      if (e.key !== 'Enter' || e.isComposing || el.tagName !== 'INPUT' || el.type === 'file') return;
+      e.preventDefault();
+      if (!folderMenu || !newFolder || !newFolder.contains(el)) return;
+      var name = el.value.trim().replace(/\s+/g, ' ');
+      if (!name) return;
+      var options = Array.prototype.slice.call(folderMenu.options);
+      var pick = options.filter(function (o) {
+        return o.value && o.value !== '__new__' && o.value.toLowerCase() === name.toLowerCase();
+      })[0];
+      if (!pick) {
+        pick = folderMenu.querySelector('[data-added]') || document.createElement('option');
+        pick.setAttribute('data-added', '');
+        pick.value = name; pick.textContent = name;
+        folderMenu.insertBefore(pick, options[options.length - 1]);
+      }
+      folderMenu.value = pick.value;
+      sync();
+      folderMenu.focus();
+    });
+  }
+
   // Move focus to the error summary so screen reader users hear it first.
   var summary = document.getElementById('error-summary');
   if (summary) summary.focus();

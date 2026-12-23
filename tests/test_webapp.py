@@ -394,6 +394,12 @@ def test_folder_filter_and_editing(app_env):
                                   (webapp.main.NEW_FOLDER, "", "")):
         jid = upload(client, pdf, folder_choice=choice, folder=typed).headers["location"].split("/jobs/")[1].split("?")[0]
         assert webapp.db.get(jid)["course"] == expect
+    # Enter in a box can't start the upload: the form's first submit button is a disabled one
+    form = home[home.index("data-upload-form"):]
+    assert re.search(r"<button[^>]*>", form).group(0) == '<button type="submit" disabled hidden>'
+    # after an error, a new folder picked in the menu (Enter finished its name) is still there
+    page = client.post("/upload", data={"csrf": tok, "folder_choice": "ART 400", "notice": "1"}).text
+    assert 'value="ART 400"' in page and f'<option value="{webapp.main.NEW_FOLDER}" selected>' in page
     # the old link form still filters
     assert names(client.get("/jobs", params={"course": "BIO 201"}).text) & set(ids) == {ids[2], ids[3]}
     for j in ids:

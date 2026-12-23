@@ -296,6 +296,11 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
     if folder_choice == NEW_FOLDER:
         folder_choice = ""
     chosen_folder = " ".join((folder.strip() or folder_choice).split())[:100]
+    folders = db.courses(u["id"])[0]
+    known = not folder.strip() and folder_choice in [""] + [name for name, _ in folders]
+    # the page again after an error, with the choices kept (a folder that doesn't exist yet goes back in its box)
+    form = {"folder": "" if known else chosen_folder, "folder_choice": folder_choice if known else NEW_FOLDER,
+            "ai_allowed": ai_allowed, "notice": notice}
     data = await file.read(settings.max_upload_mb * 1024 * 1024 + 1) if file and file.filename else b""
     if not data:
         errors.append(("file", "Choose a PDF file to upload."))
@@ -309,9 +314,7 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
     if errors:
         return page(request, "upload.html", status_code=400, title="Upload a PDF (Error)",
                     **ai_context(), errors=errors,
-                    folders=db.courses(u["id"])[0],
-                    form={"folder": folder, "folder_choice": folder_choice if not folder.strip() else NEW_FOLDER,
-                          "ai_allowed": ai_allowed, "notice": notice})
+                    folders=folders, form=form)
     # the tool's own accessible copy, uploaded again (for example after a checker such as Panorama or Ally flagged
     # something): reading it a second time would add a second cover page and lose what the first reading knew
     # (form boxes, picture descriptions, formulas). Its document is still here: fixes are made there and rebuilt
@@ -328,9 +331,7 @@ async def upload(request: Request, file: UploadFile = File(None), ai_allowed: st
         errors.append(("file", PRINTED_COPY))
         return page(request, "upload.html", status_code=400, title="Upload a PDF (Error)",
                     **ai_context(), errors=errors,
-                    folders=db.courses(u["id"])[0],
-                    form={"folder": folder, "folder_choice": folder_choice if not folder.strip() else NEW_FOLDER,
-                          "ai_allowed": ai_allowed, "notice": notice})
+                    folders=folders, form=form)
     job_id = uuid.uuid4().hex
     os.makedirs(jobs.job_dir(job_id))
     with open(jobs.source_path(job_id), "wb") as f:
