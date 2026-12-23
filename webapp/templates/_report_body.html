@@ -28,8 +28,7 @@
 {%- if ok and text and status.ocr_pending %}<strong>Failed:</strong> the scanned text needs your review in {{ step_names.scanned }}.
 {%- elif ok %}{{ "Not applicable" if absent else "Passed" }}
 {%- else %}<strong>Failed:</strong> {{ count }}{% if only_text %} {{ "needs" if n == 1 else "need" }} your review in {{ step_names.text if status.text_pending else step_names.formulas }}.{% else %}, listed below.{% endif %}{% endif %}{% endmacro %}
-<table class="data">
-  <caption>Content Check Results</caption>
+<table class="data" aria-labelledby="content-check">
   <thead><tr><th scope="col">Check</th><th scope="col">Allowed differences</th><th scope="col">Result</th></tr></thead>
   <tbody>
     <tr><th scope="row">Text in the HTML page matches the original</th><td>{{ allowed(cc.allowed_differences) }}</td><td>{{ result_of(text_ok, n_text, text=True, only_text=placed) }}</td></tr>
@@ -48,7 +47,7 @@
 <ul>{% if at.title %}<li>Title: “{{ at.title }}”</li>{% endif %}{% if at.author %}<li>Author: {{ at.author }}</li>{% endif %}{% for n in at.notices or [] %}<li>Notice: “{{ n }}”</li>{% endfor %}</ul>
 {% endif %}
 {% endif %}
-{% if ac and status.content_ok %}<p>The tool made only changes that accessibility or copyright rules call for.</p>{% endif %}
+{% if ac and status.content_ok %}<p>The tool only made changes that accessibility or copyright rules allow.</p>{% endif %}
 {% if (cc.unexplained and not placed) or pt.differences or images or notices or lost %}
 {# older results list each word on its own, without its page #}
 {% macro side(words, blank) %}{% if words %}{{ words[0] }} <strong>{{ words[1] }}</strong> {{ words[2] }}{% else %}{{ blank }}{% endif %}{% endmacro %}

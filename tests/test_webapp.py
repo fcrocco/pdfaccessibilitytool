@@ -86,6 +86,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
             ["Check", "Allowed differences", "Result"], ["Problem", "Criterion", "Result"], ["Test", "Criterion", "Result"],
             ["Change", "Criterion", "Number"]]
         assert "<td>WCAG 1.3.1 Info and Relationships (A)</td>" in text
+        assert "The tool only made changes that accessibility or copyright rules allow." in text
         assert "To respect copyright, the tool checks that" in text and ">Allowed differences</th>" in text and "<details" not in text.split('id="found-and-fixed"')[0].split('id="content-check"')[1]
         results = re.findall(r"<td>([^<]*(?:<strong>[^<]*</strong>[^<]*)?)</td></tr>", text[text.index("Accessibility Test Results"):text.index('id="changes-made"')])
         assert len(results) > 15 and all(re.match(r"\s*(<strong>Failed:</strong> .|Passed|Not applicable)", r)
@@ -177,7 +178,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     assert r.headers["content-disposition"] == "attachment; filename*=UTF-8''handout%20-%20accessibility%20report.html"
     assert '<html lang="en">' in r.text and "Image 1: “Gray placeholder box”" in r.text and "your review" not in r.text
     assert client.get(f"/jobs/{job_id}/preview").headers["content-security-policy"] == "sandbox"
-    assert "The tool made only changes that accessibility" in client.get(f"/jobs/{job_id}/report").text
+    assert "The tool only made changes that accessibility" in client.get(f"/jobs/{job_id}/report").text
 
     # the tool's own accessible copy uploaded again is sent back to its document, not read a second time
     out_pdf = webapp.jobs.outputs(job)["pdf"]
@@ -944,8 +945,8 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
                       "Text in the PDF matches the original None Passed", "Images in the HTML page and PDF match the original None Passed",
                       "Copyright notice © 2021 Example Missing", "The formula reading didn’t finish"):
             assert words in text, (path, words)
-        assert "call for" not in text
-    assert "The tool made only" not in text and "The tool made a change that" not in text      # a lost notice, not a change
+        assert "copyright rules allow" not in text and "Content Check Results" not in text
+    assert "The tool only made" not in text and "The tool made a change that" not in text      # a lost notice, not a change
     # text that differs: the count is the result, each difference is listed
     saved_result = p.read_text()
     r2 = json.loads(saved_result)
@@ -954,7 +955,7 @@ def test_report_says_what_did_not_pass(app_env, tmp_path):
     p.write_text(json.dumps(r2))
     flat = lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", client.get(f"/jobs/{job_id}/report").text))
     assert "PDF matches the original None Failed: 1 difference, listed below" in flat() and "Not in the original zeta (2 times), in the PDF only" in flat()
-    assert "The tool made only" not in flat()
+    assert "The tool only made" not in flat()
     # words the HTML page lost are lost in the PDF too: it is compared with the original through the HTML page
     r3 = json.loads(saved_result)
     r3["attribution_check"].update(ok=True, violations=[])
