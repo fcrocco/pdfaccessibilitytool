@@ -145,8 +145,8 @@ def test_documents_are_private(local_env):
     assert webapp.db.claim_next() == jid
     webapp.worker.run_job(jid)
     assert alice.get(f"/jobs/{jid}").status_code == 200
-    for path in ("", "/review", "/report", "/download", "/files/html", "/preview", "/changes", "/ai-log",
-                 "/files/changelog", "/files/ai-log", "/status.json", "/review/approve-all", "/fields/approve-all", "/formulas/approve-all"):
+    for path in ("", "/review", "/report", "/download", "/files/html", "/preview",
+                 "/files/report", "/formula-image/r1.0.png", "/status.json", "/text", "/scanned", "/fields", "/formulas"):
         r = bob.get(f"/jobs/{jid}{path}")
         assert r.status_code == 403, path
         assert "SECRET 101" not in r.text and "alice.pdf" not in r.text, path
@@ -154,18 +154,17 @@ def test_documents_are_private(local_env):
     assert "belongs to another account" in r.text and "download the HTML file" in r.text
     t = tok(bob)
     for path in ("/delete", "/retry", "/folder", "/notice", "/review",
-                 "/review/approve-all", "/fields/approve-all", "/formulas/approve-all"):
+                 "/text", "/scanned", "/fields", "/formulas"):
         assert bob.post(f"/jobs/{jid}{path}", data={"csrf": t}).status_code == 403, path
     assert webapp.db.get(jid)  # still there
     assert jid not in bob.get("/jobs").text and "SECRET 101" not in bob.get("/jobs").text
     assert "SECRET 101" not in bob.get("/").text
     assert jid in alice.get("/jobs").text
-    # the change log names the person
+    # the server's own history names the person
     t = tok(alice)
     key = re.search(r'name="key_0" value="([^"]+)"', alice.get(f"/jobs/{jid}/review").text).group(1)
     alice.post(f"/jobs/{jid}/review", data={"csrf": t, "key_0": key, "alt_0": "A gray box"})
-    log = alice.get(f"/jobs/{jid}/changes").text
-    assert "Review by Alice" in log and "by Alice" in log
+    assert [e["by"] for e in webapp.jobs.read_changes(jid) if e["event"] == "review"] == ["Alice"]
     u = webapp.users.by_name("alice")
     assert u["uploads_total"] == 1 and u["runs_total"] == 1
     # only admins see, open, or change the AI settings

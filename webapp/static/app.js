@@ -2,6 +2,12 @@
 (function () {
   document.documentElement.classList.add('js');
 
+  // Pages that show what is done ask for a new copy when the browser brings back a stored one (its Back
+  // button), so a finished step never looks unfinished.
+  if (document.querySelector('[data-fresh]')) {
+    window.addEventListener('pageshow', function (e) { if (e.persisted) window.location.reload(); });
+  }
+
   // Live status on a document page: check every few seconds, announce changes, reload when done.
   var el = document.querySelector('[data-poll]');
   if (el) {
@@ -120,9 +126,95 @@
     sync();
   }
 
+  // Upload page: Enter never starts the upload (only the Upload button does). In "New folder name" it finishes the
+  // name: the folder is picked in the menu, the box closes, and focus goes to the menu, which says the name.
+  var uploadForm = document.querySelector('[data-upload-form]');
+  if (uploadForm) {
+    uploadForm.addEventListener('keydown', function (e) {
+      var el = e.target;
+      if (e.key !== 'Enter' || e.isComposing || el.tagName !== 'INPUT' || el.type === 'file') return;
+      e.preventDefault();
+      if (!folderMenu || !newFolder || !newFolder.contains(el)) return;
+      var name = el.value.trim().replace(/\s+/g, ' ');
+      if (!name) return;
+      var options = Array.prototype.slice.call(folderMenu.options);
+      var pick = options.filter(function (o) {
+        return o.value && o.value !== '__new__' && o.value.toLowerCase() === name.toLowerCase();
+      })[0];
+      if (!pick) {
+        pick = folderMenu.querySelector('[data-added]') || document.createElement('option');
+        pick.setAttribute('data-added', '');
+        pick.value = name; pick.textContent = name;
+        folderMenu.insertBefore(pick, options[options.length - 1]);
+      }
+      folderMenu.value = pick.value;
+      sync();
+      folderMenu.focus();
+    });
+  }
+
+  // Review steps: Enter in a box does nothing, so the page doesn't jump while someone types. Only the buttons send it.
+  // Without JavaScript, Enter saves what was typed and stays on the step (the hidden "keep" button).
+  Array.prototype.forEach.call(document.querySelectorAll('button[name="action"][value="keep"]'), function (keep) {
+    keep.form.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT') e.preventDefault();
+    });
+  });
+
   // Move focus to the error summary so screen reader users hear it first.
   var summary = document.getElementById('error-summary');
   if (summary) summary.focus();
+
+  // Review steps: Save Review stays gray until everything on the step is approved, and Approve and Approve All until
+  // there is an answer to approve (alt text, a box's name, or a formula's LaTeX). Like the delete button, a gray
+  // button stays focusable and says why when it's pressed. Without JavaScript, the server saves the page and says so.
+  function gray(btn, why) {
+    if (why) { btn.setAttribute('data-wait', why); btn.setAttribute('aria-disabled', 'true'); return; }
+    btn.removeAttribute('data-wait'); btn.removeAttribute('aria-disabled');
+    var note = btn.parentElement.querySelector('.wait-note');
+    if (note && note.textContent) note.textContent = '';
+  }
+  document.querySelectorAll('button[data-wait]').forEach(function (btn) { gray(btn, btn.getAttribute('data-wait')); });
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('button[data-wait]');
+    if (!btn) return;
+    e.preventDefault();
+    btn.parentElement.querySelector('.wait-note').textContent = btn.getAttribute('data-wait');
+  });
+  var answers = Array.prototype.slice.call(document.querySelectorAll('[data-answer]'));
+  if (answers.length) {
+    var all = document.querySelector('button[data-elsewhere]');
+    var answered = function (item) {
+      return Array.prototype.some.call(item.querySelectorAll('[data-answer-box]'), function (box) {
+        return box.type === 'checkbox' ? box.checked : box.value.trim();
+      });
+    };
+    var syncAnswer = function (item) {
+      var ok = answered(item), btn = item.querySelector('button[data-need]');
+      if (btn) gray(btn, ok ? '' : btn.getAttribute('data-need'));
+      item.toggleAttribute('data-unanswered', !ok);
+    };
+    var syncAll = function () {
+      if (all) gray(all, +all.getAttribute('data-elsewhere') || document.querySelector('[data-unanswered]') ? all.getAttribute('data-need') : '');
+    };
+    answers.forEach(syncAnswer); syncAll();
+    ['input', 'change'].forEach(function (kind) {
+      document.addEventListener(kind, function (e) {
+        var item = e.target.hasAttribute('data-answer-box') && e.target.closest('[data-answer]');
+        if (item) { syncAnswer(item); syncAll(); }
+      });
+    });
+    // "Use This Reading" fills in the box here; without JavaScript the server does
+    document.addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-fill]');
+      if (!btn) return;
+      e.preventDefault();
+      var box = document.getElementById(btn.getAttribute('data-fill'));
+      box.value = btn.getAttribute('data-text');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      box.focus();
+    });
+  }
 
   // Delete a document: the button looks unavailable (gray) until "Yes, delete this document" is ticked, then turns
   // blue. It stays focusable (aria-disabled, not disabled) so screen reader users can find it and hear why.

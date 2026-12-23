@@ -9,7 +9,7 @@
   <dt>Role</dt><dd>{{ 'Administrator' if account.is_admin else 'Member' }}</dd>
   <dt>Your documents</dt><dd>{{ docs }} ({{ waiting }} waiting or being processed)</dd>
 </dl>
-<p>Only you can open your documents. Each one, with its change log, is deleted {{ settings.retention_days }} days after you upload it.</p>
+<p>Only you can open your documents. Each one is deleted {{ settings.retention_days }} days after you upload it.</p>
 {% if settings.auth_mode == 'local' %}<p><a href="/account/password">Change your password</a></p>
 {% elif settings.auth_mode == 'sso' %}<p>You sign in with your university account, so your password is managed by the university.</p>{% endif %}
 

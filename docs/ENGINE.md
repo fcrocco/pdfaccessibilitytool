@@ -57,7 +57,9 @@ PDFs store them before or after the letter, √ ignored because it's drawn) must
 with no character added or missing, raised and lowered characters in the same places, and no plain word cut. Only
 then the text is replaced by a placeholder; the renderer writes MathML with the original text in
 `data-a11y-original` (HTML), or the original styled text inside a span that `render._tag_inline_formulas` tags as
-`<Formula>` with `/Alt` (PDF). Unmatched formulas stay as styled text and are listed on the Review Formulas page.
+`<Formula>` with `/Alt` (PDF). Unmatched formulas stay as styled text and are listed on the Review Formulas page,
+where a person types their LaTeX from a picture (`rect` in `<name>_math.json` is where each one is printed) or leaves them
+as text. LaTeX a person approved is used as typed, in the place of the tool's reading.
 
 **The layout check** (`pdfa11y/math_layout.py`, with every reading). The character check can't see where a
 character sits: a display equation's layout, a fraction, an accent, a script inside a script. So a formula that
@@ -145,7 +147,7 @@ headings are included. Pages come from one alignment of the LaTeX prose words wi
 (`difflib`, a few seconds), so a repeated phrase can't move everything after it. The journal may have changed
 formulas after the arXiv version: those simply don't match the page, and Marker's reading is used there. A second
 reading never matches across a formula already placed. Only the arXiv number or the title is sent to arXiv; each
-lookup is in the AI use log. The arXiv reading is saved with Marker's in `math_cache`. Calabi-Yau (132 pages):
+lookup is in `<name>_ai_log.json`. The arXiv reading is saved with Marker's in `math_cache`. Calabi-Yau (132 pages):
 arXiv alone places 4,504 inline formulas and 578 of 902 numbered equations; with Marker for the gaps, 4,876
 inline and 862 of 898 numbered equations (Marker alone: 4,641 and 837), every check passing, in 150 s with a saved
 Marker reading (the arXiv step takes about 6 s, alongside the rest).
@@ -297,7 +299,8 @@ WCAG 2.1 AA success criterion (or LMS-checker rule) that requires it. After the 
 addition and replacement in the copy is checked against that list, with the text each kind allows: a contents
 list may only name the document's own headings, a derived table caption must quote the document, a replaced
 link text must have been a raw web address, labels are a fixed set ("Margin note:", "Handwritten note:",
-"(highlighted)"), and text left out or corrected must carry an allowed reason (OCR corrections only for scans).
+"(highlighted)"), and text left out or corrected must carry an allowed reason (OCR corrections only for scans), and inline math must show the printed characters unless a person approved its LaTeX
+(`imath-reviewed`).
 Anything else fails (`allowed_changes_check` in the result JSON), so marking
 text can never slip a change past the content check. In the web app such a failure keeps the files
 locked. An ordinary content-check difference doesn't.
@@ -325,7 +328,7 @@ go into the HTML (`<meta>`) and the PDF's metadata unchanged; a meaningful sourc
 appears in its text; and a copyright, licence or permission notice that repeats in the page margin
 (`verify.attribution_notices`) is content, not a running footer: one copy stays in the text (added back word for
 word at the end if extraction left it out). Before the checks run, `allowed_changes.restore_attribution` puts back,
-word for word, a notice, title, or author the page lost. Any failure left shows as “Not passed” on the report (`attribution_check`). A lost
+word for word, a notice, title, or author the page lost. Any failure left shows as “Failed” on the report (`attribution_check`). A lost
 copyright notice also locks the files, as does a change outside the allowed list. A lost title or author in the
 file’s properties doesn’t lock them (the owner’s decision, December 22, 2026).
 

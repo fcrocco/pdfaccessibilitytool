@@ -2,7 +2,7 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 19, 2026. The tool's code is at commit 314b275 (PR 133).
+**Last updated:** December 22, 2026. The tool's code is at commit 92fe7b4 (PR 163).
 
 ## Summary
 
@@ -15,8 +15,9 @@
 
 ## Changes Log
 
-- **2026-12-22 (PR 163, not on the Mac yet):**
+- **2026-12-22 (PR 163, live since 4:37 PM CT):**
   - `data/contact.json` is made when the contact email is first saved on the Admin page. The Error Log is a new table inside `data/jobs.sqlite3`. No packages added.
+  - Safety copy of the database from before the update: `data/jobs.sqlite3.bak-pre-pr163-2026-12-22`.
 - **2026-12-19 (evening):**
   - `math-reader/free-reader-training` is now 3.3 GB after a second training trial: a trial model (611 MB), its add-on (93 MB), and scoring files (277 MB), all test only. The tool doesn't use them.
 - **2026-12-19 (afternoon):**
@@ -89,7 +90,7 @@ The files that are kept only on this Mac (not in the code repository) are listed
 
 | Location | Size | What It Is | Needed? |
 |---|---|---|---|
-| data/jobs | 286 MB | 23 documents: each original PDF, its latest fixed versions (earlier runs keep only their AI use record), review notes, and change history. The stored web copy names each picture of the review folder instead of holding a second copy; downloads put the pictures back in | Required (your work) |
+| data/jobs | 286 MB | 23 documents: each original PDF, its latest fixed versions (earlier runs keep only their record of AI requests), review notes, and change history. The stored web copy names each picture of the review folder instead of holding a second copy; downloads put the pictures back in | Required (your work) |
 | data/jobs.sqlite3 | 48 KB | The list of documents, the user accounts, who is signed in, and the Error Log | Required |
 | data/ai_settings.json | 4 KB | Which AI model writes alt text (gemma4:26b in Ollama) | Required |
 | data/contact.json | 4 KB | The address the Email the Administrator links write to, set on the Admin page (made the first time it is saved) | Optional |
@@ -98,7 +99,7 @@ The files that are kept only on this Mac (not in the code repository) are listed
 | data/alt_cache | none yet | Saved AI alt-text drafts by PDF, so the same PDF uploaded again doesn't ask the AI again. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
 | data/scan_cache | none yet | Saved results of a scan's slow steps (text recognition, layout and table reading), one folder per PDF, so the same scan uploaded again or rebuilt after review isn't read twice. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
 | data/remembered_fixes.json | none yet | Reviewers' corrections (alt text for a picture, a formula's LaTeX), offered as suggestions when the same item turns up in a later upload. Keeps no names. Not tied to one document | Created automatically |
-| data/jobs.sqlite3.bak-pre-pr11 and .bak-pre-signin | 56 KB | Safety copies of the database from before past updates | Optional (safe to delete) |
+| data/jobs.sqlite3.bak-pre-pr11, .bak-pre-signin, and .bak-pre-pr163-2026-12-22 | 56 KB | Safety copies of the database from before past updates | Optional (safe to delete) |
 | data/ai_settings.json.bak-pre-26b | 4 KB | Safety copy of the AI settings from before the switch to gemma4:26b | Optional (safe to delete) |
 | data/run-server.sh.bak-pre-signin, .bak-pre-math, .bak-pre-move, .bak-pre-models, .bak-pre-parallel16, and .bak-pre-free-reader, .bak-pre-trained-granite, .bak-pre-ml-granite, plus data/math_settings.json.bak-pre-free-reader | 32 KB | Safety copies from before past changes. The newest is .bak-pre-ml-granite (December 19): copy it back and restart to return to the v4 model. The .bak-pre-free-reader pair (December 18) returns to Marker | Optional (safe to delete) |
 

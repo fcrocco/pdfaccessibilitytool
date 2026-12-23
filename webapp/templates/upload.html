@@ -12,8 +12,11 @@
 </div>
 <p>Upload a PDF. The tool finds its accessibility problems, fixes them, and checks its own work. You then review the alt text (and, for scans, the text read from the page) before downloading an accessible HTML page and a tagged PDF.</p>
 {% set form = form or {} %}
-<form action="/upload" method="post" enctype="multipart/form-data" class="stack" novalidate>
+<form action="/upload" method="post" enctype="multipart/form-data" class="stack" novalidate data-upload-form>
   {{ csrf_field(csrf) }}
+  {# Enter in a box must not start the upload before the AI and cover page choices are made. Browsers use a form's
+     first submit button for Enter, and do nothing when it's disabled. Only the Upload button uploads. #}
+  <button type="submit" disabled hidden></button>
   {% set ferr = (errors | selectattr(0, 'equalto', 'file') | list) %}
   <div class="field {% if ferr %}has-error{% endif %}">
     <label for="file">PDF file</label>

@@ -77,6 +77,7 @@ def test_content_check_differences_inform_and_do_not_lock(app_env):
     tok = csrf(client)
     key = re.search(r'name="key_0" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
     client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "alt_0": "Gray box", "action": "approve:0"})
+    client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "alt_0": "Gray box", "action": "save"})
     webapp.worker.run_job(webapp.db.claim_next())
     client.get(f"/jobs/{job_id}/report")
     job = webapp.db.get(job_id)
@@ -97,7 +98,7 @@ def test_content_check_differences_inform_and_do_not_lock(app_env):
         flat = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page))
         assert "Differences Between the Original and the Accessible Version Where Original Accessible version" in flat
         assert "Page 4 the weekly schedule of readings the weekly schedules of readings Page 5 a lost word Missing" in flat
-        assert "<form" not in page.split('id="content-check"')[1] and "Not passed: 2 differences, listed below" in flat
+        assert "<form" not in page.split('id="content-check"')[1] and "Failed: 2 differences, listed below." in flat
     assert client.post(f"/jobs/{job_id}/report/confirm", data={"csrf": tok}).status_code == 404
     # a result from before pages were recorded still lists its words
     _edit_result(webapp, job_id, lambda r: r["content_check"].pop("differences"))
@@ -115,20 +116,20 @@ def test_review_lists_automatic_ocr_corrections_and_undo(app_env):
                             {"category": "OCR correction (look-alike characters)", "before": "rnan", "after": "man"},
                             {"category": "OCR cleanup (specks, look-alike characters)", "before": ".", "after": ""}]
     _edit_result(webapp, job_id, as_scan)
-    page = client.get(f"/jobs/{job_id}/review").text
+    page = client.get(f"/jobs/{job_id}/scanned").text
     assert "Corrections the Tool Made on Its Own" in page and "Automatic corrections (1)" in page
     assert re.search(r'<th scope="row" id="ab_0">rnan</th>\s*<td>No picture</td>\s*<td id="aa_0">man</td>\s*<td>2</td>', page)
 
     tok = csrf(client)
-    key = re.search(r'name="key_0" value="([^"]+)"', page).group(1)
-    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False, data={
-        "csrf": tok, "key_0": key, "alt_0": "Gray box", "auto_count": "1", "action": "approve:0",
-        "auto_before_0": "rnan", "auto_after_0": "man", "auto_undo_0": "1"})
-    assert r.headers["location"].endswith("/review#image-0") and webapp.db.get(job_id)["status"] == "review"
-    # undoing a correction rebuilds, once the last item on the page is approved
-    r = client.post(f"/jobs/{job_id}/review", follow_redirects=False, data={
-        "csrf": tok, "key_0": key, "alt_0": "Gray box", "auto_count": "1", "action": "approve:ocr",
-        "auto_before_0": "rnan", "auto_after_0": "man", "auto_undo_0": "1"})
+    post = lambda action: client.post(f"/jobs/{job_id}/scanned", follow_redirects=False, data={
+        "csrf": tok, "auto_count": "1", "action": action, "auto_before_0": "rnan", "auto_after_0": "man", "auto_undo_0": "1"})
+    assert post("approve_all").headers["location"].endswith("/scanned?done=approved_all")
+    assert post("save").headers["location"].endswith("msg=step_saved") and webapp.db.get(job_id)["status"] == "review"
+    # undoing a correction rebuilds, once the last step is saved
+    key = next(iter(webapp.jobs.load_review(job_id)["alts"]))
+    for action in ("approve_all", "save"):
+        r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
+                        data={"csrf": tok, "key_0": key, "alt_0": "Gray box", "action": action})
     assert r.headers["location"].endswith("msg=rebuilding")
     review = webapp.jobs.load_review(job_id)
     assert review["keep_as_read"] == {"rnan": "man"}
@@ -206,7 +207,7 @@ def test_change_outside_the_list_keeps_the_files_locked(app_env):
     _edit_result(webapp, job_id, bad)
     job = webapp.db.get(job_id)
     st = webapp.jobs.review_status(job, webapp.jobs.load_result(job), webapp.jobs.load_review(job_id))
-    assert not st["content_ok"] and not st["allowed_ok"] and not st["review_done"]
+    assert not st["content_ok"] and not st["allowed_ok"] and not st["complete"]
     page = client.get(f"/jobs/{job_id}/report").text
     assert "The tool changed something in the document that it isn’t allowed to change." in page
     assert "Added p that is not on the list" in page
@@ -235,7 +236,7 @@ def test_lost_title_or_author_informs_and_a_lost_notice_locks(app_env):
          "the source’s title is neither the copy’s title nor in its text")
     page = client.get(f"/jobs/{job_id}/report").text
     assert status()["allowed_ok"] and not status()["content_ok"] and "This Document Is Locked" not in page
-    assert "2 differences, listed below" in page and "Details for the Administrator" not in page
+    assert "2 differences, listed below." in page and "Details for the Administrator" not in page
     assert "<td>File properties</td><td>Author: x</td><td>Missing or changed</td>" in page
     lose("copyright or permission notice missing from the HTML")
     page = client.get(f"/jobs/{job_id}/report").text
@@ -260,25 +261,23 @@ def test_text_the_tool_is_unsure_of_is_settled_in_the_review(app_env):
         r["content_check"].update(identical=False, unexplained_count=2, review_items=items, differences=[
             {"page": 1, "original": items[0]["original"], "accessible": None}], unexplained=[{"token": "every"}])
     _edit_result(webapp, job_id, edit)
-    token = re.search(r'name="csrf" value="([^"]+)"', client.get(f"/jobs/{job_id}/review").text).group(1)
-    page = client.get(f"/jobs/{job_id}/review").text
-    assert "Check the Text (2)" in page and "Approve All Text" in page and "Review Text" in page
+    token = re.search(r'name="csrf" value="([^"]+)"', client.get(f"/jobs/{job_id}/text").text).group(1)
+    page = client.get(f"/jobs/{job_id}/text").text
+    assert "0 of 2 places approved" in page and "Approve All<" in page and "<h1>Review Text: " in page
     report = client.get(f"/jobs/{job_id}/report").text
-    assert "2 differences." in report and "/review#text-heading" in report
+    assert "2 differences need your review in Review Text." in report
     assert "Differences Between the Original" not in report
-    assert status()["text_pending"] == 2 and not status()["review_done"]
-    alts = {k: v for i, key in enumerate(webapp.jobs.load_review(job_id)["alts"])
-            for k, v in ((f"key_{i}", key), (f"alt_{i}", "A gray box"))}
-    form = {"csrf": token, "text_t1": items[0]["text"], **alts}
+    assert status()["text_pending"] == 2 and status()["review_left"]
+    form = {"csrf": token, "text_t1": items[0]["text"]}
     built = lambda: webapp.jobs.inputs_hash({**webapp.jobs.load_review(job_id), "alts": {}})
     before = built()
-    client.post(f"/jobs/{job_id}/review", data={**form, "action": "approve:t2"})
+    client.post(f"/jobs/{job_id}/text", data={**form, "action": "approve:t2"})
     assert status()["text_pending"] == 1
-    client.post(f"/jobs/{job_id}/review", data={**form, "action": "approve_text"})
+    client.post(f"/jobs/{job_id}/text", data={**form, "action": "approve_all"})
     assert status()["text_pending"] == 0 and status()["text_ok"] and built() != before     # a change to build in
-    client.post(f"/jobs/{job_id}/review", data={**form, "action": "undo:t1"})
+    client.post(f"/jobs/{job_id}/text", data={**form, "action": "undo:t1"})
     assert status()["text_pending"] == 1 and built() == before
-    client.post(f"/jobs/{job_id}/review", data={**form, "text_t1": old, "action": "approve:t1"})
+    client.post(f"/jobs/{job_id}/text", data={**form, "text_t1": old, "action": "approve:t1"})
     assert status()["text_ok"] and built() == before                         # approved as it stands: nothing to build
     log = webapp.jobs.load_review(job_id)["text_review"]
     assert log["t1"]["approved"] and not log["t1"]["changes"]
@@ -440,7 +439,7 @@ def test_cover_page_toggle_and_change_log(app_env):
     html = open(webapp.jobs.outputs(job)["html"]).read()
     assert "About this accessible copy" in html and "share, post, or sell it without permission" in html and "student" not in html
     page = client.get(f"/jobs/{job_id}").text
-    assert "Remove the cover page" in page and "Deleted automatically" in page and "Change log" in page
+    assert "Remove the cover page" in page and "Deleted automatically" in page and "Change log" not in page
 
     tok = csrf(client)
     r = client.post(f"/jobs/{job_id}/notice", data={"csrf": tok, "notice": ""}, follow_redirects=False)
@@ -457,8 +456,7 @@ def test_cover_page_toggle_and_change_log(app_env):
     assert any("alt text changed" in c for e in events if e["event"] == "review" for c in e["changes"])
     run = next(e for e in events if e["event"] == "run")
     assert run["text_unchanged"] and run["only_allowed_changes"] and run["attribution_kept"]
-    log = client.get(f"/jobs/{job_id}/changes").text
-    assert "Processing Run 1" in log and "Image 1: alt text changed" in log and "Deleted on " in log
+    assert "Image 1: “Gray box”" in client.get(f"/jobs/{job_id}/report").text.split('id="changes-made"')[1]
     # the log is deleted with the document
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
     assert not os.path.exists(webapp.jobs.job_dir(job_id))

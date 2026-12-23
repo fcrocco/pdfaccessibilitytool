@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field, approve_row, review_bar, review_notice, keep_button %}
+{% block content %}
+<h1>{{ step_name }}: {{ job.original_name }}</h1>
+<p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
+{% if busy %}
+<div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back to review.</p></div>
+{% else %}
+{{ review_notice(notice, left) }}
+<p>{% if result.page_readers %}{{ result.page_readers.scanned_words | capitalize_first }} {{ 'is a scan' if result.page_readers.scanned | length == 1 else 'are scans' }}{% else %}This is a scan{% endif %}, so some words may be misread. If the tool read a word wrong, type what the picture shows. If it’s right, leave the box empty. Don’t fix the author’s spelling.</p>
+
+<form method="post" action="/jobs/{{ job.id }}/{{ step }}" class="stack" novalidate>
+  {{ csrf_field(csrf) }}
+  {{ keep_button() }}
+  {# the scan itself, cut out around the word (documents from before this was added have none until their next rebuild) #}
+  {% macro printed(key, word) %}{% if pictures.get(key) %}<img class="printed-word" loading="lazy" src="/jobs/{{ job.id }}/images/{{ pictures[key] }}" alt="Scan of the words “{{ word }}”">{% else %}No picture{% endif %}{% endmacro %}
+  {% set fixes = review.fixes or {} %}
+  {% if suspects %}
+  <table class="data">
+    <caption>Possible misreads ({{ suspects|length }})</caption>
+    <thead><tr><th scope="col">Tool read</th><th scope="col">Printed in the scan</th><th scope="col">Correction, if needed</th></tr></thead>
+    <tbody>
+    {% for s in suspects %}
+      <tr>
+        <th scope="row" id="sw_{{ loop.index0 }}">{{ s.word }}</th>
+        <td>{% if pictures.get("word:" ~ s.word) %}{{ printed("word:" ~ s.word, s.context | trim) }}{% else %}…{{ s.context }}…{% endif %}</td>
+        <td><input type="hidden" name="suspect_word_{{ loop.index0 }}" value="{{ s.word }}">
+            <input type="text" name="suspect_fix_{{ loop.index0 }}" aria-labelledby="fixlbl sw_{{ loop.index0 }}" value="{{ fixes.get(s.word, '') }}"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <span id="fixlbl" hidden>Correction for</span>
+  {% else %}
+  <p>No suspect words were found.</p>
+  {% endif %}
+  <input type="hidden" name="suspect_count" value="{{ suspects|length }}">
+
+  {% set tsus = result.table_suspects or [] %}
+  {% if tsus %}
+  {% set tfixes = review.table_fixes or {} %}
+  <h2 id="table-numbers-heading">Check Numbers in Scanned Tables</h2>
+  <p>These numbers may be misread. If one is wrong, type the number the picture shows. If it’s right, leave the box empty.</p>
+  <table class="data">
+    <caption>Numbers to Check ({{ tsus|length }})</caption>
+    <thead><tr><th scope="col">Tool read</th><th scope="col">Printed in the scan</th><th scope="col">Where</th><th scope="col">Correction, if needed</th></tr></thead>
+    <tbody>
+    {% for t in tsus %}
+      <tr>
+        <th scope="row" id="tn_{{ loop.index0 }}">{{ t.read_as }}{% if t.changed_to %} (changed to {{ t.changed_to }}){% endif %}</th>
+        <td>{{ printed("table:" ~ t.key, t.read_as) }}</td>
+        <td>{{ t.table }}, page {{ t.page }}: row “{{ t.row or '(no label)' }}”, column “{{ t.column }}”</td>
+        <td><input type="hidden" name="table_key_{{ loop.index0 }}" value="{{ t.key }}">
+            <input type="text" name="table_fix_{{ loop.index0 }}" aria-labelledby="tnlbl tn_{{ loop.index0 }}" value="{{ tfixes.get(t.key, '') }}"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <span id="tnlbl" hidden>Correction for</span>
+  {% endif %}
+  <input type="hidden" name="table_count" value="{{ tsus|length }}">
+
+  <h2 id="auto-heading">Corrections the Tool Made on Its Own</h2>
+  {% if auto_fixes %}
+  <p>The tool replaced these misreads with real words. If the picture shows the first spelling, tick <strong>Undo</strong>.</p>
+  <table class="data">
+    <caption>Automatic corrections ({{ auto_fixes|length }})</caption>
+    <thead><tr><th scope="col">Tool read</th><th scope="col">Printed in the scan</th><th scope="col">Changed to</th><th scope="col">Times</th><th scope="col">Undo</th></tr></thead>
+    <tbody>
+    {% for a in auto_fixes %}
+      <tr>
+        <th scope="row" id="ab_{{ loop.index0 }}">{{ a.before }}</th>
+        <td>{{ printed("fix:" ~ a.before, a.before) }}</td>
+        <td id="aa_{{ loop.index0 }}">{{ a.after }}</td>
+        <td>{{ a.count if not a.undone else 'Undone' }}</td>
+        <td><input type="hidden" name="auto_before_{{ loop.index0 }}" value="{{ a.before }}">
+            <input type="hidden" name="auto_after_{{ loop.index0 }}" value="{{ a.after }}">
+            <input type="checkbox" id="auto_undo_{{ loop.index0 }}" name="auto_undo_{{ loop.index0 }}" value="1" aria-labelledby="undolbl ab_{{ loop.index0 }}" {% if a.undone %}checked{% endif %}></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <span id="undolbl" hidden>Undo, keep as first read:</span>
+  {% else %}
+  <p>None.</p>
+  {% endif %}
+  <input type="hidden" name="auto_count" value="{{ auto_fixes|length }}">
+
+  {% set suspect_words = suspects | map(attribute='word') | list %}
+  {% set others = [] %}
+  {% for k, v in fixes.items() %}{% if k not in suspect_words %}{% set _ = others.append((k, v)) %}{% endif %}{% endfor %}
+  <fieldset class="field">
+    <legend>Other corrections</legend>
+    <p class="hint">For misreads not listed above. Each correction replaces every match.</p>
+    {% set rows = others + [('', ''), ('', ''), ('', '')] %}
+    {% for a, b in rows %}
+    {% set rerr = (errors | selectattr(0, 'equalto', 'extra_to_' ~ loop.index0) | list) %}
+    <div class="pair">
+      <div><label for="extra_from_{{ loop.index0 }}">Correction {{ loop.index }}: tool read</label>
+        <input type="text" id="extra_from_{{ loop.index0 }}" name="extra_from_{{ loop.index0 }}" value="{{ a }}"></div>
+      <div><label for="extra_to_{{ loop.index0 }}">Printed text</label>
+        {% if rerr %}<p class="field-error" id="extra_to_{{ loop.index0 }}-error">{{ rerr[0][1] }}</p>{% endif %}
+        <input type="text" id="extra_to_{{ loop.index0 }}" name="extra_to_{{ loop.index0 }}" value="{{ b }}" {% if rerr %}aria-invalid="true" aria-describedby="extra_to_{{ loop.index0 }}-error"{% endif %}></div>
+    </div>
+    {% endfor %}
+    <input type="hidden" name="extra_count" value="{{ rows|length }}">
+  </fieldset>
+  {{ review_bar(left, what) }}
+</form>
+{% endif %}
+{% endblock %}

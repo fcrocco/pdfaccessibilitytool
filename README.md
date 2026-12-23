@@ -24,7 +24,7 @@ no sign-in.
 
 **AI is optional and off by default.** Only the alt-text step can use AI. An administrator chooses the provider
 (none, any online AI service through its API, or a self-hosted model), and each upload has its own switch, so library-licensed readings
-can stay entirely on the server. Every request sent to a model is listed on the document's "AI use" page.
+can stay entirely on the server. The accessibility report says when AI was used, and the server logs every request.
 
 ## Quick start (on a laptop, for a try-out)
 

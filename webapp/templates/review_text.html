@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field, approve_row, review_bar, review_notice, keep_button %}
+{% block content %}
+<h1>{{ step_name }}: {{ job.original_name }}</h1>
+<p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
+{% if busy %}
+<div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back to review.</p></div>
+{% else %}
+{{ review_notice(notice, left) }}
+<p>The tool isn’t sure that these places match the original. Compare each one with its picture, change it if needed, and choose <strong>Approve</strong>.</p>
+<p class="summary-line">{{ status.text_total - status.text_pending }} of {{ status.text_total }} place{{ '' if status.text_total == 1 else 's' }} approved.</p>
+
+<form method="post" action="/jobs/{{ job.id }}/{{ step }}" class="stack" novalidate>
+  {{ csrf_field(csrf) }}
+  {{ keep_button() }}
+  {% for t in texts %}
+  {% set terr = (errors | selectattr(0, 'equalto', 'text_' ~ t.id) | list) %}
+  {% set pic = pictures.get("text:" ~ t.id) %}
+  <fieldset id="text-{{ t.id }}" class="review-item {% if t.approved %}is-approved{% endif %} {% if terr %}has-error{% endif %}">
+    <legend>{{ 'Formulas on page ' if t.formula else 'Page ' }}{{ t.page }}</legend>
+    <div class="review-grid">
+      <div class="review-image">
+        <p class="context-label">Original</p>
+        {% if pic %}<img src="/jobs/{{ job.id }}/images/{{ pic }}" alt="{% if t.formula %}The formulas on page {{ t.page }} of the original{% else %}The original, which says: {{ (t.original | join(' ')) | trim }}{% endif %}" loading="lazy">
+        {% elif t.original[1] %}<p>{{ t.original[0] }} <strong>{{ t.original[1] }}</strong> {{ t.original[2] }}</p>{% else %}<p>No picture available.</p>{% endif %}
+      </div>
+      <div class="review-fields">
+        {% if t.formula %}<p>Some symbols in these formulas may be out of order in the accessible version.</p>
+        {% elif t.how == 'look' %}<p>“{{ t.original[1] }}” may be missing or out of place in the accessible version.</p>
+        {% else %}
+        {% if terr %}<p class="field-error" id="text_{{ t.id }}-error"><span class="visually-hidden">Error:</span> {{ terr[0][1] }}</p>{% endif %}
+        <label for="text_{{ t.id }}">Accessible version<span class="visually-hidden">, page {{ t.page }}</span></label>
+        {% if t.how == 'add' %}<p class="hint" id="text_{{ t.id }}-hint">This text was missing, so the tool will add it. Empty the box to leave it out.</p>{% endif %}
+        <textarea id="text_{{ t.id }}" name="text_{{ t.id }}" rows="{{ [2, (t.text | length) // 55 + 1] | max }}"{% if terr %} aria-invalid="true" aria-describedby="text_{{ t.id }}-error"{% elif t.how == 'add' %} aria-describedby="text_{{ t.id }}-hint"{% endif %}>{{ t.text }}</textarea>
+        {% endif %}
+        <div class="approve-row">{{ approve_row(t.id, t.approved, ('formulas on page ' if t.formula else 'text on page ') ~ t.page) }}</div>
+      </div>
+    </div>
+  </fieldset>
+  {% endfor %}
+  {{ review_bar(left, what) }}
+</form>
+{% endif %}
+{% endblock %}

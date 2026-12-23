@@ -762,7 +762,8 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
           layout=None, layout_ok=(), near: dict | None = None) -> dict:
     """Put proven formulas into the document's paragraphs, list items, and headings.
     pages_md: {page: markdown} from the program (page 0 = unknown page, matched across the whole document).
-    edits: {formula id: LaTeX} typed by a reviewer (checked the same way).
+    edits: {formula id: LaTeX} typed and approved by a reviewer: used as typed, in the place where the tool's own
+    reading stood, even when its characters aren't the ones the page's text holds (that is often why it was asked).
     keep_text: formula ids a reviewer chose to leave as styled text (found, so later formulas stay in step,
     but not replaced).
     prefix: put before each formula id (a second reading's ids stay apart from the first's: "a3.12").
@@ -791,7 +792,8 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
     read_latex = {f"{prefix}{p}.{n}": latex for p, n, latex in formulas}
     latex_for = {f"{prefix}{p}.{n}": edits.get(f"{prefix}{p}.{n}", latex) for p, n, latex in formulas}
     variants = {fid: lookalike_variants(latex) for fid, latex in latex_for.items() if fid not in edits}
-    uniq = sorted(set(latex_for.values()) | {v for vs in variants.values() for v in vs})
+    uniq = sorted(set(latex_for.values()) | {v for vs in variants.values() for v in vs}
+                  | {read_latex[fid] for fid in latex_for if fid in edits})
     conv = dict(zip(uniq, convert(uniq)))
 
     # where text lives: (block, field index) pairs, in reading order, per page
@@ -860,6 +862,16 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
     slot_of = {(id(b), k): i for i, (b, k) in enumerate(slots)}
     shift = {}                         # slot -> characters taken out so far by formulas placed in it
 
+    def glyphs(i):
+        if i not in glyph_map:
+            glyph_map[i] = layout.stream_glyphs(slots[i][0], slots[i][1], streams[i]) if layout is not None else None
+        return glyph_map[i]
+
+    def spot(i, a, b):
+        """{"rect": where the characters a to b of a text are printed}, for a picture of them, or {}."""
+        gl = glyphs(i)
+        return {"rect": printed_at(gl, a, b)} if gl and printed_at(gl, a, b) else {}
+
     for k_f, (page, n, _) in enumerate(formulas):
         fid = f"{prefix}{page}.{n}"
         latex = latex_for[fid]
@@ -870,10 +882,16 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
             if ti is not None:
                 tied = (ti, wa - shift.get(ti, 0), wb - shift.get(ti, 0))
         c = conv.get(latex) or {}
+        guess = {"mathml": _compact(c["mathml"]), "speech": c.get("speech", "")} if "mathml" in c else {}
+        at = {}                            # where a formula with a known place is printed
+        if tied:
+            if tied[0] not in streams:
+                streams[tied[0]] = Stream(get(slots[tied[0]]))
+            at = spot(*tied)
         if "mathml" not in c:
             counts["not_converted"] += 1
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
-                              "why": "could not be read as LaTeX"})
+                              "why": "could not be read as LaTeX"} | at)
             continue
         readings = mathml_chars(c["mathml"])
         chars = readings[0][0]
@@ -934,13 +952,19 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
                     if hit:
                         latex, c, readings = v, cv, mathml_chars(cv["mathml"])
                         break
+        if not hit and fid in edits:
+            # a person's LaTeX goes where the tool's reading stood
+            if tied and 0 <= tied[1] < tied[2] <= len(streams[tied[0]].chars):
+                hit = tied[0], (tied[1], tied[2], ["layout"])
+            elif not tied and "mathml" in (conv.get(read_latex[fid]) or {}):
+                hit = search(mathml_chars(conv[read_latex[fid]]["mathml"]), read_latex[fid])
         if not hit:
             counts["not_matched"] += 1
             loose = any(find(streams[i], chs, poss, 0, strict=False) for i in order if i in streams
                         for chs, poss in readings)
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
                               "why": "its accents, or which characters are raised or lowered, differ from the page"
-                              if loose else "its characters differ from the page"})
+                              if loose else "its characters differ from the page"} | guess | at)
             continue
         i, (a, bnd, notes) = hit
         st = streams[i]
@@ -948,14 +972,13 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
         if longer:
             counts["not_matched"] += 1
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
-                              "why": f"its characters are part of a longer formula read after it ({longer})"})
+                              "why": f"its characters are part of a longer formula read after it ({longer})"} | guess | spot(i, a, bnd))
             continue
         res = cut(st, a, bnd, mid)
         off_place = None
+        at = at or spot(i, a, bnd)
         if layout is not None and fid not in hold and fid not in edits and fid not in keep_text and fid not in layout_ok:
-            if i not in glyph_map:
-                glyph_map[i] = layout.stream_glyphs(slots[i][0], slots[i][1], st)
-            if glyph_map[i] is not None:
+            if glyphs(i) is not None:
                 off_place = layout.inline(glyph_map[i][a:bnd], c["mathml"])
         if (fid in hold or off_place) and fid not in edits and fid not in keep_text:
             ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si and not tied else 0
@@ -966,24 +989,24 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
                               "why": hold.get(fid) or off_place, "held": True,
                               "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", res[1])) if res else "",
                               "near": _near(res[0], mid) if res else ""}
-                             | ({"layout": True, "mathml": _compact(c["mathml"]), "speech": c.get("speech", "")}
-                                if fid not in hold else {}))
+                             | guess | at | ({"layout": True} if fid not in hold else {}))
             if fid not in hold:
                 counts["layout"] = counts.get("layout", 0) + 1
             continue
         if fid in keep_text:
-            ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si else 0
-            if ahead < 2500:
+            ahead = sum(len(streams[x].chars) for x in order[:order.index(i)]) if i != si and not tied else 0
+            if ahead < 2500 and not tied:
                 cursor[page] = (i, bnd)
             counts["kept_as_text"] = counts.get("kept_as_text", 0) + 1
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
                               "why": "you chose to leave it as styled text", "kept": True,
-                              "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", res[1])) if res else ""})
+                              "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", res[1])) if res else ""}
+                             | ({"held": True} if fid in hold else {}) | guess | at)
             continue
         if not res:
             counts["not_matched"] += 1
             unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read_latex[fid],
-                              "why": "it is part of a link"})
+                              "why": "it is part of a link"} | guess | at)
             continue
         new_html, orig_html = res
         put(slots[i], new_html)
@@ -1005,11 +1028,32 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
                          "orig_text": _html.unescape(re.sub(r"<[^>]+>", "", orig_html)),
                          "near": _near(new_html, mid),
                          "edited": fid in edits, "read_latex": read_latex[fid],
-                         "check": unchecked(c["mathml"]) + [n for n in notes if n not in unchecked(c["mathml"])]}
+                         "check": unchecked(c["mathml"]) + [n for n in notes if n not in unchecked(c["mathml"])]} | at
         counts["used"] += 1
         mid += 1
     doc.math_unmatched = unmatched
     return counts
+
+
+def printed_at(glyphs: list, a: int, b: int) -> list | None:
+    """[page, x0, y0, x1, y1] of the characters a to b of a text, from the page glyph of each one. When some have no
+    known place, the characters just before and after them are taken in too, so the formula is still in the picture."""
+    known = lambda i: 0 <= i < len(glyphs) and glyphs[i] is not None
+    idx = [i for i in range(a, b) if known(i)]
+    if len(idx) < b - a:
+        idx += [i for i in (next((i for i in range(a - 1, a - 13, -1) if known(i)), None),
+                            next((i for i in range(b, b + 12) if known(i)), None)) if i is not None]
+    if not idx:
+        return None
+    # a character can be lined up with its look-alike elsewhere on the page: the text around says which place is right
+    near = [glyphs[i] for i in {*idx, *range(max(0, a - 12), min(len(glyphs), b + 12))} if glyphs[i] is not None]
+    box = lambda g: g.at if g.turned and g.at else g.rect
+    beside = lambda g: sum(h.page == g.page and abs(box(h)[1] - box(g)[1]) < 40 for h in near)
+    most = max(beside(glyphs[i]) for i in idx)
+    gs = [glyphs[i] for i in idx if beside(glyphs[i]) * 3 > most]
+    page = min(g.page for g in gs)
+    boxes = [box(g) for g in gs if g.page == page]
+    return [page, *(round(f(r[k] for r in boxes), 1) for k, f in enumerate((min, min, max, max)))]
 
 
 def _near_ok(st, a: int, b: int, near: str) -> bool:
@@ -1178,8 +1222,10 @@ def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts, la
     takes the one formula of the source that shows exactly its printed marks. Only when a single formula of
     the whole source does, on a nearby page, and the equation is long enough for that to be no coincidence."""
     used = {f.get("id") for f in doc.math.values()}
-    pool = [(fid, page, latex) for fid, page, _, _, latex in found if fid not in used and fid not in keep_text]
-    pool += [(fid, page, latex) for fid, page, _, latex in unnum if fid not in keep_text]
+    # (a person's LaTeX goes where the source's own formula matches)
+    pool = [(fid, page, read if fid in edits else latex) for fid, page, _, read, latex in found
+            if fid not in used and fid not in keep_text]
+    pool += [(fid, page, read if fid in edits else latex) for fid, page, read, latex in unnum if fid not in keep_text]
     left = [b for b in eqs if not getattr(b, "math", None) and not getattr(b, "math_kept", False) and b.text]
     if not pool or not left:
         return
@@ -1204,12 +1250,15 @@ def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts, la
         if page and abs(page - (b.page or 0)) > 2:
             continue
         pool = [h for h in pool if h[0] != fid]
-        c = conv[latex]
+        read, latex = latex, edits.get(fid, latex)
+        c = conv.get(latex) or {}
+        if "mathml" not in c:
+            continue
         off_place = layout.display(b, c["mathml"]) if layout is not None and fid not in edits \
             and fid not in layout_ok else None
         if off_place:
             counts["layout"] = counts.get("layout", 0) + 1
-            doc.math_unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": latex, "display": True,
+            doc.math_unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read, "display": True,
                                        "why": off_place, "layout": True, "orig_text": b.text,
                                        "mathml": _compact(c["mathml"]), "speech": c.get("speech", "")})
             b.math_off_place = fid
@@ -1217,10 +1266,12 @@ def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts, la
         for u in [u for u in doc.math_unmatched if u.get("id") == fid and not u.get("kept")]:
             doc.math_unmatched.remove(u)                # it was tried under its number first, and missed
             counts["not_matched"] = max(0, counts["not_matched"] - 1)
-        f = {"id": fid, "page": page, "latex": latex, "read_latex": latex, "display": True,
+        f = {"id": fid, "page": page, "latex": latex, "read_latex": read, "display": True,
              "mathml": _compact(c["mathml"]), "speech": c.get("speech", ""), "orig_html": "", "orig_text": b.text,
              "edited": fid in edits, "by_content": True,
              "check": sorted(set(unchecked(c["mathml"]) + ["layout"]))}
+        if getattr(b, "eq_rect", None) and b.page:
+            f["rect"] = [b.page, *(round(float(v), 1) for v in b.eq_rect)]
         doc.math[fid] = f
         b.math = f
         counts["used"] += 1
@@ -1249,7 +1300,7 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
         for k, latex in enumerate(unnumbered_displays(pages_md[page])):
             fid = f"{prefix}u{page}.{k}"
             unnum.append((fid, page, latex, edits.get(fid, latex)))
-    uniq = sorted({x[4] for x in found} | {x[3] for x in unnum})
+    uniq = sorted({x[4] for x in found} | {x[3] for x in unnum} | {x[-2] for x in found + unnum if x[0] in edits})
     uniq = sorted(set(uniq) | {v for u in uniq for v in lookalike_variants(u)})
     conv = dict(zip(uniq, convert(uniq))) if uniq else {}
     if not hasattr(doc, "math") or doc.math is None:
@@ -1265,6 +1316,8 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
             continue                                  # no picture of this equation in the copy: nothing to replace
         taken.add(id(b))
         entry = {"id": fid, "page": page, "latex": latex, "read_latex": read, "display": True}
+        if getattr(b, "eq_rect", None) and b.page:
+            entry["rect"] = [b.page, *(round(float(v), 1) for v in b.eq_rect)]
         c = conv.get(latex) or {}
         if "mathml" not in c:
             counts["not_converted"] += 1
@@ -1280,9 +1333,10 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
                     latex, c, ok = v, conv[v], True
                     entry["latex"] = v
                     break
-        if not ok:
+        if not ok and fid not in edits:                # (a person's LaTeX is used as typed)
             counts["not_matched"] += 1
-            doc.math_unmatched.append(entry | {"why": "its characters differ from the page"})
+            doc.math_unmatched.append(entry | {"why": "its characters differ from the page", "orig_text": b.text or "",
+                                               "mathml": _compact(c["mathml"]), "speech": c.get("speech", "")})
             continue
         if fid in keep_text:
             counts["kept_as_text"] = counts.get("kept_as_text", 0) + 1
@@ -1328,7 +1382,9 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
             if not text or sum(1 for ch in text if is_mathy(ch)) < 2:
                 continue
             for lx, cv in tries:
-                if display_matches(lx, cv["mathml"], text):
+                # (a person's LaTeX goes where the tool's own reading matched)
+                shown = (read, conv.get(read) or {}) if fid in edits else (lx, cv)
+                if "mathml" in shown[1] and display_matches(shown[0], shown[1]["mathml"], text):
                     hit = (b, text, lx, cv)
                     break
             if hit:
@@ -1346,6 +1402,9 @@ def apply_display(doc, pages_md: dict, edits: dict | None = None, keep_text=None
                               "block": True, "mathml": _compact(cv["mathml"]), "speech": cv.get("speech", ""),
                               "orig_html": b.html, "orig_text": text, "edited": fid in edits,
                               "check": sorted(set(unchecked(cv["mathml"]) + ["layout"]))}
+        gl = layout.stream_glyphs(b, None, Stream(b.html)) if layout is not None else None
+        if gl and printed_at(gl, 0, len(gl)):
+            doc.math[next_mid]["rect"] = printed_at(gl, 0, len(gl))
         b.html = PLACEHOLDER.format(next_mid)
         next_mid += 1
         counts["used"] += 1
@@ -1402,6 +1461,8 @@ def render_inline(h: str, math: dict, for_pdf: bool) -> str:
         cls = "imath imath-block" if f.get("block") else "imath"
         if f.get("scanned"):
             cls += " imath-scan"                         # read from a scanned page's picture (allowed_changes)
+        if f.get("edited"):
+            cls += " imath-reviewed"                     # its LaTeX was typed and approved by a person
         if len(f.get("orig_text") or "") > 60:
             cls += " imath-long"                         # may wrap: kept on one line it can run off the page
         if for_pdf:

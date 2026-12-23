@@ -20,33 +20,37 @@
 </table>
 {%- endmacro %}
 {# The approval of one item on a review page: an Approve button, then "Approved" with Undo. Each button saves the
-   whole page. what: names the item for screen readers; name and yes: the button's form name and its approve value. #}
-{% macro approve_row(i, approved, what, name="action", yes="approve") -%}
+   whole page. what: names the item for screen readers; name and yes: the button's form name and its approve value.
+   need: what to say while the item has no answer to approve (missing): the button is gray until the item's box
+   (data-answer-box) has one (app.js). #}
+{% macro approve_row(i, approved, what, name="action", yes="approve", need="", missing=False) -%}
 {% if approved %}<span class="approved-mark"><span aria-hidden="true">✓</span> Approved</span>
 <button type="submit" class="button button-outline" name="{{ name }}" value="undo:{{ i }}">Undo<span class="visually-hidden"> the approval: {{ what }}</span></button>
-{%- else %}<button type="submit" class="button" name="{{ name }}" value="{{ yes }}:{{ i }}">Approve<span class="visually-hidden">: {{ what }}</span></button>{% endif %}
+{%- else %}<button type="submit" class="button" name="{{ name }}" value="{{ yes }}:{{ i }}"{% if need %} data-need="{{ need }}"{% endif %}{% if missing %} data-wait="{{ need }}"{% endif %}>Approve<span class="visually-hidden">: {{ what }}</span></button>{% if need %}
+<span class="wait-note" role="status"></span>{% endif %}{% endif %}
 {%- endmacro %}
-{# What the review step covers, e.g. "Review Alt Text" or "Review Scanned Text". #}
-{% macro review_title(status) -%}
-{%- if status.alts_total and status.scanned -%}Review Alt Text and Scanned Text
-{%- elif status.text_total and not status.scanned -%}{{ "Review Text and Alt Text" if status.alts_total else "Review Text" }}
-{%- elif status.scanned -%}Review Scanned Text
-{%- else -%}Review Alt Text{%- endif -%}
+{# The bar at the bottom of every review step, always in view: Approve All, and Save Review, which stays gray until
+   nothing on the step is left to approve. left: what is left (main._left), or {}. what: the items, for screen readers.
+   Pressing a gray button only says why (app.js); without JavaScript the server saves the page and says the same.
+   need: what to say while some items have no answer to approve, so Approve All is gray too; missing: how many have
+   none; elsewhere: how many of those are on another page of the list. #}
+{% macro review_bar(left, what, any=True, name="action", need="", missing=0, elsewhere=0) -%}
+<div class="actions">
+  {% if left %}<button type="submit" class="button" name="{{ name }}" value="approve_all"{% if need %} data-need="{{ need }}" data-elsewhere="{{ elsewhere }}"{% endif %}{% if missing %} data-wait="{{ need }}"{% endif %}>Approve All<span class="visually-hidden"> {{ what }}</span></button>
+  {% elif any %}<span class="approved-mark"><span aria-hidden="true">✓</span> All approved</span>
+  {% endif %}<button type="submit" class="button" name="{{ name }}" value="save"{% if left %} data-wait="{{ 'Choose Approve All' if what == 'scanned text' else 'Approve each item, or choose Approve All,' }} before you save." aria-describedby="save-wait"{% endif %}>Save Review</button>
+  {% if left %}<span class="visually-hidden" id="save-wait">Available after you approve everything.</span>
+  <span class="wait-note" role="status"></span>{% endif %}
+</div>
 {%- endmacro %}
-{# What the review page still needs, for the document page's first step: "5 images to approve, and 2 scanned pages to
-   proofread". Differences the content check found belong to the accessibility report's step. #}
-{% macro review_todo(status, result) -%}
-{%- set parts = [] -%}
-{%- if status.text_pending -%}{%- set _ = parts.append(status.text_pending ~ " place" ~ ("" if status.text_pending == 1 else "s") ~ " in the text to approve") -%}{%- endif -%}
-{%- set n = status.alts_pending or status.alts_missing -%}
-{%- if n -%}{%- set _ = parts.append(n ~ " image" ~ ("" if n == 1 else "s") ~ (" to approve" if status.alts_pending else (" needs alt text" if n == 1 else " need alt text"))) -%}{%- endif -%}
-{%- if status.ocr_pending -%}
-{%- set p = ((result.page_readers or {}).scanned or []) | length -%}
-{%- set _ = parts.append(p ~ " scanned page" ~ ("" if p == 1 else "s") ~ " to proofread" if p else "scanned text to proofread") -%}
-{%- set t = (result.table_suspects or []) | length -%}
-{%- if t -%}{%- set _ = parts.append(t ~ " table number" ~ ("" if t == 1 else "s") ~ " that may be misread") -%}{%- endif -%}
-{%- endif -%}
-{{- (parts[0] if parts | length == 1 else (parts[:-1] | join(", ")) ~ ", and " ~ parts[-1]) | capitalize_first if parts else "Done" -}}
+{# After a button that keeps the person on the page: what was saved, and what is left. #}
+{% macro review_notice(notice, left) -%}
+{% if notice %}<div class="notice" role="status"><p>{{ notice }}{% if left %} {{ left.text }} <a href="{{ left.page or '' }}#{{ left.anchor }}">{{ left.link }}</a>{% else %} Choose <strong>Save Review</strong> to finish this step.{% endif %}</p></div>{% endif %}
+{%- endmacro %}
+{# Pressing Enter in a text box uses the form's first button. This one only keeps what was typed: Enter never approves
+   anything or finishes the step. #}
+{% macro keep_button() -%}
+<button type="submit" class="visually-hidden" name="action" value="keep" tabindex="-1" aria-hidden="true">Keep what I typed</button>
 {%- endmacro %}
 {# A text field with its label, hint and error, for the account and admin forms. #}
 {% macro text_field(name, label, errors, value="", type="text", hint="", autocomplete="off", optional=False, extra="") -%}

@@ -8,8 +8,8 @@
 {% set at = "/reported/" ~ job.id ~ "/" ~ code ~ "/" %}
 <ul>
   <li><a href="{{ at }}original">Original PDF</a></li>
-  {% if files.html %}<li><a href="{{ at }}html">Accessible HTML page</a></li>{% endif %}
-  {% if files.pdf %}<li><a href="{{ at }}pdf">Accessible PDF</a></li>{% endif %}
+  {% if files.html %}<li><a href="{{ at }}html">Accessible Web Page (HTML)</a></li>{% endif %}
+  {% if files.pdf %}<li><a href="{{ at }}pdf">Accessible PDF (PDF/UA)</a></li>{% endif %}
   {% if files.html %}<li><a href="{{ at }}report">Accessibility Report</a></li>{% endif %}
 </ul>
 {% if job.status == "failed" and job.error %}<details><summary>Technical details</summary><pre>{{ job.error }}</pre></details>{% endif %}
