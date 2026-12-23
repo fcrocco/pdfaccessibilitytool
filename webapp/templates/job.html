@@ -61,7 +61,8 @@
   {% endfor %}
   {% set _ = steps.append({'url': 'download', 'name': 'Download the Accessible Files', 'done': seen.download and not locked, 'locked': locked,
                            'state': ('Locked until the rebuild finishes' if job.status in ('queued', 'running') else 'Finish the steps above to download') if locked
-                           else ('Downloaded' if seen.download else 'Download the web page, the PDF, or both')}) %}
+                           else ('Downloaded' if seen.download else 'The files changed, so download them again' if seen.download_before
+                                 else 'Download the web page, the PDF, or both')}) %}
   {% if not locked %}{% for s in steps if s.url != 'download' and not s.done %}{% set _ = s.update({'done': True, 'state': 'Done'}) %}{% endfor %}{% endif %}
   {% set n_done = steps | selectattr('done') | list | length %}
   {% set next = steps | rejectattr('done') | rejectattr('locked') | first %}

@@ -140,10 +140,18 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
     todo = client.get(f"/jobs/{job_id}").text
     assert "2 of 3 done" in todo and "Download the web page, the PDF, or both" in todo and webapp.db.get(job_id)["status"] == "ready"
     client.get(f"/jobs/{job_id}/files/pdf")
+    todo = client.get(f"/jobs/{job_id}").text
+    assert "All done" in todo and "The files changed" not in todo
+    seen_file = os.path.join(webapp.jobs.job_dir(job_id), "seen.json")      # as when the download was before this build
+    with open(seen_file, "w") as f:
+        json.dump({"report": 1, "download": 1}, f)
+    todo = client.get(f"/jobs/{job_id}").text
+    assert "2 of 3 done" in todo and "The files changed, so download them again" in todo and "the PDF, or both" not in todo
+    client.get(f"/jobs/{job_id}/files/html")
     assert "All done" in client.get(f"/jobs/{job_id}").text
     # a rebuild makes new files to download; the report, once read, stays read
     later, result, review = {**job, "run_no": 3}, webapp.jobs.load_result(job), webapp.jobs.load_review(job_id)
-    assert webapp.jobs.seen(later) == {"report": False, "download": False, "report_before": True}
+    assert webapp.jobs.seen(later) == {"report": False, "download": False, "report_before": True, "download_before": True}
     assert webapp.jobs.review_status(later, result, review)["report_read"]
     result["axe"]["violations"] = [{"help": "x", "impact": "minor", "nodes": 1}]
     assert webapp.jobs.review_status(later, result, review)["report_read"]
