@@ -257,7 +257,8 @@ def test_admin_page(local_env):
     _, webapp, pdfdir = local_env
     boss = signed_in(webapp, "boss", admin=True)
     page = boss.get("/admin").text
-    assert "Accounts (" in page and "Waiting in line" in page
+    assert "Waiting in line" in page and "<h1>Admin Settings</h1>" in page and ">Admin settings</a>" in page
+    assert re.findall(r"<h2[^>]*>([^<]+)</h2>", page) == ["Right Now", "Accounts", "Add an Account", "Contact Email", "Error Log"]
     assert 'href="/settings"' in page and boss.get("/settings").status_code == 200   # admins keep AI settings
     t = tok(boss, "/admin")
     assert "University emails are preferred, though personal emails can be used." in page
@@ -312,6 +313,74 @@ def test_admin_page(local_env):
     me = webapp.users.by_name("boss")["id"]
     r = boss.post(f"/admin/users/{me}", data={"csrf": t, "action": "remove", "confirm": "1"})
     assert r.status_code == 400 and webapp.users.get(me)
+
+
+def test_accounts_page_and_its_spreadsheet_are_for_administrators(local_env):
+    import csv
+    import io
+    import time
+    _, webapp, _ = local_env
+    boss, member = signed_in(webapp, "head", admin=True), signed_in(webapp, "plain")
+    for path in ("/admin/accounts", "/admin/accounts.csv", "/admin/accounts?q=a"):
+        assert member.get(path).status_code == 404                                              # refused, not only unlisted
+        assert new_client(webapp).get(path, follow_redirects=False).status_code in (303, 401)    # not signed in
+    assert "/admin/accounts" not in member.get("/").text
+    now, U = time.time(), webapp.users
+    with webapp.db.connect() as con:                    # many accounts, without hashing a password for each
+        con.executemany("INSERT INTO users(username, display_name, email, is_admin, created_at, last_seen, password_hash) VALUES (?,?,?,?,?,?,?)",
+                        [(f"zz{i:03}@example.edu", f"Zed Person{i:03}", f"zz{i:03}@example.edu", int(i % 50 == 0), now,
+                          None if i % 10 == 0 else now - i * 86400, "secret-hash") for i in range(1, 301)])
+        con.execute("UPDATE users SET display_name='=HYPERLINK(\"http://x\")' WHERE username='zz001@example.edu'")
+        con.execute("UPDATE users SET display_name='Élodie Zed' WHERE username='zz002@example.edu'")
+    names = lambda t: re.findall(r'<th scope="row"><a href="/admin/users/\d+">([^<]+)</a>', t)
+    page = boss.get("/admin/accounts?q=zz").text
+    assert len(names(page)) == 25 and "1 to 25 of 300 accounts" in page and 'aria-sort="descending"' in page
+    assert names(page)[1] == "Élodie Zed"                                                       # most recently active first
+    assert "Next 25" in page and "Previous" not in page and "secret-hash" not in page
+    last = boss.get("/admin/accounts?q=zz&start=9999").text
+    assert "276 to 300 of 300" in last and "Next" not in last and "Never" in last
+    assert names(boss.get("/admin/accounts?q=ZZ&sort=email&order=up").text)[2] == "Zed Person003"
+    assert names(boss.get("/admin/accounts?q=person007 zed").text) == ["Zed Person007"]
+    assert names(boss.get("/admin/accounts?q=ÉLODIE").text) == ["Élodie Zed"]
+    assert len(names(boss.get("/admin/accounts?q=zz&show=admins").text)) == 6
+    away = boss.get("/admin/accounts?q=zz&show=away").text
+    assert "of 219 accounts" in away or "of 218 accounts" in away
+    assert "No accounts match" in boss.get("/admin/accounts?q=nobody-here").text
+    assert boss.get("/admin/accounts?sort=password_hash&order=x&show=y&start=-5").status_code == 200
+    assert "account" in boss.get("/admin").text and names(boss.get("/admin").text) == []
+    # the spreadsheet has what the list has, on all its pages, and nothing a spreadsheet would run
+    r = boss.get("/admin/accounts.csv?q=zz&sort=email&order=up")
+    assert r.headers["content-type"].startswith("text/csv") and r.headers["cache-control"] == "no-store"
+    rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
+    assert rows[0] == ["Name", "Email", "Role", "Status", "Documents now", "Uploaded in total", "AI requests in total", "Created", "Last active"]
+    assert len(rows) == 301 and rows[1][0].startswith("'=HYPERLINK") and rows[2][0] == "Élodie Zed"
+    assert "secret-hash" not in r.text and rows[50][2] == "Administrator" and rows[10][8] == ""
+    assert len(list(csv.reader(io.StringIO(boss.get("/admin/accounts.csv?q=zz&show=admins").text)))) == 7
+    with webapp.db.connect() as con:
+        con.execute("DELETE FROM users WHERE username LIKE 'zz%'")
+    assert U.by_name("zz001@example.edu") is None
+
+
+def test_error_log_page(local_env):
+    import time
+    _, webapp, _ = local_env
+    boss, member = signed_in(webapp, "logboss", admin=True), signed_in(webapp, "logplain")
+    assert member.get("/admin/errors").status_code == 404
+    webapp.problems.record(["Processing failed (ValueError, a.py line 3)"], "a" * 32)
+    webapp.problems.record(["Processing failed (ValueError, a.py line 3)", "An image was lost or changed"], "b" * 32)
+    webapp.problems.record([f"PDF audit: problem {i:02}" for i in range(30)], "c" * 32)
+    webapp.problems.record(["A page of the tool failed (KeyError)"])
+    with webapp.db.connect() as con:        # past its 90 days, though nothing has cleared it away yet
+        con.execute("INSERT INTO problems VALUES ('2020-01-01', 'Too old', '', ?)", (time.time() - 91 * 86400,))
+    rows = lambda t: re.findall(r'<th scope="row">([^<]+)</th>', t)
+    assert len(rows(boss.get("/admin").text)) == 5 and 'href="/admin/errors"' in boss.get("/admin").text
+    first = boss.get("/admin/errors").text
+    assert len(rows(first)) == 25 and rows(first)[0].startswith("Processing failed") and "Next" in first
+    assert "Too old" not in first + boss.get("/admin/errors?start=999").text
+    assert rows(boss.get("/admin/errors?kind=content").text) == ["An image was lost or changed"]
+    assert rows(boss.get("/admin/errors?kind=app").text) == ["A page of the tool failed (KeyError)"]
+    assert len(rows(boss.get("/admin/errors?kind=accessibility&start=25").text)) == 5
+    assert boss.get("/admin/errors?kind=x&start=-1").status_code == 200
 
 
 def test_last_admin_is_kept(local_env):

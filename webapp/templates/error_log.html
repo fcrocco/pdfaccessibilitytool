@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager, problem_table, row_count %}
+{% block content %}
+<h1 id="error-log">Error Log</h1>
+<p><a href="/admin">Back to Admin Settings</a></p>
+<p>Each row is one problem on one day, with the number of documents it affected. Rows are kept for {{ keep_days }} days.</p>
+<form method="get" action="/admin/errors" class="filter">
+  <div class="field">
+    <label for="kind">Show</label>
+    <select id="kind" name="kind">
+      <option value="">All problems</option>
+      {% for k, label in kinds.items() %}<option value="{{ k }}"{% if k == kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <button type="submit" class="button">Filter</button>
+  {% if kind %}<a href="/admin/errors">Show all</a>{% endif %}
+</form>
+{% if total %}
+{{ row_count(start, problem_log | length, total, "problem") }}
+{{ problem_table(problem_log) }}
+{{ pager(start, per_page, total, link, "Pages of problems") }}
+{% else %}
+<p role="status">{% if kind %}No problems of this kind.{% else %}No problems in the last {{ keep_days }} days.{% endif %}</p>
+{% endif %}
+{% endblock %}

@@ -29,7 +29,7 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
     results[label] = { violations: r, reflow320: reflow };
   }
   if (process.env.LOGIN_USER) {
-    pages.push('/admin', '/admin/users/1', '/account/password');
+    pages.push('/admin', '/admin/accounts', '/admin/errors', '/admin/users/1', '/account/password');
     await page.goto(base + '/login');
     await check('/login');
     await page.click('main button[type=submit]');

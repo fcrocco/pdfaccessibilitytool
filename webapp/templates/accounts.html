@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager, row_count %}
+{% block content %}
+<h1>Accounts</h1>
+<p><a href="/admin">Back to Admin Settings</a></p>
+<form method="get" action="/admin/accounts" class="filter" role="search">
+  <div class="field">
+    <label for="q">Name or email</label>
+    <input type="search" id="q" name="q" value="{{ asked.q }}" maxlength="100" autocomplete="off" autocapitalize="none" spellcheck="false">
+  </div>
+  <div class="field">
+    <label for="show">Show</label>
+    <select id="show" name="show">
+      <option value="">Everyone</option>
+      <option value="admins"{% if asked.show == 'admins' %} selected{% endif %}>Administrators</option>
+      <option value="away"{% if asked.show == 'away' %} selected{% endif %}>Not active in the last {{ away_days }} days</option>
+    </select>
+  </div>
+  <input type="hidden" name="sort" value="{{ asked.sort }}"><input type="hidden" name="order" value="{{ asked.order }}">
+  <button type="submit" class="button">Search</button>
+  {% if asked.q or asked.show %}<a href="{{ link(q='', show='') }}">Show everyone</a>{% endif %}
+</form>
+{% if total %}
+<div class="list-head">
+  {{ row_count(start, accounts | length, total, "account") }}
+  <a class="button button-plain" href="{{ csv_link }}" download>Download {{ 'This Account' if total == 1 else 'These ' ~ '{:,}'.format(total) ~ ' Accounts' }} (CSV)</a>
+</div>
+<table class="data">
+  <caption class="visually-hidden">Accounts. A column heading sorts the list.</caption>
+  <thead><tr>
+  {% for by, label in [('name', 'Name'), ('email', 'Email' if settings.auth_mode == 'local' else 'Sign-in name'), ('documents', 'Documents'), ('active', 'Last active')] %}
+    {% set on = asked.sort == by %}
+    <th scope="col"{% if on %} aria-sort="{{ 'descending' if asked.order == 'down' else 'ascending' }}"{% endif %}><a href="{{ sort_link(by) }}">{{ label }}</a>{% if on %} <span aria-hidden="true">{{ '▼' if asked.order == 'down' else '▲' }}</span>{% endif %}</th>
+  {% endfor %}
+  </tr></thead>
+  <tbody>
+  {% for a in accounts %}
+  <tr>
+    <th scope="row"><a href="/admin/users/{{ a.id }}">{{ a.name }}</a>{% if a.blocked %} (turned off){% endif %}</th>
+    <td>{{ a.username }}</td>
+    <td>{{ a.docs_now }}</td>
+    <td class="one-line">{{ (a.last_seen | day) or 'Never' }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{{ pager(start, per_page, total, link, "Pages of accounts") }}
+{% else %}
+<p role="status">No accounts match. <a href="/admin/accounts">Show everyone</a></p>
+{% endif %}
+{% endblock %}

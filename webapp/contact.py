@@ -1,4 +1,4 @@
-"""Who people write to about the tool: an address an administrator sets on the Admin page, saved in DATA_DIR/contact.json.
+"""Who people write to about the tool: an address an administrator sets on the Admin Settings page, saved in DATA_DIR/contact.json.
 Pages show it only inside a link, to people who are signed in; with no address set they say to tell the administrator,
 in words. The message opens in the person's own mail program. It never holds a document's title or file name."""
 from __future__ import annotations

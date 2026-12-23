@@ -86,3 +86,23 @@
   <p>{{ tell_admin(result | lock_reason, job_id, site) }}</p>
 </div>
 {%- endmacro %}
+
+{% macro problem_table(rows) %}
+<table class="data" aria-labelledby="error-log">
+  <thead><tr><th scope="col">Date</th><th scope="col">What went wrong</th><th scope="col">Documents</th></tr></thead>
+  <tbody>{% for p in rows %}<tr><td class="one-line">{{ p.at | day }}</td><th scope="row">{{ p.what }}</th><td>{{ p.documents or '—' }}</td></tr>{% endfor %}</tbody>
+</table>
+{% endmacro %}
+
+{% macro row_count(start, shown, total, one) %}
+<p role="status" class="summary-line">{% if shown < total %}{{ '{:,}'.format(start + 1) }} to {{ '{:,}'.format(start + shown) }} of {% endif %}{{ '{:,}'.format(total) }} {{ one }}{{ '' if total == 1 else 's' }}</p>
+{% endmacro %}
+
+{% macro pager(start, per_page, total, link, label) %}
+{% if total > per_page %}
+<nav class="pager" aria-label="{{ label }}">
+  {% if start %}<a class="button button-plain" href="{{ link(start=start - per_page) }}">Previous {{ per_page }}</a>{% endif %}
+  {% if start + per_page < total %}<a class="button button-plain" href="{{ link(start=start + per_page) }}">Next {{ [per_page, total - start - per_page] | min }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}

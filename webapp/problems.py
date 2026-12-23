@@ -1,4 +1,4 @@
-"""Problems in the tool itself: the Error Log on the Admin page, and "Report This Problem".
+"""Problems in the tool itself: the Error Log on the Admin Settings page, and "Report This Problem".
 
 The log says when, what went wrong, and how many documents it touched. It never holds a file name, a person, or a
 document's text: each entry is one of this module's own phrases, an accessibility rule's name, or the place in the
@@ -93,13 +93,30 @@ def record(what: list, document: str = "") -> None:
         con.execute("DELETE FROM problems WHERE at < ?", (time.time() - KEEP_DAYS * 86400,))
 
 
-def logged(limit: int = 100) -> list:
-    """The log, newest day first: [{"at", "what", "documents"}]."""
+KINDS = {"stopped": "Processing failed or didn’t finish", "content": "Content lost or changed",
+         "accessibility": "Accessibility problems left", "app": "A page of the tool failed"}
+
+
+def kind_of(what: str) -> str:
+    """Which of KINDS an entry belongs to, from the phrases this module and the app write."""
+    if what.startswith("A page of the tool failed"):
+        return "app"
+    if what.startswith("Processing ") or what.endswith(("didn’t finish", "didn’t run")):
+        return "stopped"
+    if what.startswith(("A copyright notice", "The tool made a change", "An image was lost", "The title or author",
+                        "The PDF’s text differs")):
+        return "content"
+    return "accessibility"
+
+
+def logged(kind: str = "") -> list:
+    """The log, newest day first, of one kind or all: [{"at", "what", "documents"}]. A row is one problem on one day."""
     with db.connect() as con:
         con.executescript(SCHEMA)
-        return [dict(r) for r in con.execute(
-            "SELECT MAX(at) AS at, what, COUNT(NULLIF(document, '')) AS documents FROM problems GROUP BY day, what "
-            "ORDER BY day DESC, documents DESC, what LIMIT ?", (limit,))]
+        rows = [dict(r) for r in con.execute(
+            "SELECT MAX(at) AS at, what, COUNT(NULLIF(document, '')) AS documents FROM problems WHERE at >= ? "
+            "GROUP BY day, what ORDER BY day DESC, documents DESC, what", (time.time() - KEEP_DAYS * 86400,))]
+    return [r for r in rows if not kind or kind_of(r["what"]) == kind]
 
 
 # ---------------------------------------------------------------- Report This Problem

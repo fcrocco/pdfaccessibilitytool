@@ -2,7 +2,7 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 23, 2026. The tool’s code is at PR 165.
+**Last updated:** December 23, 2026. The tool’s code is at PR 166.
 
 ## Summary
 
@@ -16,7 +16,7 @@
 ## Changes Log
 
 - **2026-12-22 (PR 163, live since 4:37 PM CT):**
-  - `data/contact.json` is made when the contact email is first saved on the Admin page. The Error Log is a new table inside `data/jobs.sqlite3`. No packages added.
+  - `data/contact.json` is made when the contact email is first saved on the Admin Settings page. The Error Log is a new table inside `data/jobs.sqlite3`. No packages added.
   - Safety copy of the database from before the update: `data/jobs.sqlite3.bak-pre-pr163-2026-12-22`.
 - **2026-12-19 (evening):**
   - `math-reader/free-reader-training` is now 3.3 GB after a second training trial: a trial model (611 MB), its add-on (93 MB), and scoring files (277 MB), all test only. The tool doesn't use them.
@@ -93,7 +93,7 @@ The files that are kept only on this Mac (not in the code repository) are listed
 | data/jobs | 286 MB | 23 documents: each original PDF, its latest fixed versions (earlier runs keep only their record of AI requests), review notes, and change history. The stored web copy names each picture of the review folder instead of holding a second copy; downloads put the pictures back in | Required (your work) |
 | data/jobs.sqlite3 | 48 KB | The list of documents, the user accounts, who is signed in, and the Error Log | Required |
 | data/ai_settings.json | 4 KB | Which AI model writes alt text (gemma4:26b in Ollama) | Required |
-| data/contact.json | 4 KB | The address the Email the Administrator links write to, set on the Admin page (made the first time it is saved) | Optional |
+| data/contact.json | 4 KB | The address the Email the Administrator links write to, set on the Admin Settings page (made the first time it is saved) | Optional |
 | data/math_settings.json | 4 KB | Whether math reading is switched on (it is) | Required |
 | data/math_cache | none yet | Saved formula readings, so the same PDF uploaded again isn't read twice. The tool creates it after its first math reading | Created automatically |
 | data/alt_cache | none yet | Saved AI alt-text drafts by PDF, so the same PDF uploaded again doesn't ask the AI again. Deleted with the last document made from that PDF, or after the retention period | Created automatically |

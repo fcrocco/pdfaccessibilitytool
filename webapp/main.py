@@ -4,10 +4,12 @@ Run:  uvicorn webapp.main:app --host 0.0.0.0 --port 8000
 """
 from __future__ import annotations
 import base64
+import csv
 import datetime
 import functools
 import glob
 import hmac
+import io
 import json
 import logging
 import os
@@ -15,7 +17,7 @@ import re
 import secrets
 import time
 import uuid
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -1541,7 +1543,7 @@ def password_change(request: Request, current: str = Form(""), new: str = Form("
 def admin_page(request: Request):
     require_admin(request)
     q = db.queue_summary()
-    return page(request, "admin.html", title="Admin: Accounts and Usage", accounts=users.all_users(), queue=q,
+    return page(request, "admin.html", title="Admin Settings", accounts=users.counts(), queue=q,
                 errors=[], form={}, new_password=None, contact_email=contact.address(), problem_log=problems.logged())
 
 
@@ -1552,7 +1554,7 @@ def admin_contact(request: Request, contact_email: str = Form(""), csrf: str = F
     require_admin(request)
     email = contact_email.strip()
     if email and not users.valid_email(email.lower()):
-        return page(request, "admin.html", status_code=400, title="Admin (Errors): Accounts and Usage", accounts=users.all_users(),
+        return page(request, "admin.html", status_code=400, title="Admin Settings (Error)", accounts=users.counts(),
                     queue=db.queue_summary(), form={}, new_password=None, contact_email=email, problem_log=problems.logged(),
                     errors=[("contact_email", "Enter a full email address, such as jsmith@university.edu, with no spaces.")])
     contact.save(email)
@@ -1584,11 +1586,82 @@ def admin_add_user(request: Request, username: str = Form(""), display_name: str
         pw = users.temporary_password() if settings.auth_mode == "local" else None
         created = users.create(name, display_name, email, is_admin=bool(is_admin), password=pw)
     status = 400 if errors else 200
-    return page(request, "admin.html", status_code=status, title="Admin: Accounts and Usage" + (" (Error)" if errors else ""),
-                accounts=users.all_users(), queue=db.queue_summary(), errors=errors,
+    return page(request, "admin.html", status_code=status, title="Admin Settings" + (" (Error)" if errors else ""),
+                accounts=users.counts(), queue=db.queue_summary(), errors=errors,
                 form={} if created else {"username": username, "display_name": display_name, "email": email,
                                          "is_admin": is_admin},
                 created=created, new_password=pw, contact_email=contact.address(), problem_log=problems.logged())
+
+
+ROWS_PER_PAGE = 25                  # on the Accounts and Error Log pages
+
+
+def _first_row(start: int, total: int) -> int:
+    return max(0, min(start, total - 1)) // ROWS_PER_PAGE * ROWS_PER_PAGE
+
+
+def _accounts_asked(q: str, show: str, sort: str, order: str) -> tuple:
+    """(what the Accounts page was asked for, the accounts found); anything unknown falls back to the usual list."""
+    show = show if show in ("admins", "away") else ""
+    sort = sort if sort in users.SORTS else "active"
+    order = order if order in ("up", "down") else "down" if users.SORTS[sort][1] else "up"
+    q = " ".join(q.split())[:100]
+    return {"q": q, "show": show, "sort": sort, "order": order}, users.find(q, show, sort, order == "down")
+
+
+@app.get("/admin/accounts", response_class=HTMLResponse)
+def accounts_page(request: Request, q: str = "", show: str = "", sort: str = "", order: str = "", start: int = 0):
+    require_admin(request)
+    asked, found = _accounts_asked(q, show, sort, order)
+    start = _first_row(start, len(found))
+
+    def link(**other):                                   # the same list with something changed, from its first page
+        return "/admin/accounts?" + urlencode({k: v for k, v in {**asked, **other}.items() if v})
+
+    def sort_link(by):                                   # the column it is sorted by turns around
+        first_down = users.SORTS[by][1]
+        down = asked["order"] != "down" if by == asked["sort"] else first_down
+        return link(sort=by, order="down" if down else "up")
+
+    return page(request, "accounts.html", title="Accounts", accounts=found[start:start + ROWS_PER_PAGE], total=len(found),
+                start=start, per_page=ROWS_PER_PAGE, asked=asked, link=link, sort_link=sort_link, away_days=users.AWAY_DAYS,
+                csv_link=link().replace("/admin/accounts?", "/admin/accounts.csv?"))
+
+
+@app.get("/admin/errors", response_class=HTMLResponse)
+def error_log_page(request: Request, kind: str = "", start: int = 0):
+    require_admin(request)
+    kind = kind if kind in problems.KINDS else ""
+    found = problems.logged(kind)
+    start = _first_row(start, len(found))
+    return page(request, "error_log.html", title="Error Log", problem_log=found[start:start + ROWS_PER_PAGE], total=len(found),
+                start=start, per_page=ROWS_PER_PAGE, kind=kind, kinds=problems.KINDS, keep_days=problems.KEEP_DAYS,
+                link=lambda start: "/admin/errors?" + urlencode({k: v for k, v in (("kind", kind), ("start", start)) if v}))
+
+
+def _csv_text(value) -> str:
+    """A spreadsheet runs a cell that starts with one of these as a formula, so such text gets an apostrophe in front."""
+    text = str(value or "")
+    return "'" + text if text.lstrip()[:1] in ("=", "+", "-", "@") or text[:1] in ("\t", "\r", "\n") else text
+
+
+@app.get("/admin/accounts.csv")
+def accounts_csv(request: Request, q: str = "", show: str = "", sort: str = "", order: str = ""):
+    """The accounts the page lists (all its pages, same search, filter, and order). Never passwords or document names."""
+    require_admin(request)
+    _, found = _accounts_asked(q, show, sort, order)
+    day = lambda ts: datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d") if ts else ""
+    out = io.StringIO(newline="")
+    rows = csv.writer(out)
+    rows.writerow(["Name", "Email" if settings.auth_mode == "local" else "Sign-in name", "Role", "Status", "Documents now",
+                   "Uploaded in total", "AI requests in total", "Created", "Last active"])
+    for u in found:
+        rows.writerow([_csv_text(u["display_name"]), _csv_text(u["username"]), "Administrator" if u["is_admin"] else "Member",
+                       "Turned off" if u["blocked"] else "Active", u["docs_now"], u["uploads_total"], u["ai_requests_total"],
+                       day(u["created_at"]), day(u["last_seen"])])
+    # the mark at the start tells Excel the file is UTF-8, so accented names come out right
+    return Response(out.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="accounts {datetime.date.today().isoformat()}.csv"'})
 
 
 def _target(request, user_id: int):
@@ -1622,7 +1695,7 @@ def admin_user_action(request: Request, user_id: int, action: str = Form(""), co
         errors.append(("confirm", "Tick the box to confirm that the account and its documents should be deleted."))
     elif action == "remove":
         users.remove(u["id"])
-        return RedirectResponse("/admin?msg=account_removed", status_code=303)
+        return RedirectResponse("/admin/accounts?msg=account_removed", status_code=303)
     elif action in ("make_admin", "revoke_admin"):
         users.update(u["id"], is_admin=int(action == "make_admin"))
     elif action in ("block", "unblock"):

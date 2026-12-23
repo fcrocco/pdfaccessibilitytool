@@ -163,9 +163,10 @@ def _seen_runs(job) -> dict:
 
 def seen(job) -> dict:
     """Which of the to-do list's "read" and "download" steps are done for the current version of the files.
-    "report_before": the report of this or an earlier version was read."""
+    "report_before": the report of this or an earlier version was read; "download_before": the same for the files."""
     runs = _seen_runs(job)
-    return {**{k: runs.get(k) == job["run_no"] for k in ("report", "download")}, "report_before": bool(runs.get("report"))}
+    return {**{k: runs.get(k) == job["run_no"] for k in ("report", "download")}, "report_before": bool(runs.get("report")),
+            "download_before": bool(runs.get("download"))}
 
 
 def mark_seen(job, step: str) -> None:
