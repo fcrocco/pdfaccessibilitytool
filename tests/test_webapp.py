@@ -400,6 +400,15 @@ def test_folder_filter_and_editing(app_env):
     r = client.post(f"/jobs/{ids[3]}/folder", data={"csrf": tok, "folder": "  BIO   201 "}, follow_redirects=False)
     assert r.status_code == 303 and webapp.db.get(ids[3])["course"] == "BIO 201"
     assert names(client.get("/jobs", params={"folder": "BIO 201"}).text) & set(ids) == {ids[2], ids[3]}
+    # the document's page has the same menu: another folder, no folder, or a new one, which needs a name
+    row = webapp.db.get(ids[3])
+    for choice, typed, expect, said in (("COM 110", "", "COM 110", "folder_saved"), ("", "", "", "folder_saved"),
+                                        (webapp.main.NEW_FOLDER, " BIO  201", "BIO 201", "folder_saved"),
+                                        (webapp.main.NEW_FOLDER, " ", "BIO 201", "folder_unnamed")):
+        r = client.post(f"/jobs/{ids[3]}/folder", data={"csrf": tok, "folder_choice": choice, "folder": typed}, follow_redirects=False)
+        assert webapp.db.get(ids[3])["course"] == expect and f"msg={said}" in r.headers["location"]
+    now = webapp.db.get(ids[3])
+    assert (now["status"], now["run_no"], now["inputs_hash"]) == (row["status"], row["run_no"], row["inputs_hash"])
     home = client.get("/").text
     assert 'id="folder_choice"' in home and '<option value="BIO 201">' in home and 'name="folder"' in home
     assert "Course" not in home

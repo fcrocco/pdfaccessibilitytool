@@ -52,6 +52,7 @@ MESSAGES = {
     "ai_saved": "AI settings saved. New uploads will use them.",
     "math_saved": "Math equation settings saved. They apply to new uploads and rebuilds whose AI switch is on.",
     "folder_saved": "Folder saved.",
+    "folder_unnamed": "The folder wasn’t changed. Type a name for the new folder.",
     "rebuilding_notice": "Saved. The document is being rebuilt with your change to the cover page; this page updates when it is done.",
     "signed_out": "You are signed out.",
     "password_changed": "Your password was changed.",
@@ -358,10 +359,14 @@ def job_list(request: Request, folder: str = "", course: str = ""):
 
 
 @app.post("/jobs/{job_id}/folder")
-def set_folder(request: Request, job_id: str, folder: str = Form(""), csrf: str = Form("")):
+def set_folder(request: Request, job_id: str, folder: str = Form(""), folder_choice: str = Form(""), csrf: str = Form("")):
+    """Moves a document to another folder. Nothing is rebuilt, and the review stays as it is."""
     check_csrf(request, csrf)
     get_job(request, job_id)
-    db.update(job_id, course=" ".join(folder.split())[:100])
+    name = " ".join(folder.split())[:100]                # a typed new folder name wins over the menu, as on Upload
+    if not name and folder_choice == NEW_FOLDER:
+        return RedirectResponse(f"/jobs/{job_id}?msg=folder_unnamed#folder-heading", status_code=303)
+    db.update(job_id, course=name or folder_choice[:100])
     return RedirectResponse(f"/jobs/{job_id}?msg=folder_saved", status_code=303)
 
 

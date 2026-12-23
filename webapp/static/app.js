@@ -112,7 +112,7 @@
     zone.addEventListener('click', function (e) { if (!e.target.closest('label, input')) input.click(); });
   }
 
-  // Upload page folder menu: show the "New folder name" field only when "New folder…" is picked. A hidden
+  // Folder menu on the Upload page and a document's page: show the "New folder name" field only when "New folder…" is picked. A hidden
   // field is also disabled, so a name typed earlier can't override the folder picked from the menu.
   var folderMenu = document.querySelector('[data-folder-menu]');
   var newFolder = document.querySelector('[data-new-folder]');
@@ -127,8 +127,9 @@
   }
 
   // Upload page: Enter never starts the upload (only the Upload button does). In "New folder name" it finishes the
-  // name: the folder is picked in the menu, the box closes, and focus goes to the menu, which says the name.
-  var uploadForm = document.querySelector('[data-upload-form]');
+  // name: the folder is picked in the menu, the box closes, and focus goes to the menu, which says the name. A
+  // document's page does the same, and Save Folder saves it.
+  var uploadForm = document.querySelector('[data-upload-form], [data-folder-form]');
   if (uploadForm) {
     uploadForm.addEventListener('keydown', function (e) {
       var el = e.target;
