@@ -3,7 +3,7 @@
 Three sign-in modes (AUTH_MODE, see webapp/config.py and docs/SETUP-IT.md):
 
   none   One person on their own computer. No sign-in; everything belongs to one built-in account.
-  local  Accounts with a password, created by an admin (on the Admin page, or `python -m webapp.users add`).
+  local  Accounts with a password, created by an admin (on the Admin Settings page, or `python -m webapp.users add`).
   sso    University single sign-on. A reverse proxy (Shibboleth, mod_auth_mellon, oauth2-proxy...) signs the
          person in and passes their user name in a header; the app trusts that header only when the proxy also
          sends the shared secret SSO_PROXY_SECRET.
@@ -276,13 +276,35 @@ def set_password(user_id, pw, must_change=False):
 
 
 def all_users():
-    """Every account with its current number of documents, for the admin page."""
+    """Every account with its current number of documents, for the Admin Settings page."""
     with db.connect() as con:
         rows = con.execute("SELECT u.*, (SELECT COUNT(*) FROM jobs j WHERE j.owner_id=u.id) AS docs_now, "
                            "(SELECT COUNT(*) FROM jobs j WHERE j.owner_id=u.id AND j.status IN ('queued','running'))"
                            " AS docs_waiting FROM users u ORDER BY LOWER(COALESCE(NULLIF(u.display_name,''), u.username))"
                            ).fetchall()
     return [_row(r) for r in rows]
+
+
+ACTIVE_DAYS, AWAY_DAYS = 30, 90          # "active" on the Admin Settings page; "haven't signed in for a while" on the Accounts page
+# what the Accounts page sorts by: {name: (value, whether the largest comes first)}
+SORTS = {"name": (lambda u: u["name"].casefold(), False), "email": (lambda u: u["username"].casefold(), False),
+         "documents": (lambda u: u["docs_now"], True), "active": (lambda u: u["last_seen"] or 0, True)}
+
+
+def counts() -> dict:
+    with db.connect() as con:
+        r = con.execute("SELECT COUNT(*), COALESCE(SUM(last_seen >= ?), 0) FROM users", (time.time() - ACTIVE_DAYS * 86400,)).fetchone()
+    return {"total": r[0], "active": r[1]}
+
+
+def find(q="", show="", sort="active", down=True) -> list:
+    """The accounts whose name or email holds every word of q. show: "admins", "away" (no visit for AWAY_DAYS, or never),
+    or everyone."""
+    words, since = q.casefold().split(), time.time() - AWAY_DAYS * 86400
+    found = [u for u in all_users()
+             if all(w in f"{u['display_name']} {u['username']} {u['email']}".casefold() for w in words)
+             and (show != "admins" or u["is_admin"]) and (show != "away" or (u["last_seen"] or 0) < since)]
+    return sorted(found, key=SORTS[sort][0], reverse=down)          # equal ones stay in order of name
 
 
 def admin_count():

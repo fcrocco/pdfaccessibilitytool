@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% from "_macros.html" import csrf_field, text_field %}
+{% from "_macros.html" import csrf_field, problem_table, text_field %}
 {% block content %}
-<h1>Admin: Accounts and Usage</h1>
-<p>Administrators manage accounts and see how much the tool is used. They can open someone else’s document only when that person reports a problem with it.</p>
+<h1>Admin Settings</h1>
+<p>Manage accounts, set the contact email, and see how the tool is doing. You can open someone else’s document only when that person reports a problem with it.</p>
 
 {% if new_password and created %}
 <div class="notice" role="status">
@@ -20,23 +20,9 @@
   <li>Documents kept on the server: {{ queue.values() | sum }} (each is deleted {{ settings.retention_days }} days after upload)</li>
 </ul>
 
-<h2 id="accounts">Accounts</h2>
-<table class="data" aria-labelledby="accounts">
-  <thead><tr><th scope="col">Name</th><th scope="col">{{ 'Email' if settings.auth_mode == 'local' else 'Sign-in name' }}</th><th scope="col">Role</th><th scope="col">Documents now</th><th scope="col">Uploaded in total</th><th scope="col">AI requests in total</th><th scope="col">Last active</th></tr></thead>
-  <tbody>
-  {% for a in accounts %}
-  <tr>
-    <th scope="row"><a href="/admin/users/{{ a.id }}">{{ a.display_name or a.username }}</a>{% if a.blocked %} (turned off){% endif %}</th>
-    <td>{{ a.username }}</td>
-    <td>{{ 'Admin' if a.is_admin else 'Member' }}</td>
-    <td>{{ a.docs_now }}{% if a.docs_waiting %} ({{ a.docs_waiting }} in line){% endif %}</td>
-    <td>{{ a.uploads_total }}</td>
-    <td>{{ a.ai_requests_total }}</td>
-    <td>{{ (a.last_seen | when) or 'Never' }}</td>
-  </tr>
-  {% endfor %}
-  </tbody>
-</table>
+<h2>Accounts</h2>
+<p>{{ '{:,}'.format(accounts.total) }} account{{ '' if accounts.total == 1 else 's' }}, {{ '{:,}'.format(accounts.active) }} active in the last 30 days.</p>
+<p><a class="button button-plain" href="/admin/accounts">See All Accounts</a></p>
 
 <h2>Add an Account</h2>
 {% if settings.auth_mode == 'sso' %}
@@ -71,10 +57,8 @@
 
 <h2 id="error-log">Error Log</h2>
 {% if problem_log %}
-<p>Problems in the last 90 days.</p>
-<table class="data" aria-labelledby="error-log">
-  <thead><tr><th scope="col">Date</th><th scope="col">What went wrong</th><th scope="col">Documents</th></tr></thead>
-  <tbody>{% for p in problem_log %}<tr><td>{{ p.at | day }}</td><th scope="row">{{ p.what }}</th><td>{{ p.documents or '—' }}</td></tr>{% endfor %}</tbody>
-</table>
+<p>{% if problem_log | length > 5 %}The five latest of {{ '{:,}'.format(problem_log | length) }} problems{% else %}Problems{% endif %} in the last 90 days.</p>
+{{ problem_table(problem_log[:5]) }}
+<p><a class="button button-plain" href="/admin/errors">See the Full Error Log</a></p>
 {% else %}<p>No problems in the last 90 days.</p>{% endif %}
 {% endblock %}

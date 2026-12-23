@@ -2,7 +2,7 @@
 {% from "_macros.html" import csrf_field, text_field %}
 {% block content %}
 <h1>Manage Account: {{ account.display_name or account.username }}</h1>
-<p><a href="/admin">Back to all accounts</a></p>
+<p><a href="/admin/accounts">Back to all accounts</a></p>
 {% if new_password %}
 <div class="notice" role="status">
   <p>New temporary password for <strong>{{ account.username }}</strong> (it isn’t shown again). They choose their own the next time they sign in, and they were signed out everywhere:</p>

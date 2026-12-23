@@ -78,11 +78,13 @@ All settings are environment variables, listed with explanations in `.env.exampl
 
 ## Sign-in and accounts
 
-Every document belongs to the account that uploaded it. Only that person can open it, its review,
-and its downloads; anyone else gets "No such document". Admins see an **Admin** page with each account's usage
-(documents now, uploads and AI requests in total, last active) and can add accounts, give admin rights, turn
-off sign-in, or remove an account together with all its documents. Admins can't open other people's documents.
-The AI settings page affects everyone, so on a shared server only admins can change it.
+Every document belongs to the account that uploaded it. Only that person can open it, its review, and its
+downloads; anyone else gets "No such document". Admins see an **Admin Settings** page, where they can add accounts,
+and an **Accounts** page with each account's documents and last visit, which they can search, sort, filter, and
+download as a CSV file (no passwords or document names). Opening an account shows its full usage and lets them give
+admin rights, turn off sign-in, or remove an account together with all its documents. The **Error Log** page lists
+the tool's own problems for 90 days, without file names or people. Admins can't open other people's documents. The
+AI settings page affects everyone, so on a shared server only admins can change it.
 
 Documents wait in one line, and people take turns: each person's next document goes before anyone's second
 one, so a person uploading a whole semester of readings doesn't hold up a colleague with one handout.
@@ -101,7 +103,7 @@ What IT provides, and sets in `/etc/pdfa11y.env` (or `.env` for Docker):
 
 1. Register the tool with the campus identity provider as a SAML service provider or OIDC client, with the
    tool's address (for example `https://pdfa11y.example.edu`). Release at least a stable user name
-   (eppn, uid or email); display name and email are optional and only shown on the Admin page.
+   (eppn, uid or email); display name and email are optional and only shown on the Admin Settings page.
 2. Protect **every path** of the site in the proxy except `/healthz`.
 3. Have the proxy set these request headers, overwriting anything the browser sent:
    - `X-Remote-User`: the user name (required). Other names work: set `SSO_USER_HEADER`.
@@ -112,7 +114,7 @@ What IT provides, and sets in `/etc/pdfa11y.env` (or `.env` for Docker):
 4. Settings: `AUTH_MODE=sso`, `SSO_PROXY_SECRET=<the value>`, `ADMIN_USERS=<your user name>` (and any other
    admins), `SSO_LOGOUT_URL=<the campus sign-out page>`, and `SSO_AUTO_CREATE=1` (anyone the sign-on lets in
    gets an account on first visit; limit who that is in the identity provider or the proxy) or `0` (only
-   people an admin added on the Admin page, by their university user name).
+   people an admin added on the Admin Settings page, by their university user name).
 5. Keep the app listening on 127.0.0.1 only (the default) so the proxy is the only way in.
 
 Apache with Shibboleth, for example:
@@ -147,7 +149,7 @@ cd /opt/pdfa11y && sudo -u pdfa11y env $(grep -v '^#' /etc/pdfa11y.env | xargs) 
 ```
 
 It prints a temporary password; the person chooses their own at first sign-in. After that, admins add accounts
-on the Admin page. With passwords, each person's sign-in name is their email (university emails preferred,
+on the Admin Settings page. With passwords, each person's sign-in name is their email (university emails preferred,
 personal emails allowed), typed in any mix of upper and lower case. Older accounts with a plain name keep
 working; an admin can switch one to an email on its Manage Account page. Password rules follow NIST SP 800-63B-4 (passwords as the only sign-in factor): at least 15 characters, up to 256, any characters including spaces and Unicode (normalized to NFC), no mix-of-characters rules, no scheduled changes, a "Show password" box, and paste allowed. New passwords are checked against a local blocklist of common and leaked passwords (`webapp/blocklists/common_passwords.txt.gz`, built from the MIT-licensed SecLists password lists; nothing is sent to an outside service), simple runs and repeats, and passwords made mostly of the person's email or words about the tool. Existing passwords keep working. Passwords are stored as scrypt hashes; repeated wrong passwords lock that name for 15
 minutes; sign-ins last `SESSION_HOURS` (20; keep it at 20 or more, because WCAG 2.1 SC 2.2.1 allows a time limit with no warning only if it is at least 20 hours). Use HTTPS. `python -m webapp.users reset NAME` prints a new
@@ -157,7 +159,7 @@ temporary password if an admin is locked out.
 
 `AUTH_MODE=none` (the default): no sign-in, one built-in account. Documents uploaded before accounts existed
 belong to that built-in account; if the server later switches to `local` or `sso`, they stay with it (an admin
-can remove it from the Admin page).
+can remove it from the Admin Settings page).
 
 ## AI alt text (optional)
 

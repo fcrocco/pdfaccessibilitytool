@@ -45,7 +45,7 @@ node tests/a11y/check_app_pages.js http://localhost:8000 <job_id> /tmp/a11y.json
 
 Every document has an `owner_id`; `main.get_job(request, id)` returns 404 for anyone else's document, so every
 route that takes a job id must go through it. `tests/test_multiuser.py` covers sign-in, privacy, the queue and
-the admin page. To check the sign-in and admin pages for accessibility, run the server with `AUTH_MODE=local`
+the Admin Settings page. To check the sign-in and admin pages for accessibility, run the server with `AUTH_MODE=local`
 and pass `LOGIN_USER` and `LOGIN_PASSWORD` (an admin) to `check_app_pages.js`.
 
 ## Rules for changes

@@ -120,7 +120,7 @@ def _log_run(job_id, n, result):
 
 
 def _note(what, job_id):
-    """The Error Log on the Admin page; it must never fail a job."""
+    """The Error Log on the Admin Settings page; it must never fail a job."""
     try:
         problems.record(what, job_id)
     except Exception as e:
