@@ -153,6 +153,14 @@
     });
   }
 
+  // Review steps: Enter in a box does nothing, so the page doesn't jump while someone types. Only the buttons send it.
+  // Without JavaScript, Enter saves what was typed and stays on the step (the hidden "keep" button).
+  Array.prototype.forEach.call(document.querySelectorAll('button[name="action"][value="keep"]'), function (keep) {
+    keep.form.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT') e.preventDefault();
+    });
+  });
+
   // Move focus to the error summary so screen reader users hear it first.
   var summary = document.getElementById('error-summary');
   if (summary) summary.focus();
