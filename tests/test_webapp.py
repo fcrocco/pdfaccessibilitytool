@@ -1048,3 +1048,22 @@ def test_deleting_leaves_neither_the_file_nor_its_name(app_env, how, caplog):
     assert name.encode() not in db_file.read_bytes()
     assert name not in "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("webapp"))
     assert job_id in caplog.text                       # the log still says which run it was
+
+
+def test_form_box_picture_shows_where_the_box_is(app_env):
+    """A box in an empty part of the page isn't shown as a blank picture: it reaches the nearest printed words."""
+    import pymupdf
+    from webapp.main import _with_words
+    with pymupdf.open() as d:
+        p = d.new_page()
+        p.insert_text((72, 100), "Comments for the registrar:")
+        p.insert_text((72, 700), "Page one of the form")
+        box = pymupdf.Rect(300, 300, 450, 320)
+        near = _with_words(p, box, pymupdf.Rect(40, 270, 510, 336))
+        assert "Comments for the registrar:" in p.get_text(clip=near) and box in near and "Page one" not in p.get_text(clip=near)
+        # words are close: the picture stays small, and cuts no line in half
+        close = _with_words(p, pymupdf.Rect(230, 90, 400, 104), pymupdf.Rect(0, 92, 460, 120))
+        assert close.height < 45 and "Comments for the registrar:" in p.get_text(clip=close) and close.y0 < 90
+        # a scanned form has no text to look for
+        blank = d.new_page()
+        assert _with_words(blank, box, pymupdf.Rect(40, 270, 510, 336)).height > 200

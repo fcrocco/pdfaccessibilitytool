@@ -1029,6 +1029,32 @@ def _fields_page(request, job, **kw):
                         rows=_field_rows(jobs.load_result(job), jobs.load_review(job["id"])), **kw)
 
 
+def _with_words(pg, r, clip):
+    """clip, grown until it holds printed words that show where the box r sits: a box in an empty part of the page would
+    look blank. Lines it would cut through are taken in whole. On a page without readable text, a third of the page."""
+    import pymupdf
+    lines = {}
+    for w in pg.get_text("words"):
+        if w[4].strip(" ._-") and not pymupdf.Rect(w[:4]) in r:
+            lines.setdefault(w[5:7], []).append(w)
+    lines = [(pymupdf.Rect(min(w[0] for w in ws), min(w[1] for w in ws), max(w[2] for w in ws), max(w[3] for w in ws)), len(ws))
+             for ws in lines.values()]
+    away = lambda b: max(b.y0 - r.y1, r.y0 - b.y1, 0) + max(b.x0 - r.x1, r.x0 - b.x1, 0) / 4      # beside comes before above
+    if not lines:
+        return pymupdf.Rect(pg.rect.x0, r.y0 - pg.rect.height / 6, pg.rect.x1, r.y1 + pg.rect.height / 6) & pg.rect
+    lines.sort(key=lambda b: away(b[0]))
+    if sum(n for b, n in lines if b in clip) < 3:
+        n = 0
+        for b, count in lines:
+            clip, n = clip | (b + (-8, -8, 8, 8)), n + count
+            if n >= 3:
+                break
+    cut = [b for b, _ in lines if b.height < 30 and b.x1 > clip.x0 and b.x0 < clip.x1 and b.y1 > clip.y0 and b.y0 < clip.y1]
+    if cut:
+        clip = pymupdf.Rect(clip.x0, min(clip.y0, min(b.y0 for b in cut) - 3), clip.x1, max(clip.y1, max(b.y1 for b in cut) + 3))
+    return clip & pg.rect
+
+
 @app.get("/jobs/{job_id}/field-image/{key}.png")
 def field_image(request: Request, job_id: str, key: str):
     """The printed form around one fill-in box, with the box outlined, so the reviewer sees what it answers."""
@@ -1041,7 +1067,7 @@ def field_image(request: Request, job_id: str, key: str):
     with pymupdf.open(jobs.source_path(job["id"])) as d:
         pg = d[box["page"] - 1]
         r = pymupdf.Rect(box["rect"])
-        clip = pymupdf.Rect(r.x0 - 260, r.y0 - 30, r.x1 + 60, r.y1 + 16) & pg.rect
+        clip = _with_words(pg, r, pymupdf.Rect(r.x0 - 260, r.y0 - 30, r.x1 + 60, r.y1 + 16) & pg.rect)
         pg.draw_rect(r + (-2, -2, 2, 2), color=(0.8, 0, 0), width=2)
         png = pg.get_pixmap(dpi=110, clip=clip, annots=False).tobytes("png")
     return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=600"})
