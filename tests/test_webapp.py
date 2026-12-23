@@ -300,8 +300,13 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0]
     assert "AI suggests picture descriptions. It doesn’t change your words. It runs on our own system" in home
     assert "Your files are deleted after 30 days, so download your finished copies before then." in home
+    models = tmp_path / "layout"                # scanned files are mentioned only where the models for them are installed
+    models.mkdir()
+    monkeypatch.setenv("LAYOUT_MODEL_DIR", str(models))
+    assert "For scanned files" not in client.get("/about").text
+    (models / "model.safetensors").touch()
     about = client.get("/about").text           # says what AI does, without the server address
-    assert "For scanned files" not in about              # said only where the models for scans are installed
+    assert "For scanned files, the tool uses text recognition and small AI models on our own system" in about
     assert "suggests picture descriptions" in about and "It runs on our own system." in about and "127.0.0.1" not in about
     env = ais.env_for_jobs()
     assert env["ALT_PROVIDER"] == "openai-compatible" and env["ALT_API_KEY"] == "secret-key-1234"
@@ -545,7 +550,7 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     assert webapp.jobs.formulas_status(m, webapp.jobs.load_review(job_id)) == {"total": 2, "left": 0, "missing": 0}
     assert said() == "AI suggested formulas for this document, and a person approved them."
     made = client.get(f"/jobs/{job_id}/files/report").text.split('id="changes-made"')[1]
-    assert "→ “x_1”" in made and ", left as text</li>" in made
+    assert "changed to “x_1”" in made and ", left as text</li>" in made
     # an approval can be taken back; other LaTeX is a new answer to approve
     fp = client.get(f"/jobs/{job_id}/formulas").text
     i = row_of(fp, "1.0")
