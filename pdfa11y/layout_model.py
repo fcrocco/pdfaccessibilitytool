@@ -125,6 +125,16 @@ def pictures(img, threshold: float = 0.5, min_area: float = 0.015, regions=None)
     return sorted(boxes, key=lambda b: (b[1], b[0]))
 
 
+def shares(img, regions) -> tuple:
+    """How much of the page the model takes for text of any kind, and for pictures (0 to 1 each, overlaps counted
+    twice), from its regions (find_regions)."""
+    area = {True: 0.0, False: 0.0}
+    for r in regions or ():
+        x0, y0, x1, y1 = r["box"]
+        area[str(r["label"]).lower() in ("picture", "chart")] += (x1 - x0) * (y1 - y0) / (img.width * img.height)
+    return round(area[False], 3), round(area[True], 3)
+
+
 TABLE_DIR = os.path.join(_HERE, "models", "tableformer-accurate")
 _table_model = None
 

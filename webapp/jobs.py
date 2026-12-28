@@ -84,6 +84,10 @@ def review_changes(before: dict, after: dict) -> list:
     for w in sorted(set(fa) | set(fb)):
         if fa.get(w) != fb.get(w):
             out.append(f"OCR correction: “{w}” → “{fb[w]}”" if w in fb else f"OCR correction removed: “{w}” → “{fa[w]}”")
+    for k, b in (after.get("unread_pages") or {}).items():
+        a = (before.get("unread_pages") or {}).get(k) or {}
+        if a.get("alt") != b.get("alt"):
+            out.append(f"Scanned page {b.get('page')} that couldn’t be read: description changed from “{a.get('alt') or ''}” to “{b.get('alt') or ''}”")
     ra, rb = before.get("text_review") or {}, after.get("text_review") or {}
     for k in sorted(rb):
         a, b = ra.get(k) or {}, rb[k]
@@ -205,6 +209,14 @@ def merge_result_into_review(job_id, result: dict, math_before: dict | None = No
         review["alts_set_aside"] = aside
     else:
         review.pop("alts_set_aside", None)
+    # scanned pages that couldn't be read, with the description filled in; a page not asked about before opens the step
+    known, unread = review.get("unread_pages") or {}, result.get("unreadable_pages") or []
+    if any(u["key"] not in known for u in unread):
+        review["ocr_reviewed"] = False
+    review.pop("unread_pages", None)
+    if unread:
+        review["unread_pages"] = {u["key"]: known.get(u["key"]) or {"page": u["page"], "alt": u["alt"], "filled_in": u["filled_in"]}
+                                  for u in unread}
     for key, a in (result.get("alts") or {}).items():
         if key in review["alts"]:
             continue
@@ -249,6 +261,11 @@ def drop_stale_table_answers(review: dict, result: dict) -> list:
     return gone
 
 
+def _described(review: dict) -> dict:
+    """The descriptions of unreadable scanned pages that a person changed from the one filled in, by picture."""
+    return {k: v["alt"] for k, v in sorted((review.get("unread_pages") or {}).items()) if v.get("alt") != v.get("filled_in")}
+
+
 def inputs_hash(review: dict) -> str:
     """Fingerprint of everything that changes the output (approvals alone do not)."""
     # An equation's approval does change the output: AI-drafted LaTeX is shown as MathML only once approved.
@@ -256,6 +273,9 @@ def inputs_hash(review: dict) -> str:
                         + ([bool(v.get("approved"))] if v.get("latex") else [])
                         for k, v in sorted(review.get("alts", {}).items())},
                "fixes": dict(sorted((review.get("fixes") or {}).items()))}
+    described = _described(review)
+    if described:
+        content["unread_pages"] = described
     if review.get("keep_as_read"):
         content["keep_as_read"] = sorted(review["keep_as_read"])
     if review.get("table_fixes"):
@@ -302,6 +322,10 @@ def write_sidecars(job_id, review: dict, rdir: str):
         fixes["__table_cells__"] = dict(review["table_fixes"])
         if review.get("table_read"):
             fixes["__table_read__"] = dict(review["table_read"])
+    described = _described(review)
+    if described:
+        # what the reviewer says about scanned pages that couldn't be read (Review Scanned Text)
+        fixes["__unread_pages__"] = described
     if review.get("field_labels"):
         # names the reviewer gave a form's fill-in boxes (Review Form Boxes)
         fixes["__field_labels__"] = dict(review["field_labels"])

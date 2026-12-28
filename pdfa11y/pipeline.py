@@ -381,10 +381,12 @@ def gather_images(doc, icons: dict, ocr: bool = False, words: dict | None = None
     images, contexts, kinds = {}, {}, {}
     first = {}
     for b in doc.blocks:
-        if b.kind == "figure":
+        if b.kind == "figure" and not getattr(b, "unread", None):
             first.setdefault(b.img_id, b.img_bytes)
     inside = dict(zip(first, read_picture_words(list(first.values()), kept=words))) if ocr else {}
     for i, b in enumerate(doc.blocks):
+        if getattr(b, "unread", None):            # a scanned page that couldn't be read: Review Scanned Text asks
+            continue
         if b.kind == "figure":
             if b.img_id in images:                # the same image again (logo on every page): described once
                 continue
@@ -1024,6 +1026,8 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     fixes = json.load(open(fixes_json)) if fixes_json else {}
     # names the reviewer gave a form's fill-in boxes (Review Form Boxes page), by box
     field_labels = fixes.pop("__field_labels__", {}) if isinstance(fixes, dict) else {}
+    # the reviewer's descriptions of scanned pages that couldn't be read (Review Scanned Text), by picture
+    unread_answers = fixes.pop("__unread_pages__", {}) if isinstance(fixes, dict) else {}
     text_answers = fixes.pop("__text_review__", {}) if isinstance(fixes, dict) else {}      # text_review.apply
     scan_raw_lines = None
     if split:
@@ -1141,6 +1145,17 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                               "needs_review": not e.get("approved")}
             if e.get("approved"):
                 alts[b.img_id]["approved"] = True
+    # scanned pages that couldn't be read: described in Review Scanned Text, never by the AI
+    from . import unread
+    unread_pages, spoken = [], {}
+    for b in doc.blocks:
+        if getattr(b, "unread", None):
+            said = unread.description(b.unread["page"], b.unread["side"])
+            text = " ".join(str((unread_answers or {}).get(b.img_id) or "").split()) or said
+            unread_pages.append(dict(b.unread, filled_in=said, alt=text))
+            printed[b.img_id] = b.img_bytes
+            spoken[b.img_id] = {"alt": text, "decorative": False, "source": "tool" if text == said else "reviewer",
+                                "needs_review": False}
     if on:
         alt_cache_put(fp, reuse, words)
     with open(os.path.join(outdir, f"{name}_ai_log.json"), "w") as f:
@@ -1183,7 +1198,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
             json.dump(log, f, indent=1)
 
     # ---- render
-    html_str = render.render_html(doc, alts, icons)
+    html_str = render.render_html(doc, {**alts, **spoken}, icons)
     # the tool fixes what it finds wrong before a person sees it: a lost notice, title, or author is put back
     html_str, restored = allowed_changes.restore_attribution(html_str, doc, notices)
     if restored:
@@ -1200,7 +1215,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     html_path = os.path.join(outdir, f"{name}_accessible.html")
     pdf_path = os.path.join(outdir, f"{name}_accessible.pdf")
     has_math = any(b.kind == "equation" for b in doc.blocks) or bool(getattr(doc, "math", None))
-    pdf_html = render.render_html(doc, alts, icons, for_pdf=True) if has_math else html_str
+    pdf_html = render.render_html(doc, {**alts, **spoken}, icons, for_pdf=True) if has_math else html_str
     if has_math and restored:
         pdf_html, _ = allowed_changes.restore_attribution(pdf_html, doc, notices)
     # ---- content fidelity: the copy must say what the original says (see verify.content_check), and every change is
@@ -1253,14 +1268,14 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     lap("allowed-changes check")
     from .scan_cache import fingerprint
     render.render_pdf(pdf_html, pdf_path, doc.title, fingerprint(upload),
-                      carried.build(doc, alts, images, notice))
+                      carried.build(doc, {**alts, **spoken}, {**images, **printed}, notice))
     lap("build the PDF")
     pdf_text = verify.pdf_matches_html(pdf_path, pdf_html)
     lap("PDF text check")
     attribution = allowed_changes.attribution_check(src, doc, html_str, pdf_path, notices, pdf_text["identical"])
     # every picture on the original's pages is in both copies, unchanged (or an allowed page-layout difference)
     images_kept = verify.image_check(src, html_str, pdf_path, set(scan_pages) if split else scanned,
-                                     getattr(doc, "composite_figures", ()))
+                                     getattr(doc, "composite_figures", ()), {u["page"] for u in unread_pages})
     lap("picture check")
 
     # ---- verify (independent of the remediation code paths)
@@ -1288,6 +1303,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "notes": doc.notes, "alts": {k: {kk: vv for kk, vv in v.items()} for k, v in alts.items()},
         "alt_kinds": kinds, "contexts": contexts,
         "low_conf_words": getattr(doc, "low_conf_words", [])[:80],
+        "unreadable_pages": unread_pages,
         "ocr_suspects": suspects, "fixes_applied": applied_fixes,
         "content_check": content, "pdf_text_check": pdf_text, "image_check": images_kept,
         "allowed_changes_check": allowed,

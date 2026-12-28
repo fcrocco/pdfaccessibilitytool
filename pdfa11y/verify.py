@@ -1312,9 +1312,11 @@ def _pdf_images(pdf_path: str) -> list:
     return out
 
 
-def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = False, composites=()) -> dict:
+def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = False, composites=(),
+                pictured=frozenset()) -> dict:
     """Every picture on the original's pages must be in the HTML page and in the PDF, unchanged, unless it is one
-    of the allowed page-layout differences. Returns counts plus the pictures that fail."""
+    of the allowed page-layout differences. Returns counts plus the pictures that fail. pictured: the scanned pages
+    kept as pictures because their text couldn't be read (unread.py)."""
     import io
     from PIL import Image
     src = pymupdf.open(src_pdf)
@@ -1335,6 +1337,9 @@ def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = Fals
         # scanned: True for a scan, or the scanned pages of a file of typed and scanned pages (pdfa11y/mixed.py)
         scan_page = scanned is True or (isinstance(scanned, (set, frozenset)) and page.number + 1 in scanned)
         if scan_page and abs(r) > 0.4 * abs(page.rect):
+            if page.number + 1 in pictured:
+                kept += 1
+                continue
             allowed[IMAGE_ALLOWED["scan"]] += 1
             continue
         if scan_page:

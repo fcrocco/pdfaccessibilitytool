@@ -39,36 +39,47 @@ def _invisible_text(page) -> bool:
 RUNNING_WORDS = 40
 # A page beside a scanned page (a chapter's title page, its short last page) needs only this many words.
 NEIGHBOR_WORDS = 10
+# This many marks that look like words, hardly any of them read with confidence, are print too poor to read. Of the
+# sample readings' charts with as many marks, the hardest has 27 in 100 read.
+POOR_MARKS, POOR_SHARE = 60, 0.15
 
 
 def _look(img) -> tuple:
-    """(words in running lines, words) Tesseract reads with confidence on a small picture of a page. A page scanned
-    sideways or upside down reads as many odd marks and few words, so only then are the other three turns tried."""
+    """(words in running lines, words) Tesseract reads with confidence on a small picture of a page, and whether it is
+    print too poor to read. A page scanned sideways or upside down reads as many odd marks and few words, so only then
+    are the other three turns tried."""
+    from . import unread
     from .extract_scan import _tess_data
 
     def read(im):
         d = _tess_data(im, config="--psm 3 --oem 1")
         lines, marks = {}, 0
+        n, sure = unread.count_words([{"words": d["text"], "conf": [float(c) for c in d["conf"]]}])
         for k, w in enumerate(d["text"]):
             marks += bool(re.search(r"\w", w))
             if float(d["conf"][k]) >= 70 and re.search(r"[^\W\d_]{2,}", w):
                 key = (d["block_num"][k], d["par_num"][k], d["line_num"][k])
                 lines[key] = lines.get(key, 0) + 1
-        return (sum(n for n in lines.values() if n >= 5), sum(lines.values())), marks
-    best, marks = read(img)
+        return (sum(n for n in lines.values() if n >= 5), sum(lines.values())), marks, (n, sure)
+    best, marks, (n, sure) = read(img)
+    poor = n >= POOR_MARKS and sure / n < POOR_SHARE
     if best[0] < RUNNING_WORDS and marks >= 60:
         for turn in (90, 270, 180):
-            best = max(best, read(img.rotate(turn, expand=True))[0])
+            turned, _, (n, sure) = read(img.rotate(turn, expand=True))
+            best = max(best, turned)
+            poor = poor and not (n >= unread.ENOUGH_MARKS and sure / n >= unread.READABLE)   # (a chart set sideways)
             if best[0] >= RUNNING_WORDS:
                 break
-    return best
+    # (blurrier still: hardly a mark is read, but the page has the evenly spaced lines of print)
+    return *best, poor or best[1] < NEIGHBOR_WORDS and unread.looks_like_print(img)
 
 
 def text_scans(src: str, info: dict, workers: int = 4) -> set:
     """Pages (1-based) of a mostly typed file that are scans of printed text with no hidden text behind them: the
     typed reader would keep each one as a picture for a person to describe. Only pages that are mostly pictures with
     little typed text are looked at (audit's maybe_scan_pages), so most files take no time here. Photos, maps,
-    charts, and handwriting stay pictures. The same picture on several pages is a slide background, not a scan."""
+    charts, and handwriting stay pictures. A page of print too poor to read counts as a scan: the scan reader keeps it
+    as a picture and Review Scanned Text says so (unread.py). The same picture on several pages is a slide background, not a scan."""
     from collections import Counter
     from concurrent.futures import ThreadPoolExecutor
     from . import scan_cache
@@ -90,7 +101,7 @@ def text_scans(src: str, info: dict, workers: int = 4) -> set:
         for at in range(0, len(maybe), 2 * workers):  # a handful at a time, so a long file doesn't fill the memory
             part = maybe[at:at + 2 * workers]
             read.update(zip(part, pool.map(_look, [picture(p) for p in part])))
-    found = {p for p, (running, _) in read.items() if running >= RUNNING_WORDS}
+    found = {p for p, (running, _, poor) in read.items() if running >= RUNNING_WORDS or poor}
     for order in (sorted(read), sorted(read, reverse=True)):
         for p in order:
             if read[p][1] >= NEIGHBOR_WORDS and {p - 1, p + 1} & found:

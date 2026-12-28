@@ -18,7 +18,7 @@ import pytesseract
 from PIL import Image, ImageOps, ImageFilter
 
 from .model import Block, Document
-from . import language, layout_model
+from . import language, layout_model, unread
 
 # Pages are OCR'd in parallel processes; letting each Tesseract also start its own threads oversubscribes the
 # CPU and can make a page take many minutes instead of seconds.
@@ -459,6 +459,9 @@ def ocr_document(path: str, workers: int = 4):
     ocr_document.pictures = {}
     ocr_document.tables = {}
     ocr_document.formulas = {}
+    ocr_document.columns = set()                           # pages in two columns (the others with halves are spreads)
+    ocr_document.shares = {}                               # page -> the layout model's share of text, and of pictures
+    ocr_document.band_pictures = {}
     ocr_document.pt_scale = {}
     ocr_document.column_pages = 0
     ocr_document.deskewed = 0
@@ -483,11 +486,14 @@ def ocr_document(path: str, workers: int = 4):
                 h.paste(255, (0, 0, h.width, top))
             b = io.BytesIO(); band.save(b, "PNG")
             bands[len(jobs)] = (b.getvalue(), i + 1, 0)
+            ocr_document.band_pictures[i + 1] = b.getvalue()
         _model_pictures(img, g, i + 1, columns=col is not None, regions=regions)
+        ocr_document.shares[i + 1] = layout_model.shares(img, regions)
         spreads += g is not None and col is None
         ocr_document.column_pages = getattr(ocr_document, "column_pages", 0) + (col is not None)
         if col is not None:
             col_jobs.append(len(jobs))
+            ocr_document.columns.add(i + 1)
         for hidx, h in enumerate(halves):
             h, ang = deskew(h)
             ocr_document.deskewed = getattr(ocr_document, "deskewed", 0) + (ang != 0)
@@ -1115,11 +1121,19 @@ def _place_table(lines, tb, s, img, other=None, other_scale=1, number=1):
     return 1
 
 
+def _body_height(lines) -> float:
+    """The height of the running text's lines: of the long lines, or of any when none is long (a scan whose pages
+    couldn't be read, or with a few words on them)."""
+    hs = [L["h"] for L in lines if len(L["text"]) > 40] or [L["h"] for L in lines]
+    return st.median(hs) if hs else 20
+
+
 def build_document(path: str, source_name: str) -> Document:
     from . import scan_cache
     scan_cache.start(path)                                # the same PDF read before: its OCR is reused
     pages, spreads, npages = ocr_document(path)
     CORRECTIONS.clear(); DISPOSITIONS.clear(); TABLE_PNG.clear()
+    unread_pages = unread.set_apart(list(getattr(ocr_document, "halves", {}).keys()), pages, ocr_document, _dispose)
     nmodel = _place_model_pictures(list(getattr(ocr_document, "halves", {}).keys()), pages)
     FORMULA_PNG.clear()
     if _read_formulas():
@@ -1162,6 +1176,9 @@ def build_document(path: str, source_name: str) -> Document:
         if nconf:
             notes.append(f"Read {nconf} doubtful table number(s) a second time on their own; the second reading "
                          "agreed, so they are not listed for checking.")
+    if unread_pages:
+        notes.append(f"Kept {len(unread_pages)} scanned page(s) as pictures because their text couldn’t be read; each "
+                     "has a description to approve in Review Scanned Text.")
     if nmodel:
         notes.append(f"Kept {nmodel} picture(s) found by the layout model as images (any words OCR read inside them "
                      "were left out of the text and logged); alt text needs review.")
@@ -1271,7 +1288,7 @@ def build_document(path: str, source_name: str) -> Document:
 
     # --- footnotes: small type at the foot of the page, often in two columns; moved to a Notes section
     footnotes = []
-    _bh = st.median([L["h"] for p in clean for L in p if len(L["text"]) > 40]) if clean else 0
+    _bh = _body_height([L for p in clean for L in p])
     for p in clean:
         found = _take_footnotes(p, _bh)
         if found:
@@ -1283,7 +1300,7 @@ def build_document(path: str, source_name: str) -> Document:
 
     # --- body metrics
     allL = [L for p in clean for L in p]
-    body_h = st.median([L["h"] for L in allL if len(L["text"]) > 40])
+    body_h = _body_height(allL)
     gaps = []
     for p in clean:
         for a, b in zip(p, p[1:]):
@@ -1411,6 +1428,11 @@ def build_document(path: str, source_name: str) -> Document:
             continue
         if pp["kind"] == "figure":
             L = pp["lines"][0]
+            if L.get("unread"):                           # a page no text could be read from (unread.py)
+                fb = Block("figure", img_bytes=L["figure"], img_id=L["unread"]["key"], page=pp["page"])
+                fb.unread = L["unread"]
+                blocks.append(fb)
+                continue
             fb = Block("figure", img_bytes=L["figure"], img_id=f"scanfig-{L['page']}-{L['half']}-{int(L['y0'])}",
                        page=pp["page"], needs_review=True, review_note="figure cropped from a scanned page")
             blocks.append(fb)
@@ -1433,7 +1455,7 @@ def build_document(path: str, source_name: str) -> Document:
                 blocks[-1].scan_formula = pp["formula"]
                 blocks[-1].scan_noise = [L["text"] for L in pp["lines"]] if pp.get("noise") else []
     for a, b in zip(blocks, blocks[1:]):
-        if a.kind == "figure" and b.kind == "para" and re.match(r"(Figure|Fig\.|FIGURE)\s*\S+", b.text or ""):
+        if a.kind == "figure" and not getattr(a, "unread", None) and b.kind == "para" and re.match(r"(Figure|Fig\.|FIGURE)\s*\S+", b.text or ""):
             a.caption, b.kind = b.text, "drop"
     blocks = [b for b in blocks if b.kind != "drop"]
     if footnotes:
