@@ -1128,8 +1128,8 @@ def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts, la
     used = {f.get("id") for f in doc.math.values()}
     # (a person's LaTeX goes where the source's own formula matches)
     pool = [(fid, page, read if fid in edits else latex) for fid, page, _, read, latex in found
-            if fid not in used and fid not in keep_text]
-    pool += [(fid, page, read if fid in edits else latex) for fid, page, read, latex in unnum if fid not in keep_text]
+            if fid not in used]
+    pool += [(fid, page, read if fid in edits else latex) for fid, page, read, latex in unnum]
     left = [b for b in eqs if not getattr(b, "math", None) and not getattr(b, "math_kept", False) and b.text]
     if not pool or not left:
         return
@@ -1157,6 +1157,16 @@ def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts, la
         read, latex = latex, edits.get(fid, latex)
         c = conv.get(latex) or {}
         if "mathml" not in c:
+            continue
+        if fid in keep_text:
+            # the person chose to leave this one as it is: it is still matched to its equation, so that the
+            # equation is marked as settled (as under its number, above) and no other reader takes it up. Left out
+            # of the match, it was read by the next reader on the rebuild and came out as math under another name
+            counts["kept_as_text"] = counts.get("kept_as_text", 0) + 1
+            doc.math_unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read, "display": True,
+                                       "why": "you chose to leave it as styled text", "kept": True,
+                                       "orig_text": b.text})
+            b.math_kept = True
             continue
         off_place = layout.display(b, c["mathml"]) if layout is not None and fid not in edits \
             and fid not in layout_ok else None

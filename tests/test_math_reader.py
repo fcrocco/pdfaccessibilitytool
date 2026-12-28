@@ -866,3 +866,22 @@ def test_equations_with_the_same_printed_number_get_names_of_their_own():
     assert pipeline.unique_equation_keys(doc) == 2
     assert [b.img_id for b in blocks] == ["eq:1", "eq:2", "eq:1-p9-2", "eq:1-p9-3", "eq:1"]
     assert pipeline.unique_equation_keys(doc) == 0          # the same names on every build
+
+
+def test_an_equation_left_as_text_stays_so_when_its_number_differs_from_the_source():
+    # the source numbers it 9.9 and this copy prints 1.2, so it is found by what it shows. "Leave as text" must
+    # still mark the equation as settled; left out of the match, the next reader took it up on the rebuild.
+    latex = r"\alpha+\beta+\gamma+\delta=x+y+z+w"
+    c = mr.convert([latex])[0]
+    text = "".join(mr.mathml_chars(c["mathml"])[0][0])
+    out = {}
+    for keep in (frozenset(), frozenset({"ad1.9.9"})):
+        b = Block("equation", img_id="eq:1.2", text=text, page=1, caption="(1.2)")
+        doc = Document("t", "en", [b], "t.pdf", "born-digital")
+        doc.math, doc.math_unmatched = {}, []
+        counts = {"not_matched": 0, "used": 0}
+        mr._place_by_content(doc, [b], [], [("ad1.9.9", 1, latex, latex)], {latex: c}, {}, set(keep), counts)
+        out[bool(keep)] = (bool(getattr(b, "math", None)), getattr(b, "math_kept", False),
+                           [(u["id"], u.get("kept")) for u in doc.math_unmatched])
+    assert out[False] == (True, False, [])
+    assert out[True] == (False, True, [("ad1.9.9", True)])

@@ -177,6 +177,7 @@ def answer_review(webapp, job_id: str, result: dict, math: dict) -> dict:
     if layout:
         review["math_layout_ok"] = sorted(f["id"] for f in layout)
     given["formulas"] = {f["id"]: _formula_place(f) for f in keep + layout}
+    given["kept"] = len(keep)
     # scanned tables: the reviewer confirms what the tool shows (so the text doesn't change), for a few cells
     cells = _spread(result.get("table_suspects") or [], 10)
     if cells:
@@ -228,6 +229,12 @@ def round_trip_problems(webapp, job_id: str, given: dict, first: dict, second: d
         if k == "failed":
             # a picture without a description is a failure of the first build that the review is there to end
             a[k] = [c for c in a[k] if c in b[k] or "axe" not in c]
+        if k == "blocks" and a[k] != b[k]:
+            # "leave as text" puts back a scanned formula's printed text that the first build left out as scanner
+            # noise (pipeline.py, by design): up to one more paragraph for each formula left as text
+            more = b[k].get("para", 0) - a[k].get("para", 0)
+            if 0 < more <= given.get("kept", 0) and {**a[k], "para": 0} == {**b[k], "para": 0}:
+                continue
         if a[k] != b[k]:
             out.append(f"{k} changed in the rebuild: {a[k]} -> {b[k]}")
     return out
