@@ -17,11 +17,9 @@ def app_env(tmp_path_factory):
     data = tmp_path_factory.mktemp("data")
     os.environ.update({"DATA_DIR": str(data), "START_WORKERS": "0", "ALT_PROVIDER": "none",
                        "PILOT_USERNAME": "", "PILOT_PASSWORD": "", "AUTH_MODE": "none"})
-    import webapp.config
-    importlib.reload(webapp.config)
-    import webapp.users, webapp.db, webapp.jobs, webapp.worker, webapp.main
-    for m in (webapp.users, webapp.db, webapp.jobs, webapp.worker, webapp.main):
-        importlib.reload(m)
+    import webapp
+    from .conftest import reload_webapp
+    reload_webapp()
     from fastapi.testclient import TestClient
     with TestClient(webapp.main.app) as client:
         yield client, webapp, tmp_path_factory.mktemp("pdfs")

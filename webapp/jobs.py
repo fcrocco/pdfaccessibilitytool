@@ -193,6 +193,18 @@ def merge_result_into_review(job_id, result: dict, math_before: dict | None = No
     review = load_review(job_id)
     if math_before and math_after:
         carry_formula_answers(review, math_before, math_after)
+    drop_stale_table_answers(review, result)
+    # an entry whose picture this build doesn't have (it is cut differently now, or its equation is read as math) is
+    # set aside: it isn't shown or counted, and it comes back with its answer if the picture does
+    built, aside = result.get("alts") or {}, dict(review.get("alts_set_aside") or {})
+    for key in [k for k in review["alts"] if k not in built]:
+        aside[key] = review["alts"].pop(key)
+    for key in [k for k in aside if k in built]:
+        review["alts"][key] = aside.pop(key)
+    if aside:
+        review["alts_set_aside"] = aside
+    else:
+        review.pop("alts_set_aside", None)
     for key, a in (result.get("alts") or {}).items():
         if key in review["alts"]:
             continue
@@ -205,6 +217,36 @@ def merge_result_into_review(job_id, result: dict, math_before: dict | None = No
         }
     save_review(job_id, review)
     return review
+
+
+def note_table_reads(review: dict, result, fill_only: bool = False) -> None:
+    """Beside each checked number of a scanned table, what its cell read when the person answered (from the build they
+    looked at). A cell is known by its place, so the engine gives the answer only to a cell that still reads the same.
+    fill_only: only for answers saved before this was kept."""
+    fixes = review.get("table_fixes") or {}
+    reads = {sp.get("key"): sp.get("read_as") for sp in (result or {}).get("table_suspects") or []}
+    kept = {k: v for k, v in (review.get("table_read") or {}).items() if k in fixes}
+    for k in fixes:
+        if k in reads and not (fill_only and k in kept):
+            kept[k] = reads[k]
+    if kept:
+        review["table_read"] = kept
+    else:
+        review.pop("table_read", None)
+
+
+def drop_stale_table_answers(review: dict, result: dict) -> list:
+    """After a build: a checked number whose cell is gone, or reads differently from when the person answered, was not
+    used (pipeline.apply_fixes), so it is dropped and the cell is asked about again. Returns the dropped keys."""
+    fixes, reads = review.get("table_fixes") or {}, review.get("table_read") or {}
+    now = {sp.get("key"): sp.get("read_as") for sp in result.get("table_suspects") or []}
+    gone = [k for k in fixes if k not in now or (k in reads and reads[k] != now[k])]
+    for k in gone:
+        fixes.pop(k, None)
+        reads.pop(k, None)
+    if "table_read" in review and not reads:
+        review.pop("table_read")
+    return gone
 
 
 def inputs_hash(review: dict) -> str:
@@ -238,7 +280,8 @@ def inputs_hash(review: dict) -> str:
 def write_sidecars(job_id, review: dict, rdir: str):
     """The engine's input files for a rebuild: the reviewed alt text and the OCR corrections."""
     alt = {}
-    for k, v in review.get("alts", {}).items():
+    # (with the answers set aside: a picture that comes back in this build takes its answer straight away)
+    for k, v in {**(review.get("alts_set_aside") or {}), **review.get("alts", {})}.items():
         e = {"alt": v.get("alt", ""), "decorative": bool(v.get("decorative")),
              "source": "reviewer" if v.get("approved") else (v.get("source") or "ai-draft"),
              "needs_review": not v.get("approved"), "approved": bool(v.get("approved"))}
@@ -257,6 +300,8 @@ def write_sidecars(job_id, review: dict, rdir: str):
     if review.get("table_fixes"):
         # numbers in scanned tables, checked against the page one cell at a time
         fixes["__table_cells__"] = dict(review["table_fixes"])
+        if review.get("table_read"):
+            fixes["__table_read__"] = dict(review["table_read"])
     if review.get("field_labels"):
         # names the reviewer gave a form's fill-in boxes (Review Form Boxes)
         fixes["__field_labels__"] = dict(review["field_labels"])

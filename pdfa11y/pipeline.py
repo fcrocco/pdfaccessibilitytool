@@ -59,10 +59,18 @@ def apply_fixes(doc, fixes: dict) -> int:
     fixes.pop("__keep_as_read__", None)             # used by extract_scan before this step
     # numbers in scanned tables the reviewer checked against the page, one cell at a time
     cells = fixes.pop("__table_cells__", {}) if isinstance(fixes, dict) else {}
+    # what each of those cells read when the reviewer answered. A cell is known by its place (table, row, column),
+    # and a later reading can put another number there: the answer goes only to a cell that still reads the same
+    seen_as = fixes.pop("__table_read__", {}) if isinstance(fixes, dict) else {}
+    if not isinstance(seen_as, dict):
+        seen_as = {}
     for b in doc.blocks:
         for sp in getattr(b, "scan_suspects", None) or []:
             right = (cells.get(sp.get("key")) or "").strip() if isinstance(cells, dict) else ""
             if not right or sp["r"] >= len(b.rows) or sp["c"] >= len(b.rows[sp["r"]]):
+                continue
+            if sp.get("key") in seen_as and seen_as[sp["key"]] != sp.get("read_as"):
+                sp["answer_for_other_reading"] = True      # asked again (webapp/jobs.py drops the answer)
                 continue
             wrong = b.rows[sp["r"]][sp["c"]]
             if wrong != right:
@@ -204,6 +212,25 @@ def suspect_words(doc, limit: int = 200):
                 continue
             seen.setdefault(w, txt[max(0, m.start() - 40):m.end() + 40].replace("\n", " "))
     return [{"word": w, "context": c} for w, c in list(seen.items())[:limit]]
+
+def unique_equation_keys(doc) -> int:
+    """A numbered equation is known by its printed number ("eq:12"), and a document can print a number twice
+    (numbering that starts again in each chapter or in an appendix). The first keeps the plain name; each later one
+    gets its page and order added, so two equations never share one spoken text or one review answer. Returns how
+    many were renamed."""
+    seen, n = set(), 0
+    for b in doc.blocks:
+        if b.kind != "equation" or not b.img_id:
+            continue
+        if b.img_id in seen:
+            base, k = b.img_id, 2
+            while f"{base}-p{b.page}-{k}" in seen:
+                k += 1
+            b.img_id = f"{base}-p{b.page}-{k}"
+            n += 1
+        seen.add(b.img_id)
+    return n
+
 
 def _block_text(b) -> str:
     if b.kind in ("para", "heading"):
@@ -972,6 +999,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         extract_digital.FIELD_LABELS = dict(field_labels) if isinstance(field_labels, dict) else {}
         doc = extract_digital.build_document(src, os.path.basename(src), outdir)
         icons = dict(extract_digital.ICON_STORE)
+    unique_equation_keys(doc)
     if ours:
         carried.drop_added(doc)          # its contents list and table names: added again, not read twice
     lap("read the original")
@@ -1214,7 +1242,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "html_counts": verify.html_counts(html_str),
         "seconds": round(time.time() - t0, 1),
         "step_seconds": steps,
-        "ai": {"allowed": ai, "provider": provider.name, "requests": len(ai_log)},
+        "ai": {"allowed": ai, "provider": provider.name, "requests": sum(1 for q in ai_log if not q.get("reused"))},
         "math": math_info,
         "blocks": {k: sum(1 for b in doc.blocks if b.kind == k) for k in
                    ("heading", "para", "list", "table", "figure", "aside", "toc")},

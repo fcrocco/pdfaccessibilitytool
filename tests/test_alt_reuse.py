@@ -293,3 +293,18 @@ def test_font_commands_in_spoken_equations_are_said_as_styles():
     assert _plain_speech("\\mathcal{F} sub k") == "script F sub k"
     assert _plain_speech("mathbb R to the n") == "double-struck R to the n"
     assert _plain_speech("mathematics") == "mathematics"
+
+
+def test_review_entries_of_pictures_that_are_gone_are_set_aside_and_come_back(monkeypatch):
+    from webapp import jobs
+    store = {"alts": {"fig-a": {"alt": "A chart", "approved": True}, "fig-old": {"alt": "A map", "approved": False}}}
+    monkeypatch.setattr(jobs, "load_review", lambda job_id: store)
+    monkeypatch.setattr(jobs, "save_review", lambda job_id, review: None)
+    # this build cuts the second picture differently: its old entry no longer waits for an approval
+    review = jobs.merge_result_into_review("j", {"alts": {"fig-a": {"alt": "x"}, "fig-new": {"alt": "A map, redrawn"}}})
+    assert list(review["alts"]) == ["fig-a", "fig-new"] and review["alts"]["fig-a"]["alt"] == "A chart"
+    assert review["alts_set_aside"] == {"fig-old": {"alt": "A map", "approved": False}}
+    assert all(k in review["alts"] for k in ("fig-a", "fig-new"))
+    # a later build has the old picture again: it comes back with what the person wrote
+    review = jobs.merge_result_into_review("j", {"alts": {"fig-a": {"alt": "x"}, "fig-old": {"alt": "y"}}})
+    assert review["alts"]["fig-old"]["alt"] == "A map" and review["alts_set_aside"] == {"fig-new": review["alts_set_aside"]["fig-new"]}

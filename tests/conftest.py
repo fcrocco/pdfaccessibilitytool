@@ -46,3 +46,18 @@ def make_pdf(path, scanned=False):
     doc.set_metadata({"title": ""})
     doc.save(path)
     return path
+
+
+def reload_webapp():
+    """Load the web app again with the settings now in os.environ. Every module of it, not a chosen few: one left
+    out (ai_settings, problems, ...) would keep the settings of the test file that loaded it first."""
+    import importlib
+    import sys
+    import webapp.config
+    importlib.reload(webapp.config)
+    import webapp.main
+    rest = sorted(n for n in sys.modules if n.startswith("webapp.") and n not in ("webapp.config", "webapp.main"))
+    for _ in range(2):          # twice, so that each one ends up holding the new copy of the others
+        for n in rest:
+            importlib.reload(sys.modules[n])
+    importlib.reload(webapp.main)

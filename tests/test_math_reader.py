@@ -855,3 +855,14 @@ def test_free_reader_upload_again_reuses_arxiv_and_model_readings(tmp_path, monk
     assert got["gd1.2"] == "m = \\frac{a}{b}"
     assert r3["math"]["arxiv"]["log"][0]["arxiv_lookup"].startswith("reused")
     assert r3["math"]["models"][-1]["reused"] == 1
+
+
+def test_equations_with_the_same_printed_number_get_names_of_their_own():
+    from pdfa11y import pipeline
+    blocks = [Block("equation", img_id="eq:1", page=2), Block("equation", img_id="eq:2", page=2),
+              Block("equation", img_id="eq:1", page=9), Block("equation", img_id="eq:1", page=9),
+              Block("figure", img_id="eq:1", page=9)]
+    doc = Document("t", "en", blocks, "t.pdf", "born-digital")
+    assert pipeline.unique_equation_keys(doc) == 2
+    assert [b.img_id for b in blocks] == ["eq:1", "eq:2", "eq:1-p9-2", "eq:1-p9-3", "eq:1"]
+    assert pipeline.unique_equation_keys(doc) == 0          # the same names on every build

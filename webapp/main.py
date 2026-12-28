@@ -714,6 +714,7 @@ async def scanned_save(request: Request, job_id: str):
         if k and v:
             table_fixes[k] = v
     review["table_fixes"] = table_fixes
+    jobs.note_table_reads(review, result)
     # automatic look-alike corrections the reviewer undid ("keep as OCR read")
     keep = {}
     for j in range(int(form.get("auto_count", 0) or 0)):

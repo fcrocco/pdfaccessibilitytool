@@ -16,11 +16,9 @@ def _load(tmp_path_factory, **env):
     os.environ.update({"DATA_DIR": str(tmp_path_factory.mktemp("data")), "START_WORKERS": "0", "ALT_PROVIDER": "none",
                        "PILOT_USERNAME": "", "PILOT_PASSWORD": "", "ADMIN_USERS": "", "SSO_PROXY_SECRET": "",
                        "SSO_AUTO_CREATE": "1", "MAX_QUEUED_PER_USER": "20", **env})
-    import webapp.config
-    importlib.reload(webapp.config)
-    import webapp.users, webapp.db, webapp.jobs, webapp.worker, webapp.main
-    for m in (webapp.users, webapp.db, webapp.jobs, webapp.worker, webapp.main):
-        importlib.reload(m)
+    import webapp
+    from .conftest import reload_webapp
+    reload_webapp()
     return saved
 
 
