@@ -998,12 +998,22 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     scanned = before["info"].get("scanned_pages", 0) >= 0.5 * before["info"]["pages"]
     # a file of typed pages and scanned pages (a JSTOR article's typed cover before the scans) is read page by
     # page, each page by the reader that fits it (pdfa11y/mixed.py); a file of one kind is read as before
-    from . import mixed
-    split = mixed.split_pages(src, before["info"], scanned)
+    from . import extract_scan, mixed
+    # scans with no hidden text behind them, in a file that is otherwise typed (the tool's own copy uploaded again
+    # keeps its pictures: a person has already described them)
+    found = set() if scanned or ours else mixed.text_scans(src, before["info"])
+    extract_scan.WHOLE_PAGES = found
+    beside = mixed.typed_beside(src, found) if found else {}
+    split = mixed.split_pages(src, before["info"], scanned, found, beside)
+    if found and not split:
+        scanned = True                     # no typed pages beside them: read as a scan
+    lap("look for scanned pages")
     math_src, math_scanned, typed_copy = src, scanned, None
     if split:
         typed_pages, scan_pages = split
-        typed_copy = mixed.only_pages(src, typed_pages, os.path.join(mixed.scratch(outdir), "typed-pages.pdf"))
+        typed_copy = mixed.only_pages(src, typed_pages, os.path.join(mixed.scratch(outdir), "typed-pages.pdf"),
+                                      beside)
+        typed_lines = verify.original_pdf_lines(typed_copy)
         # formulas are read on both kinds of pages: the typed pages' from their printed characters (on the copy
         # with only those pages), then the scanned pages' from their pictures (read_mixed_math)
         math_scanned, math_src = False, typed_copy
@@ -1029,7 +1039,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         extract_digital.FIELD_LABELS = dict(field_labels) if isinstance(field_labels, dict) else {}
         tdoc = extract_digital.build_document(typed_copy, os.path.basename(src), outdir)
         icons = dict(extract_digital.ICON_STORE)
-        doc = mixed.merge(sdoc, tdoc, typed_pages, scan_pages)
+        doc = mixed.merge(sdoc, tdoc, typed_pages, scan_pages, beside, typed_lines)
         scanned = True                     # it has scanned pages: proofreading, and the scan rules of the checks
     elif scanned:
         from . import extract_scan
@@ -1071,7 +1081,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
                              f"({'), ('.join(left[:30])}){', and more' if len(left) > 30 else ''}. Check "
                              f"{'it' if total - back == 1 else 'them'} against the original.")
     if split:
-        orig_lines = mixed.lines_in_page_order(verify.original_pdf_lines(typed_copy), scan_raw_lines, typed_pages)
+        orig_lines = mixed.lines_in_page_order(typed_lines, scan_raw_lines, typed_pages, beside)
         doc.raw_lines = orig_lines
     else:
         orig_lines = doc.raw_lines if scanned else verify.original_pdf_lines(src)

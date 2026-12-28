@@ -215,3 +215,132 @@ def test_justified_article_columns_are_not_regrouped():
     blocks = [para(1, 72, 100, 20, "above"), para(1, 72, 500, 10, "L1"), para(1, 330, 500, 10, "R1"),
               para(2, 72, 72, 10, "L2"), para(2, 330, 72, 10, "R2"), para(2, 72, 300, 3, "below")]
     assert [b.text for b in _parallel_columns_across_pages(blocks)] == ["above", "L1", "R1", "L2", "R2", "below"]
+
+
+# ---- a mostly typed file with a few scans that have no hidden text behind them (mixed.text_scans)
+
+def _typed_page(doc):
+    p = doc.new_page()
+    tw = pymupdf.TextWriter(p.rect)
+    tw.fill_textbox(pymupdf.Rect(72, 72, 540, 400), " ".join(BODY + [COVER]), fontsize=11)
+    tw.write_text(p)
+    return p
+
+
+def _picture_of_text(lines, turn=0):
+    src = pymupdf.open()
+    p = src.new_page()
+    for k, t in enumerate(lines):
+        p.insert_text((60, 90 + 18 * k), t, fontsize=11)
+    p.set_rotation(turn)
+    return p.get_pixmap(dpi=150)
+
+
+def _photo():
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 260), 0)
+    pix.clear_with(120)
+    return pix
+
+
+def _found(path):
+    info = audit.audit_pdf(path)["info"]
+    assert info["scanned_pages"] < 0.5 * info["pages"]
+    return mixed.text_scans(path, info)
+
+
+needs_ocr = pytest.mark.skipif(not shutil.which("tesseract"), reason="needs Tesseract")
+
+
+@needs_ocr
+def test_scans_without_hidden_text_are_found_and_photos_are_not(tmp_path):
+    doc = pymupdf.open()
+    for _ in range(6):
+        _typed_page(doc)
+    p = doc.new_page()                                   # 7: a whole-page scan
+    p.insert_image(p.rect, pixmap=_picture_of_text(BODY))
+    p = doc.new_page()                                   # 8: the scan's last page, a few words long
+    p.insert_image(p.rect, pixmap=_picture_of_text(["The survey closed in the autumn of that same year, and"]))
+    p = doc.new_page()                                   # 9: a photo
+    p.insert_image(p.rect, pixmap=_photo())
+    _typed_page(doc)
+    p = doc.new_page(width=792, height=612)              # 11: a page scanned sideways
+    p.insert_image(p.rect, pixmap=_picture_of_text(BODY + [COVER[:95]] + BODY, 90))
+    path = str(tmp_path / "typed.pdf")
+    doc.save(path)
+    assert _found(path) == {7, 8, 11}
+
+
+def test_a_typed_file_is_never_looked_at(tmp_path, monkeypatch):
+    monkeypatch.setattr(mixed, "_look", lambda img: pytest.fail("no page here is mostly a picture"))
+    path = make_pdf(str(tmp_path / "typed.pdf"))
+    assert mixed.text_scans(path, audit.audit_pdf(path)["info"]) == set()
+
+
+def test_a_slide_background_is_not_a_scan(tmp_path, monkeypatch):
+    """The same picture behind every slide: the few words typed on it are read as text, and no slide is looked at."""
+    monkeypatch.setattr(mixed, "_look", lambda img: pytest.fail("a background is not a scan"))
+    doc = pymupdf.open()
+    xref = 0
+    for _ in range(4):
+        p = doc.new_page()
+        xref = p.insert_image(p.rect, pixmap=_photo()) if not xref else p.insert_image(p.rect, xref=xref)
+        p.insert_text((72, 90), "Three points about tides", fontsize=20)
+    path = str(tmp_path / "slides.pdf")
+    doc.save(path)
+    info = audit.audit_pdf(path)["info"]
+    assert info["maybe_scan_pages"] == [1, 2, 3, 4]
+    assert mixed.text_scans(path, info) == set()
+
+
+def test_form_boxes_keep_a_page_with_the_typed_reader(tmp_path):
+    doc = pymupdf.open()
+    p = doc.new_page()
+    p.insert_image(p.rect, pixmap=_picture_of_text(BODY))
+    w = pymupdf.Widget()
+    w.field_name, w.field_type, w.rect = "name", pymupdf.PDF_WIDGET_TYPE_TEXT, pymupdf.Rect(72, 600, 300, 620)
+    p.add_widget(w)
+    path = str(tmp_path / "form.pdf")
+    doc.save(path)
+    assert audit.audit_pdf(path)["info"]["maybe_scan_pages"] == []
+
+
+@needs_ocr
+def test_scan_without_hidden_text_end_to_end(tmp_path):
+    """A scan pasted with margins into a typed file, with a caption typed above it and a source note under it: its
+    words are read, and the typed words stay as typed, in their places."""
+    from pdfa11y.pipeline import remediate
+    doc = pymupdf.open()
+    for _ in range(3):
+        _typed_page(doc)
+    p = doc.new_page()
+    p.insert_image(pymupdf.Rect(90, 110, 522, 690), pixmap=_picture_of_text(BODY), keep_proportion=False)
+    p.insert_text((90, 95), "Appendix Q: the harbour log", fontsize=11)
+    p.insert_text((90, 720), "Copied with the kind permission of the harbour office.", fontsize=11)
+    path = str(tmp_path / "pasted.pdf")
+    doc.save(path)
+    r = remediate(path, str(tmp_path / "out"), ai=False)
+    assert r["page_readers"]["typed"] == [1, 2, 3] and r["page_readers"]["scanned"] == [4]
+    assert r["content_check"]["identical"], r["content_check"].get("unexplained")
+    assert r["image_check"]["ok"] and r["blocks"]["figure"] == 0
+    html = open(r["outputs"]["html"]).read()
+    html = html[html.rindex("terms of use of the archive"):]
+    order = [html.index(t) for t in ("Appendix Q: the harbour log", "three points along the wall",
+                                     "kind permission of the harbour office")]
+    assert order == sorted(order)
+
+
+@needs_ocr
+def test_all_pages_pasted_scans_are_read_as_a_scan(tmp_path):
+    """Every page a scan pasted with margins, and nothing typed: read as a scan, though no picture fills its page."""
+    from pdfa11y.pipeline import remediate
+    doc = pymupdf.open()
+    for part in (BODY, BODY[::-1]):
+        p = doc.new_page()
+        p.insert_image(pymupdf.Rect(110, 130, 502, 650), pixmap=_picture_of_text(part), keep_proportion=False)
+    path = str(tmp_path / "pasted.pdf")
+    doc.save(path)
+    assert audit.audit_pdf(path)["info"]["scanned_pages"] == 0
+    r = remediate(path, str(tmp_path / "out"), ai=False)
+    assert r["kind"] == "scanned" and "page_readers" not in r and r["blocks"]["figure"] == 0
+    assert r["content_check"]["identical"], r["content_check"].get("unexplained")
+    assert "second reading at noon" in open(r["outputs"]["html"]).read()
