@@ -179,7 +179,8 @@ def answer_review(webapp, job_id: str, result: dict, math: dict) -> dict:
     cells = _spread(result.get("table_suspects") or [], 10)
     if cells:
         review["table_fixes"] = {sp["key"]: sp.get("changed_to") or sp["read_as"] for sp in cells}
-        jobs.note_table_reads(review, result)
+        if hasattr(jobs, "note_table_reads"):        # (not in versions before the answers were kept with their reading)
+            jobs.note_table_reads(review, result)
         given["tables"] = {sp["key"]: sp["read_as"] for sp in cells}
     jobs.save_review(job_id, review)
     return given
