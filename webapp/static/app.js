@@ -205,17 +205,17 @@
         if (item) { syncAnswer(item); syncAll(); }
       });
     });
-    // "Use This Reading" fills in the box here; without JavaScript the server does
-    document.addEventListener('click', function (e) {
-      var btn = e.target.closest('button[data-fill]');
-      if (!btn) return;
-      e.preventDefault();
-      var box = document.getElementById(btn.getAttribute('data-fill'));
-      box.value = btn.getAttribute('data-text');
-      box.dispatchEvent(new Event('input', { bubbles: true }));
-      box.focus();
-    });
   }
+  // "Use This Reading" fills in the box here; without JavaScript the server does
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('button[data-fill]');
+    if (!btn) return;
+    e.preventDefault();
+    var box = document.getElementById(btn.getAttribute('data-fill'));
+    box.value = btn.getAttribute('data-text');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.focus();
+  });
 
   // Delete a document: the button looks unavailable (gray) until "Yes, delete this document" is ticked, then turns
   // blue. It stays focusable (aria-disabled, not disabled) so screen reader users can find it and hear why.

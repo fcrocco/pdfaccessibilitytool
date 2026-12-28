@@ -760,24 +760,27 @@ def _formula_groups(formulas, suggestion=None):
     return list(groups.values())
 
 
-FORMULA_NOTICES = {"right": "Approved.", "text": "Left as text.", "text_all": "The remaining formulas are left as text.",
+FORMULA_NOTICES = {"right": "Approved.", "text": "Left as text.",
                    "use": "The tool’s reading is in the LaTeX box. Check it, then choose Approve.", "undo": "Undone.",
                    "keep": "Saved.", "same": "Nothing changed.", "approve_all": "Everything is approved.", "save": "Saved."}
-LEAVE_ALL_FROM = 11          # this many unread formulas or more: one button leaves them all as text
 
 
-def _formula_rows(math, review):
-    """The Review Formulas list: every formula once, those the tool couldn't read first, then in page order. Each row
+def _formula_rows(math, review, every=False):
+    """The Review Formulas list: every formula a person is asked about once, those the tool couldn't read first, then in
+    page order. every: also those that match the page and need no approval, for someone who wants to change one. Each row
     has the LaTeX its box shows ("box", empty when only a person can say what it is) and its state."""
     edits, typed = review.get("math_edits") or {}, review.get("math_typed") or {}
     review = jobs.with_sets(review)
     jobs.use_remembered()
-    rows = _formula_groups(math.get("formulas") or [], remembered.formula) + \
+    read = [f for f in math.get("formulas") or [] if every or jobs.formula_state(f, review) != "confirmed"]
+    rows = _formula_groups(read, remembered.formula) + \
         [dict(u, ids=[u["id"]], suggestion=None if u.get("kept") else remembered.formula(u)) for u in jobs.formulas_asked(math)]
     for r in rows:
         states = [jobs.formula_state(dict(r, id=i), review) for i in r["ids"]]
         r["state"] = next((x for x in ("missing", "open") if x in states), states[0])
         r["unread"] = jobs.formula_unread(r)
+        if "<merror" in (r.get("mathml") or ""):         # LaTeX that can't be shown is no guess to offer
+            r.update(mathml="", speech="")
         edit = next((edits[i] for i in r["ids"] if i in edits), None)
         r["box"] = edit if edit is not None else "" if r["unread"] else r["latex"]
         # what the formula in the box looks and sounds like
@@ -785,7 +788,7 @@ def _formula_rows(math, review):
             r.update({"mathml": "", "speech": ""} | typed.get(edit, {}))
         same = lambda a, b: "".join(a.split()) == "".join(b.split())
         s = r["suggestion"]
-        r["suggested"] = s if s and r["state"] in ("missing", "open") and not same(s, r["box"]) else None
+        r["suggested"] = s if s and r["state"] in ("missing", "open", "confirmed") and not same(s, r["box"]) else None
     return sorted(rows, key=lambda r: (not r["unread"], r["page"]))
 
 
@@ -796,23 +799,21 @@ def _formula_picture(job, index, r):
 
 
 @app.get("/jobs/{job_id}/formulas", response_class=HTMLResponse)
-def formulas_page(request: Request, job_id: str, start: int = 0, done: str = ""):
-    return _formulas_page(request, get_job(request, job_id), start, done)
+def formulas_page(request: Request, job_id: str, start: int = 0, done: str = "", every: int = 0):
+    return _formulas_page(request, get_job(request, job_id), start, done, every=bool(every))
 
 
-def _formulas_page(request, job, start=0, done="", typed=None, **kw):
+def _formulas_page(request, job, start=0, done="", typed=None, every=False, **kw):
     """typed: {row number: LaTeX} that the tool couldn't read, shown again as the person typed it."""
     math = jobs.load_math(job)
-    rows = _formula_rows(math, jobs.load_review(job["id"]))
+    rows = _formula_rows(math, jobs.load_review(job["id"]), every)
     start = max(0, min(start, max(0, len(rows) - 1)) // FORMULAS_PER_PAGE * FORMULAS_PER_PAGE)
     index = _image_index(job)
     shown = [dict(r, n=n, picture=_formula_picture(job, index, r), **({"box": typed[n]} if n in (typed or {}) else {}))
              for n, r in enumerate(rows[start:start + FORMULAS_PER_PAGE], start)]
-    missing = [r for r in rows if r["state"] == "missing"]
     return _review_step(request, job, "formulas", "formulas.html", math=math, rows=shown, total=len(rows), start=start,
-                        per_page=FORMULAS_PER_PAGE, missing=len(missing), leave_all=len(missing) >= LEAVE_ALL_FROM,
-                        elsewhere=len(missing) - sum(r["state"] == "missing" for r in shown),
-                        formula_notice=FORMULA_NOTICES.get(done), **kw)
+                        per_page=FORMULAS_PER_PAGE, every=every, matched=any(jobs.formula_confirmed(f) for f in math.get("formulas") or []),
+                        unsure=sum(r["state"] == "missing" for r in rows), formula_notice=FORMULA_NOTICES.get(done), **kw)
 
 
 @functools.lru_cache(maxsize=64)
@@ -889,19 +890,20 @@ def _read_latex(typed: list) -> dict:
 @app.post("/jobs/{job_id}/formulas")
 async def formulas_save(request: Request, job_id: str):
     """Every button saves the LaTeX typed on the page first. For one formula: right (Approve), text (Leave as Text),
-    use (Use This Reading), and undo. For all of them: approve_all, text_all (leave every unread one as text), and save."""
+    use (Use This Reading), and undo. For all of them: approve_all, which finishes the step in one press, and save.
+    Nobody has to look at a formula: approving one the tool wasn't sure of, with no LaTeX, keeps it as printed."""
     form, job, result, review = await _review_form(request, job_id, "check the formulas")
     math = jobs.load_math(job)
     records = {f["id"]: f for f in (math.get("formulas") or []) + (math.get("unmatched") or [])}
     before, errors = json.loads(json.dumps(review)), []
     action, _, row = str(form.get("do", "")).partition(":")
-    start = int(form.get("start", 0) or 0)
+    start, every = int(form.get("start", 0) or 0), form.get("every") == "1"
     # the formulas of a row, from the row's own hidden field (a repeated formula has several)
     ids_of = lambda r: [i for i in str(form.get(f"fid_{r}", "")).split(",") if i in records]
     ids = ids_of(row)
-    if action not in ("save", "approve_all", "text_all", "keep") and (action not in ("right", "undo", "text", "use") or not ids):
+    if action not in ("save", "approve_all", "keep") and (action not in ("right", "undo", "text", "use") or not ids):
         raise HTTPException(400, "Unknown choice. Go back to Review Formulas and try again.")
-    rows = _formula_rows(math, review)
+    rows = _formula_rows(math, review, every)
     of_id = {i: r for r in rows for i in r["ids"]}
     edits, seen_as = dict(review.get("math_edits") or {}), dict(review.get("math_typed") or {})
     checked, keep, layout_ok, text_ok = (set(review.get(k) or []) for k in (
@@ -973,40 +975,28 @@ async def formulas_save(request: Request, job_id: str):
                 review[key] = sorted(value)
     store()
     if action == "right" and row not in wrong:
-        if any(jobs.formula_state(records[i], review) == "missing" for i in ids):
-            errors.append((f"latex_{row}", f"Page {records[ids[0]]['page']}: type the LaTeX, or choose Leave as Text."))
-        else:
-            for fid in ids:
-                settle(fid)
+        for fid in ids:
+            settle(fid, as_text=jobs.formula_state(records[fid], review) == "missing")
     elif action == "text":
         for fid in ids:
             settle(fid, as_text=True)
     elif action == "undo":
         for fid in ids:
             reopen(fid)
-    elif action in ("approve_all", "text_all"):
-        open_ = [(r, i) for r in _formula_rows(math, review) for i in r["ids"] if r["state"] in ("missing", "open")]
-        missing = [i for r, i in open_ if r["state"] == "missing"]
-        if action == "text_all":
-            for fid in missing:
-                settle(fid, as_text=True)
-        elif missing:
-            n, first = len(missing), rows.index(of_id[missing[0]])
-            start = first                            # the page of the list that has it
-            errors.append((f"latex_{first}", f"{n} formula{' has' if n == 1 else 's have'} no LaTeX yet. Type it, or choose Leave as Text."))
-        elif not wrong:
-            for _, fid in open_:
-                settle(fid)
+    elif action == "approve_all" and not wrong:
+        for r in _formula_rows(math, review):
+            for fid in r["ids"] if r["state"] in ("missing", "open") else ():
+                settle(fid, as_text=jobs.formula_state(records[fid], review) == "missing")
     store()
-    done = _save_step(request, job, result, before, review, "formulas", finish=action == "save" and not wrong)
+    done = _save_step(request, job, result, before, review, "formulas", finish=action in ("save", "approve_all") and not wrong)
     if done:
         return _after_step(job, result, review, "formulas", action, done)
     _settle(job, result, review)
     if errors:
-        return _formulas_page(request, job, start, errors=errors, status_code=400,
+        return _formulas_page(request, job, start, errors=errors, status_code=400, every=every,
                               typed={int(r): t for r, t in wrong.items()})
     same = action != "use" and not jobs.review_changes(before, review)
-    return RedirectResponse(f"/jobs/{job_id}/formulas?start={start}&done={'same' if same else action}{f'#row-{row}' if ids else ''}",
+    return RedirectResponse(f"/jobs/{job_id}/formulas?start={start}{'&every=1' if every else ''}&done={'same' if same else action}{f'#row-{row}' if ids else ''}",
                             status_code=303)
 
 

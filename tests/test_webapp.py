@@ -519,25 +519,29 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     # the report says what AI suggested, and that a person approved it only once that's true
     said = lambda: re.search(r"AI suggested[^<]*", client.get(f"/jobs/{job_id}/report").text).group(0)
     assert said() == "AI suggested formulas for this document."
+    # only the one that needs a person; the one that matches the page is a link away
     fp = client.get(f"/jobs/{job_id}/formulas").text
+    assert fp.count('class="review-item formula-item"') == 1 and "wasn’t sure how to read this formula" in fp and "formulas?every=1" in fp
+    fp = client.get(f"/jobs/{job_id}/formulas?every=1").text
+    assert "Matches the page" in fp and 'name="every" value="1"' in fp
     # one list, the formula the tool couldn't read first, each with its picture and an open LaTeX box
     assert fp.count('class="review-item formula-item"') == fp.count("<textarea") == fp.count("/formula-image/") == 2
-    assert "Needs LaTeX" in fp.split('id="row-1"')[0] and "Needs LaTeX" not in fp.split('id="row-1"')[1]
-    assert "<summary" not in fp and "Worth a Look" not in fp and "Unread Formulas as Text" not in fp
+    assert "(optional)" in fp.split('id="row-1"')[0] and "(optional)" not in fp.split('id="row-1"')[1]
+    assert "<summary" not in fp and "Worth a Look" not in fp and "Needs LaTeX" not in fp
+    # nothing has to be answered first: Approve and Approve All are never gray
+    assert 'value="approve_all">Approve All' in fp and "data-need" not in fp and "data-answer" not in fp
     rows = lambda page: dict(re.findall(r'name="fid_(\w+)" value="([^"]+)"', page))
     row_of = lambda page, fid: next(k for k, v in rows(page).items() if v == fid)
     def do(action, row, page="", **extra):          # the whole form is sent, as a browser does
-        data = {"csrf": tok, "do": f"{action}:{row}" if row else action, **extra}
+        data = {"csrf": tok, "do": f"{action}:{row}" if row else action, "every": "1", **extra}
         data.update({f"fid_{k}": v for k, v in rows(page).items()})
         return client.post(f"/jobs/{job_id}/formulas", follow_redirects=False, data=data)
-    # nothing can be approved while a formula has no LaTeX: Approve and Approve All are gray, and the server says why
     i = row_of(fp, "1.0")
     prog.write_text("#!/bin/sh\nexit 3\n")
-    assert i == "0" and re.search(r'value="right:0" data-need="[^"]+" data-wait=', fp) and 'value="right:1" data-need="Type the LaTeX first, or choose Leave as Text.">' in fp
-    r = do("approve_all", "", fp)
-    assert r.status_code == 400 and "1 formula has no LaTeX yet." in r.text and "math_checked" not in str(
-        {k: v for k, v in webapp.jobs.load_review(job_id).items() if v})
-    assert do("right", i, fp).status_code == 400
+    # approved with no LaTeX, it stays as printed, and Undo takes that back
+    assert i == "0" and do("right", i, fp).status_code == 303
+    assert webapp.jobs.load_review(job_id)["math_text_ok"] == ["1.0"] and "Stays as printed" in client.get(f"/jobs/{job_id}/formulas").text
+    assert do("undo", i, fp).status_code == 303 and not webapp.jobs.load_review(job_id)["math_text_ok"]
     r = do("right", i, fp, latex_0="\\frac{1")
     assert r.status_code == 400 and "couldn’t read this LaTeX" in r.text and "\\frac{1</textarea>" in r.text
     # Use This Reading fills in the tool's guess, which still needs an approval
@@ -550,7 +554,7 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     review = webapp.jobs.load_review(job_id)
     assert review["math_edits"] == {"1.0": "x_1"} and review["math_checked"] == ["1.0"] and webapp.db.get(job_id)["status"] != "queued"
     fp = client.get(r.headers["location"]).text
-    assert "Approved.</p>" not in fp and "Approved. 1 formula needs your review." in fp and "x sub 1" in fp
+    assert "Approved. Choose <strong>Save Review</strong>" in fp and "x sub 1" in fp       # the other one matches the page
     used = next(f["id"] for f in webapp.jobs.load_math(webapp.db.get(job_id))["formulas"])
     r = do("text", row_of(fp, used), fp, latex_0="x_1")
     fp = client.get(r.headers["location"]).text
@@ -570,14 +574,16 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     made = client.get(f"/jobs/{job_id}/files/report").text.split('id="changes-made"')[1]
     assert "changed to “x_1”" in made and ", left as text</li>" in made
     # an approval can be taken back; other LaTeX is a new answer to approve
-    fp = client.get(f"/jobs/{job_id}/formulas").text
+    fp = client.get(f"/jobs/{job_id}/formulas?every=1").text
     i = row_of(fp, "1.0")
     r = do("undo", i, fp, **{f"latex_{i}": "x_1"})
     assert "1 formula needs your review." in client.get(r.headers["location"]).text
-    fp = client.get(f"/jobs/{job_id}/formulas").text
+    fp = client.get(f"/jobs/{job_id}/formulas?every=1").text
     r = do("approve_all", "", fp, **{f"latex_{i}": "x_{1}"})
-    assert "done=approve_all" in r.headers["location"]
+    assert "/formulas" not in r.headers["location"]                 # one press finishes the step
     review = webapp.jobs.load_review(job_id)
+    assert webapp.db.get(job_id)["status"] == "queued" and "formulas" not in (review.get("unsaved") or [])
+    webapp.db.update(job_id, status="review")
     assert review["math_edits"] == {"1.0": "x_{1}"} and review["math_checked"] == ["1.0"]
     review.update(math_edits={"1.0": "x_1"}, math_checked=["1.0"])
     webapp.jobs.save_review(job_id, review)
@@ -588,8 +594,8 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     again = run(ai_allowed="1")
     m2 = webapp.jobs.load_math(webapp.db.get(again))
     assert not m2.get("error") and m2["counts"]["read"] == m["counts"]["read"]
-    # a formula the layout check holds (its characters match, its parts sit elsewhere) has an answer, the tool's
-    # reading: a person can approve it, and the approval reaches the next build
+    # a formula the layout check holds (its characters match, its parts sit elsewhere) stays as printed: Approve All
+    # never lets the doubtful reading in. A person who compared it can take it, and that reaches the next build
     import json as _j
     job = webapp.db.get(again)
     mpath = next(Path(webapp.jobs.run_dir(job["id"], job["run_no"])).glob("*_math.json"))
@@ -604,21 +610,20 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     row = next(k for k, v in re.findall(r'name="fid_(\w+)" value="([^"]+)"', fp) if v == "r1.7")
     post = lambda action: client.post(f"/jobs/{again}/formulas", follow_redirects=False, data={
         "csrf": tok, "do": f"{action}:{row}", **{f"fid_{k}": v for k, v in re.findall(r'name="fid_(\w+)" value="([^"]+)"', fp)}})
-    assert "x sub t 0" in fp and ">x_{t0}</textarea>" in fp
+    assert "may be wrong" in fp and ">x_{t0}</textarea>" not in fp
+    post("approve_all")
+    assert "r1.7" in webapp.jobs.load_review(again)["math_text_ok"] and not webapp.jobs.load_review(again).get("math_edits")
+    post("undo"); post("use")
     r = post("right")
-    assert "done=right" in r.headers["location"] and webapp.jobs.load_review(again)["math_layout_ok"] == ["r1.7"]
+    review = webapp.jobs.load_review(again)
+    assert "done=right" in r.headers["location"] and review["math_edits"] == {"r1.7": "x_{t0}"} and "r1.7" in review["math_checked"]
     assert webapp.jobs.inputs_hash(webapp.jobs.load_review(again)) != job["inputs_hash"]
     side = webapp.jobs.write_math_sidecar(again, job, webapp.jobs.load_review(again), str(tmp_path))
-    assert _j.load(open(side))["layout_ok"] == ["r1.7"]
+    assert _j.load(open(side))["edits"] == {"r1.7": "x_{t0}"}
     # the tool's own readers keep no pages: the reviewer's choices still reach a rebuild
     mfile["pages"] = {}
     _j.dump(mfile, open(mpath, "w"))
     assert webapp.jobs.write_math_sidecar(again, job, webapp.jobs.load_review(again), str(tmp_path))
-    assert post("text").status_code == 303 and webapp.jobs.load_review(again)["math_layout_ok"] == []
-    assert "r1.7" not in (webapp.jobs.load_review(again).get("math_keep_text") or [])
-    changes = [c for e in webapp.jobs.read_changes(again) for c in e.get("changes") or []]
-    assert "Formula r1.7: used as math as it was read" in changes and "Formula r1.7: back to as printed" in changes
-    assert webapp.jobs.load_review(again)["math_text_ok"] == ["r1.7"]        # as printed already: no rebuild for it
     for jid in (job_id, again):
         assert client.post(f"/jobs/{jid}/delete", data={"csrf": tok, "confirm": "1"}).status_code == 200
         assert cache[0].exists() == (jid == job_id)          # kept while the other copy still uses it
@@ -726,18 +731,49 @@ def test_formulas_status(app_env):
                           f("8", "*_{Corresponding}", why="?") | {"orig_text": "*Corresponding authors"}]}
     status = lambda **review: webapp.jobs.formulas_status(math, review)
     assert webapp.jobs.formulas_status({}, {}) == {"total": 0, "left": 0, "missing": 0}
-    # the repeated y counts once; a lone letter or plain words the tool couldn't confirm aren't asked about
-    assert status() == {"total": 4, "left": 4, "missing": 1}
-    assert status(math_edits={"5": "a-b"}) == {"total": 4, "left": 4, "missing": 0}       # typed, and still to approve
-    assert status(math_checked=["1", "2", "3"], math_text_ok=["5"], math_layout_ok=["6"])["left"] == 0
-    assert status(math_keep_text=["1", "2", "3"], math_checked=["5", "6"])["left"] == 0
-    rows = webapp.main._formula_rows(math, {})
-    assert [(r["ids"], r["box"], r["state"]) for r in rows] == [
-        (["5"], "", "missing"), (["1"], "x", "open"), (["2", "3"], "y", "open"), (["6"], "b^2", "open")]
+    # x and y match the page: nobody is asked about them, or about a lone letter or plain words
+    assert status() == {"total": 2, "left": 2, "missing": 2}
+    assert status(math_edits={"5": "a-b"}) == {"total": 2, "left": 2, "missing": 1}       # typed, and still to approve
+    assert status(math_text_ok=["5"], math_layout_ok=["6"])["left"] == 0 and status(math_checked=["5", "6"])["left"] == 0
+    # a person's own LaTeX for one that matched is theirs to approve
+    assert status(math_text_ok=["5", "6"], math_edits={"1": "z"}) == {"total": 3, "left": 1, "missing": 0}
+    assert status(math_text_ok=["5", "6"], math_edits={"1": "z"}, math_checked=["1"])["left"] == 0
+    rows = lambda **k: [(r["ids"], r["box"], r["state"]) for r in webapp.main._formula_rows(math, {}, **k)]
+    assert rows() == [(["5"], "", "missing"), (["6"], "", "missing")]
+    assert rows(every=True) == [(["5"], "", "missing"), (["6"], "", "missing"), (["1"], "x", "confirmed"), (["2", "3"], "y", "confirmed")]
+    # a scan has no characters to compare with, so its formulas still need a person
+    math["formulas"] = [f("s1", "x", check=["scanned"])]
+    assert status()["left"] == 3
 
 
-def test_leave_all_unread_formulas_as_text(app_env):
-    """One button for all of them, and only when there are more than 10."""
+def test_formula_answers_stay_with_their_formula(app_env):
+    """A rebuild can number the formulas differently. An answer moves with its formula, or goes; it never lands on another."""
+    _, webapp, _ = app_env
+    f = lambda i, latex, page=1, **k: {"id": i, "page": page, "latex": latex, "read_latex": latex, "orig_text": latex, **k}
+    before = {"formulas": [f("r1.0", "a"), f("r1.1", "b"), f("r1.2", "c")], "unmatched": [f("r2.0", "d", 2, why="?")]}
+    review = {"math_edits": {"r2.0": "D"}, "math_checked": ["r1.0", "r1.1", "r1.2", "r2.0", "r9.9"], "math_text_ok": []}
+    same = {k: (dict(v) if isinstance(v, dict) else list(v)) for k, v in review.items() if k != "math_text_ok"}
+    same["math_checked"].remove("r9.9")
+    kept = dict(same)
+    assert not webapp.jobs.carry_formula_answers(kept, before, before) and kept == same
+    # another reading (arXiv, "a") took most of them, and what is left is counted again
+    after = {"formulas": [f("a1.0", "b"), f("a1.1", "a"), f("r1.0", "c")], "unmatched": [f("r2.0", "e", 2, why="?")]}
+    webapp.jobs.carry_formula_answers(review, before, after)
+    assert review["math_edits"] == {} and review["math_checked"] == ["a1.0", "a1.1", "r1.0"]
+    # an answer for a formula that isn't in the reading is never handed to a rebuild
+    from pdfa11y.pipeline import carry_answers
+    info = {"edits": {"r1.1": "B", "r2.0": "D"}, "keep_text": ["r1.2"], "layout_ok": ["r1.3"], "answered": {
+        "r1.1": {"page": 1, "latex": "b"}, "r2.0": {"page": 2, "latex": "d"}, "r1.2": {"page": 1, "latex": "c"},
+        "r1.3": {"page": 1, "latex": "x"}}}
+    carry_answers(info, "a", {1: "$b$"})
+    assert "moved" not in info                                  # none of them are that reading's
+    carry_answers(info, "r", {1: "$b$ $c$ $x$ $x$", 2: "$e$"})
+    assert info["edits"] == {"r1.0": "B"} and info["keep_text"] == ["r1.1"] and info["layout_ok"] == ["r1.3"]
+    assert info["moved"] == {"r1.1": "r1.0", "r1.2": "r1.1", "r2.0": None}
+
+
+def test_approve_all_finishes_the_formulas_in_one_press(app_env):
+    """However many the tool wasn't sure of: they stay as printed, and nobody has to look at one."""
     client, webapp, pdfdir = app_env
     path = make_pdf(str(pdfdir / "many.pdf"))
     job_id = upload(client, path).headers["location"].split("/jobs/")[1].split("?")[0]
@@ -749,12 +785,15 @@ def test_leave_all_unread_formulas_as_text(app_env):
     p = os.path.join(webapp.jobs.run_dir(job_id, job["run_no"]), f"{job['short_name']}_math.json")
     def page(n):
         unread = [{"id": f"r1.{i}", "page": 1, "latex": f"x_{i}", "orig_text": f"x{i}", "why": "?"} for i in range(n)]
-        _j.dump({"formulas": [{"id": "r1.99", "page": 1, "latex": "y^2", "orig_text": "y2"}], "unmatched": unread}, open(p, "w"))
+        _j.dump({"formulas": [{"id": "r1.999", "page": 1, "latex": "y^2", "orig_text": "y2"}], "unmatched": unread}, open(p, "w"))
         return client.get(f"/jobs/{job_id}/formulas").text
-    assert 'value="text_all"' not in page(10) and "Leave the 11 Unread Formulas as Text" in page(11)
-    r = client.post(f"/jobs/{job_id}/formulas", data={"csrf": tok, "do": "text_all"}, follow_redirects=False)
-    assert r.status_code == 303 and len(webapp.jobs.load_review(job_id)["math_text_ok"]) == 11
-    assert webapp.jobs.formulas_status(webapp.jobs.load_math(job), webapp.jobs.load_review(job_id)) == {"total": 12, "left": 1, "missing": 0}
+    assert "these 150 formulas" in page(150)
+    fields = {f"fid_{i}": f"r1.{i}" for i in range(100)}              # the form holds only the page of the list in view
+    r = client.post(f"/jobs/{job_id}/formulas", data={"csrf": tok, "do": "approve_all", **fields}, follow_redirects=False)
+    review = webapp.jobs.load_review(job_id)
+    assert r.status_code == 303 and "/formulas" not in r.headers["location"] and not review["unsaved"]
+    assert len(review["math_text_ok"]) == 150 and not review.get("math_edits") and webapp.jobs.inputs_hash(review) == job["inputs_hash"]
+    assert webapp.jobs.formulas_status(webapp.jobs.load_math(job), webapp.jobs.load_review(job_id)) == {"total": 150, "left": 0, "missing": 0}
     assert client.get(f"/jobs/{job_id}/formula-image/r1.3.png").status_code == 200       # no known place: the page
     assert client.get(f"/jobs/{job_id}/formula-image/nope.png").status_code == 404
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
@@ -910,7 +949,7 @@ def test_remembered_formula_fix_needs_the_same_nearby_words(app_env, monkeypatch
                          dict(rec, id="r2.0", page=2, near="sub | of the", check=[]),
                          {"id": "d3.1", "page": 3, "orig_text": "x+y", "latex": "x+y", "display": True, "check": []}],
             "unmatched": [dict(rec, id="r4.0", page=4, held=True, why="held", latex="S_1")]}
-    by_id = lambda review: {g["ids"][0]: g for g in webapp.main._formula_rows(math, review)}
+    by_id = lambda review: {g["ids"][0]: g for g in webapp.main._formula_rows(math, review, every=True)}
     got = by_id({})
     assert got["r1.0"]["suggested"] == "\\mathcal{S}" and got["r1.0"]["box"] == "S"      # offered, never filled in
     assert not got["r2.0"]["suggested"]                     # the same letter with other words around it
@@ -1036,6 +1075,7 @@ def test_repeated_formula_is_one_row(app_env):
     """The same formula several times is approved once, for all of its places."""
     client, webapp, _ = app_env
     f = lambda i: {"id": i, "latex": "N_0", "orig_text": "N0", "page": 1, "near": ""}
+    f = lambda i, f=f: dict(f(i), check=["scanned"])               # (a kind that needs approval)
     math = {"formulas": [f("a1"), f("a2"), f("a3")], "unmatched": []}
     assert webapp.jobs.formulas_status(math, {})["left"] == 1
     rows = webapp.main._formula_rows(math, {})

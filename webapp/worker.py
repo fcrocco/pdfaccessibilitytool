@@ -36,6 +36,7 @@ def run_job(job_id: str) -> None:
         cmd += ["--fixes", fixes_path]
     if review.get("fair_use_notice"):
         cmd.append("--notice")
+    math_before = jobs.load_math(job) if n > 1 else {}       # that run's files are deleted once this one is done
     math_path = jobs.write_math_sidecar(job_id, job, review, rdir) if n > 1 else None
     if math_path:
         cmd += ["--math", math_path]      # reuse the earlier math reading (it takes minutes), with the reviewer's edits
@@ -86,7 +87,7 @@ def run_job(job_id: str) -> None:
     result = jobs.load_result(job)
     jobs.compact_run(job_id, n, job["short_name"])
     jobs.prune_old_runs(job_id, n)
-    review = jobs.merge_result_into_review(job_id, result)
+    review = jobs.merge_result_into_review(job_id, result, math_before, jobs.load_math(job))
     built = jobs.inputs_hash(review)
     status = jobs.review_status({**job, "inputs_hash": built}, result, review)
     db.update(job_id, status=jobs.settled_status(status), inputs_hash=built,

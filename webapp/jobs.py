@@ -187,9 +187,12 @@ def save_review(job_id, review: dict):
     os.replace(tmp, p)
 
 
-def merge_result_into_review(job_id, result: dict) -> dict:
-    """After a run: every image the engine found gets a review entry; existing decisions are kept."""
+def merge_result_into_review(job_id, result: dict, math_before: dict | None = None, math_after: dict | None = None) -> dict:
+    """After a run: every image the engine found gets a review entry; existing decisions are kept, those about formulas
+    under the ids the formulas have now (math_before, math_after: the readings of the runs before and after)."""
     review = load_review(job_id)
+    if math_before and math_after:
+        carry_formula_answers(review, math_before, math_after)
     for key, a in (result.get("alts") or {}).items():
         if key in review["alts"]:
             continue
@@ -281,6 +284,47 @@ def load_math(job) -> dict:
         return {}
 
 
+FORMULA_ANSWERS = ("math_edits", "math_checked", "math_keep_text", "math_text_ok", "math_layout_ok")
+
+
+def carry_formula_answers(review: dict, before: dict, after: dict) -> bool:
+    """After a rebuild: every answer on Review Formulas moves to the id its formula has now, and an answer whose formula
+    is gone is dropped, so it can't land on another one. Changes the review; True when anything moved.
+    before, after: the math readings of the run that was reviewed and of the new one."""
+    records = lambda m: (m.get("formulas") or []) + (m.get("unmatched") or [])
+    read = lambda f: "".join(str(f.get("read_latex") or f.get("latex") or "").split())
+    text = lambda f: "".join(str(f.get("orig_text") or "").split())
+    old, new = {f["id"]: f for f in records(before)}, {f["id"]: f for f in records(after)}
+    moved = after.get("moved") or {}                    # what the rebuild itself did with the answers it was given
+    places = {}
+    for f in new.values():
+        places.setdefault((f.get("page"), read(f)), []).append(f["id"])
+        if text(f):
+            places.setdefault((f.get("page"), "printed", text(f)), []).append(f["id"])
+    given = {i for k in FORMULA_ANSWERS for i in review.get(k) or []}
+    same = {i for i in given if i in old and i in new and i not in moved
+            and (old[i].get("page"), read(old[i])) == (new[i].get("page"), read(new[i]))}
+    now, taken = {i: i for i in same}, set(same)
+    for i in sorted(given - same):
+        f = old.get(i)
+        if i in moved:
+            now[i] = moved[i]
+        elif f:
+            spots = places.get((f.get("page"), read(f))) or places.get((f.get("page"), "printed", text(f))) or []
+            now[i] = next((s for s in spots if s not in taken), spots[0] if spots else None)
+        taken.add(now.get(i))
+    if all(now.get(i) == i for i in given):
+        return False
+    # LaTeX the rebuild didn't use isn't in the files, so it is asked about again
+    edits = {now[i]: v for i, v in (review.get("math_edits") or {}).items() if now.get(i) and (i in same or i in moved)}
+    lost = {now.get(i) for i in review.get("math_edits") or {}} - set(edits)
+    review["math_edits"] = edits
+    for k in FORMULA_ANSWERS[1:]:
+        if review.get(k):
+            review[k] = sorted({now[i] for i in review[k] if now.get(i)} - lost)
+    return True
+
+
 def write_math_sidecar(job_id, job, review: dict, rdir: str):
     """For a rebuild: the previous run's math reading plus the reviewer's LaTeX edits, so the math-reading
     program doesn't run again."""
@@ -291,9 +335,17 @@ def write_math_sidecar(job_id, job, review: dict, rdir: str):
     if not (prev.get("pages") or prev.get("scan_readings") or (prev.get("arxiv") or {}).get("pages")
             or prev.get("counts")):
         return None
-    prev["edits"] = dict(review.get("math_edits") or {})
-    prev["keep_text"] = sorted(review.get("math_keep_text") or [])
-    prev["layout_ok"] = sorted(review.get("math_layout_ok") or [])
+    # the answers are saved under the formulas' ids, so a reviewed document keeps the reading it was reviewed with, and
+    # each answer goes only to the formula it was given for (pipeline.carry_answers); one for a formula that isn't in
+    # that reading goes nowhere
+    known = {f["id"] for f in (prev.get("formulas") or []) + (prev.get("unmatched") or [])}
+    prev["edits"] = {i: v for i, v in (review.get("math_edits") or {}).items() if i in known}
+    prev["keep_text"] = sorted(known & set(review.get("math_keep_text") or []))
+    prev["layout_ok"] = sorted(known & set(review.get("math_layout_ok") or []))
+    prev["reviewed"] = any(review.get(k) for k in FORMULA_ANSWERS)
+    prev["answered"] = {f["id"]: {"page": f.get("page"), "latex": f.get("read_latex") or f.get("latex")}
+                        for f in (prev.get("formulas") or []) + (prev.get("unmatched") or [])
+                        if any(f["id"] in (prev[k] or ()) for k in ("edits", "keep_text", "layout_ok"))}
     p = os.path.join(rdir, "reviewed.math.json")
     with open(p, "w") as f:
         json.dump(prev, f, ensure_ascii=False)
@@ -388,9 +440,15 @@ def formulas_asked(math: dict) -> list:
 
 
 def formula_unread(f: dict) -> bool:
-    """The tool couldn't make this formula out: its reading differs from the page, or couldn't be compared with it. Only
-    a person can say what it is. (A reading that only sits differently on the page, "layout", is an answer.)"""
-    return "why" in f and not f.get("layout") and (not f.get("kept") or bool(f.get("held")))
+    """The tool wasn't sure of this formula: its reading differs from the page, sits differently on it, or couldn't be
+    compared with it. It stays as printed unless a person gives its LaTeX (or takes the tool's guess)."""
+    return "why" in f and (not f.get("kept") or bool(f.get("held")))
+
+
+def formula_confirmed(f: dict) -> bool:
+    """The tool proved this reading against the page: the same characters, and its parts where they are printed. Nobody
+    has to approve it. A scan has no characters to compare with, and a person's own LaTeX is theirs to approve."""
+    return "why" not in f and "scanned" not in (f.get("check") or []) and not f.get("edited")
 
 
 def with_sets(review: dict) -> dict:
@@ -399,22 +457,25 @@ def with_sets(review: dict) -> dict:
 
 
 def formula_state(f: dict, review: dict) -> str:
-    """Where one formula stands: "approved", "text" (a person left it as text), "open" (it has LaTeX, and waits for
-    approval), or "missing" (nobody knows yet what it is)."""
+    """Where one formula stands: "approved", "text" (a person left it as text), "confirmed" (it matches the
+    page, so it needs no approval), "open" (it has LaTeX, and waits for approval), or "missing" (the tool
+    wasn't sure of it, and it stays as printed unless a person says otherwise)."""
     has = lambda key: f["id"] in (review.get(key) or [])
     if has("math_keep_text") or has("math_text_ok"):
         return "text"
     if has("math_checked") or "why" in f and has("math_layout_ok"):
         return "approved"
+    if formula_confirmed(f) and f["id"] not in (review.get("math_edits") or {}):
+        return "confirmed"
     return "missing" if formula_unread(f) and f["id"] not in (review.get("math_edits") or {}) else "open"
 
 
 def formulas_status(math: dict, review: dict) -> dict:
-    """How many formulas the document has, how many a person still has to approve, and how many of those have no LaTeX
-    yet. The same formula used several times counts once."""
+    """How many formulas a person is asked about, how many still wait for approval, and how many of those have no LaTeX
+    yet. Those that match the page aren't asked about. The same formula used several times counts once."""
     formulas, unmatched = math.get("formulas") or [], formulas_asked(math)
     quick = with_sets(review)
-    every = {(f.get("latex"), f.get("orig_text")) for f in formulas}
+    every = {(f.get("latex"), f.get("orig_text")) for f in formulas if formula_state(f, quick) != "confirmed"}
     left = {(f.get("latex"), f.get("orig_text")) for f in formulas if formula_state(f, quick) == "open"}
     states = [formula_state(u, quick) for u in unmatched]
     missing = states.count("missing")
