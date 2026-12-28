@@ -20,6 +20,8 @@
   - `data/sample-check` is made the first time the all-samples check is run: the accepted numbers of each sample (`baseline.json`) and the last run's report (`last-run.json`). They name the sample files, so they stay on this Mac. The copies of the samples the check works on are deleted when it ends.
   - `data/alt_cache` now also keeps the words read inside a PDF's pictures, and `data/scan_cache` now also keeps the check of each uploaded PDF (typed ones too), so a rebuild after review doesn't repeat them. Both are deleted with the document, as before.
   - Two packages used only for checking code were added to the list for developers (`ruff`, `pip-audit` in `requirements-dev.txt`); the tool doesn't need them to run.
+  - `requirements.lock` is new in the tool's folder: the exact package versions this Mac runs, so the same setup can be rebuilt. No package was installed or changed.
+  - All 33 samples were checked before and after in a separate copy (`~/pr171-check`, 167 MB, outside the tool's folder, safe to delete). Results: OneDrive `PAC tests/PR 171 check 2026-12-28`.
 - **2026-12-27:**
   - Removed Marker, the old formula reader (unticked since December 18, owner's request): `math-reader/venv` and `math-reader/models` (2.6 GB) and its log folder `~/.cache/datalab` (23 MB) were moved to the Trash; the space comes back when the Trash is emptied. The free formula reader and the arXiv lookup are unchanged.
   - Took Marker's settings out of `run-server.sh` (they stop applying at the next restart). Safety copy: `data/run-server.sh.bak-pre-marker-removal`.
