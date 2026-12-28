@@ -707,7 +707,7 @@ def scanned_page(request: Request, job_id: str, done: str = ""):
 def _scanned_page(request, job, **kw):
     result = jobs.load_result(job)
     return _review_step(request, job, "scanned", "review_scanned.html", what="scanned text",
-                        suspects=(result or {}).get("ocr_suspects") or [], pictures=_image_index(job),
+                        suspects=(result or {}).get("ocr_suspects") or [], alt_max=ALT_MAX, pictures=_image_index(job),
                         auto_fixes=_auto_corrections(result, jobs.load_review(job["id"])), **kw)
 
 
@@ -717,6 +717,13 @@ async def scanned_save(request: Request, job_id: str):
     form, job, result, review = await _review_form(request, job_id, "review it")
     before, errors = json.loads(json.dumps(review)), []
     action = str(form.get("action", ""))
+    # pages that couldn't be read: their description (an emptied box takes back the one the tool filled in)
+    for j in range(int(form.get("unread_count", 0) or 0)):
+        page = (review.get("unread_pages") or {}).get(str(form.get(f"unread_key_{j}", "")))
+        if page:
+            page["alt"] = " ".join(str(form.get(f"unread_alt_{j}", "")).split()) or page["filled_in"]
+            if len(page["alt"]) > ALT_MAX:
+                errors.append((f"unread_alt_{j}", f"The description of page {page['page']} is too long. Use {ALT_MAX} characters or fewer."))
     # OCR corrections: suspects list + free-form rows
     fixes = {}
     for j in range(int(form.get("suspect_count", 0) or 0)):
@@ -1187,6 +1194,7 @@ def _changes_made(job, result, review) -> dict:
         ("Alt Text", alt),
         ("Text Corrected in the Review", [f"{page_of(t)}“{t['text']}”" for t in (review.get("text_review") or {}).values()
                                           if t.get("changes") and t.get("approved")]),
+        ("Scanned Pages Kept as Pictures", [f"{page_of(p)}“{p['alt']}”" for p in (review.get("unread_pages") or {}).values()]),
         ("Scanned Text Corrected", [swap(c.get("before"), c.get("after")) for c in result.get("corrections") or []]),
         ("Numbers Corrected in Scanned Tables", [f"“{v}”" for v in (review.get("table_fixes") or {}).values()]),
         ("Formulas", formulas),

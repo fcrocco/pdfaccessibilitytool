@@ -32,12 +32,12 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
     pages.push('/admin', '/admin/accounts', '/admin/errors', '/admin/users/1', '/account/password');
     await page.goto(base + '/login');
     await check('/login');
-    await page.click('main button[type=submit]');
+    await page.click('main button[type=submit]:not([hidden])');
     await page.waitForLoadState();
     await check('/login (error)');
     await page.fill('#username', process.env.LOGIN_USER);
     await page.fill('#password', process.env.LOGIN_PASSWORD);
-    await page.click('main button[type=submit]');
+    await page.click('main button[type=submit]:not([hidden])');
     await page.waitForLoadState();
   }
   for (const p of pages) {
@@ -52,7 +52,7 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
   }
   // Error states: upload with no file, and approving an image with empty alt text
   await page.goto(base + '/');
-  await page.click('main button[type=submit]');
+  await page.click('main button[type=submit]:not([hidden])');
   await page.waitForLoadState();
   await check('/ (upload error)');
   await page.goto(base + '/settings');
@@ -83,7 +83,7 @@ const axePath = require.resolve(path.join(toolsDir, 'axe-core', 'axe.min.js'));
       if (await page.$('#image-0 button[value="undo:0"]')) await page.click('#image-0 button[value="undo:0"]');
       await page.waitForLoadState();
       await page.fill('#alt_0', '');
-      await page.click('#image-0 button[value="approve:0"]');
+      await page.click('#image-0 button[value="approve:0"]', { force: true });
       await page.waitForLoadState();
       await check('/review (error)');
     }

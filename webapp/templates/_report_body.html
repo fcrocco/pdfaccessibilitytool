@@ -16,6 +16,7 @@
 {% set viol = (ac.violations or []) if ac else [] %}
 {% set lost = result | lost_details %}{% set notices = result | lost_notices %}{% set images = result | lost_images %}
 {% set ic = result.image_check %}
+{% set unread = (result.unreadable_pages or []) | length %}
 {# as many as the table of differences lists: one row can hold several words #}
 {# places a person settles in the review steps aren't listed again here; older results have none, and list their differences #}
 {% set placed = cc.review_items is defined and cc.review_items %}
@@ -31,10 +32,10 @@
 <table class="data" aria-labelledby="content-check">
   <thead><tr><th scope="col">Check</th><th scope="col">Allowed differences</th><th scope="col">Result</th></tr></thead>
   <tbody>
-    <tr><th scope="row">Text in the HTML page matches the original</th><td>{{ allowed(cc.allowed_differences) }}</td><td>{{ result_of(text_ok, n_text, text=True, only_text=placed) }}</td></tr>
+    <tr><th scope="row">Text in the HTML page matches the original</th><td>{% if unread %}Scanned pages kept as pictures because the tool couldn’t read them: {{ unread }}{% if cc.allowed_differences %}<br>{% endif %}{% endif %}{% if cc.allowed_differences or not unread %}{{ allowed(cc.allowed_differences) }}{% endif %}</td><td>{{ result_of(text_ok, n_text, text=True, only_text=placed) }}</td></tr>
     {# the PDF is compared with the HTML page, so it matches the original only when the HTML page does too, and a
        difference between the HTML page and the original is in the PDF as well #}
-    <tr><th scope="row">Text in the PDF matches the original</th><td>{{ 'Same as the HTML page' if cc.allowed_differences else 'None' }}</td><td>{{ result_of(text_ok and pt.identical, (0 if text_ok else n_text) + pt.differences | length, text=True, only_text=placed and pt.identical) }}</td></tr>
+    <tr><th scope="row">Text in the PDF matches the original</th><td>{{ 'Same as the HTML page' if cc.allowed_differences or unread else 'None' }}</td><td>{{ result_of(text_ok and pt.identical, (0 if text_ok else n_text) + pt.differences | length, text=True, only_text=placed and pt.identical) }}</td></tr>
     {% if ic %}<tr><th scope="row">Images in the HTML page and PDF match the original</th><td>{{ allowed(ic.allowed) }}</td><td>{{ result_of(ic.ok, ic.missing | length, not (ic.kept or ic.allowed)) }}</td></tr>{% endif %}
     {% if at %}
     <tr><th scope="row">Copyright notices match the original</th><td>None</td><td>{{ result_of(not notices, notices | length, not at.notices) }}</td></tr>

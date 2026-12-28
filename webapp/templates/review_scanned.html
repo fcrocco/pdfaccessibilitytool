@@ -7,13 +7,41 @@
 <div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back to review.</p></div>
 {% else %}
 {{ review_notice(notice, left) }}
-<p>{% if result.page_readers %}{{ result.page_readers.scanned_words | capitalize_first }} {{ 'is a scan' if result.page_readers.scanned | length == 1 else 'are scans' }}{% else %}This is a scan{% endif %}, so some words may be misread. If the tool read a word wrong, type what the picture shows. If it’s right, leave the box empty. Don’t fix the author’s spelling.</p>
+{% set about_words %}<p>{% if result.page_readers %}{{ result.page_readers.scanned_words | capitalize_first }} {{ 'is a scan' if result.page_readers.scanned | length == 1 else 'are scans' }}{% else %}This is a scan{% endif %}, so some words may be misread. If the tool read a word wrong, type what the picture shows. If it’s right, leave the box empty. Don’t fix the author’s spelling.</p>{% endset %}
+{% if not result.unreadable_pages %}{{ about_words }}{% endif %}
 
 <form method="post" action="/jobs/{{ job.id }}/{{ step }}" class="stack" novalidate>
   {{ csrf_field(csrf) }}
   {{ keep_button() }}
   {# the scan itself, cut out around the word (documents from before this was added have none until their next rebuild) #}
   {% macro printed(key, word) %}{% if pictures.get(key) %}<img class="printed-word" loading="lazy" src="/jobs/{{ job.id }}/images/{{ pictures[key] }}" alt="Scan of the words “{{ word }}”">{% else %}No picture{% endif %}{% endmacro %}
+  {% set unread = result.unreadable_pages or [] %}
+  {% if unread %}
+  <h2 id="unread-heading">{{ 'Page' if unread|length == 1 else 'Pages' }} the Tool Couldn’t Read</h2>
+  <p>The tool couldn’t read {{ 'this page' if unread|length == 1 else 'these pages' }}. <a href="/">Upload a clearer scan</a> if you have one. If not, {{ 'the page stays in your document as a picture' if unread|length == 1 else 'the pages stay in your document as pictures' }}, and screen readers read the description below.</p>
+  {% for u in unread %}
+  {% set name = 'Page ' ~ u.page ~ ('' if u.side is none else ', left side' if u.side == 0 else ', right side') %}
+  {% set i = loop.index0 %}
+  {% set uerr = (errors | selectattr(0, 'equalto', 'unread_alt_' ~ i) | list) %}
+  <fieldset class="review-item {% if uerr %}has-error{% endif %}">
+    <legend>{{ name }}</legend>
+    <input type="hidden" name="unread_key_{{ i }}" value="{{ u.key }}">
+    <div class="review-grid">
+      <div class="review-image">{% if pictures.get(u.key) %}<img src="/jobs/{{ job.id }}/images/{{ pictures[u.key] }}" alt="Scan of {{ name[0] | lower }}{{ name[1:] }}" loading="lazy">{% else %}<p>No preview available.</p>{% endif %}</div>
+      <div class="review-fields">
+        {% if uerr %}<p class="field-error" id="unread_alt_{{ i }}-error"><span class="visually-hidden">Error:</span> {{ uerr[0][1] }}</p>{% endif %}
+        <label for="unread_alt_{{ i }}">Description</label>
+        <textarea id="unread_alt_{{ i }}" name="unread_alt_{{ i }}" rows="2" data-maxlen="{{ alt_max }}" aria-describedby="unread_alt_{{ i }}-count{% if uerr %} unread_alt_{{ i }}-error{% endif %}" {% if uerr %}aria-invalid="true"{% endif %}>{{ ((review.unread_pages or {}).get(u.key) or u).alt }}</textarea>
+        <p class="char-count" id="unread_alt_{{ i }}-count">{{ ((review.unread_pages or {}).get(u.key) or u).alt | length }} of {{ alt_max }} characters</p>
+      </div>
+    </div>
+  </fieldset>
+  {% endfor %}
+  <h2 id="words-heading">Words That May Be Misread</h2>
+  {{ about_words }}
+  {% endif %}
+  <input type="hidden" name="unread_count" value="{{ unread|length }}">
+
   {% set fixes = review.fixes or {} %}
   {% if suspects %}
   <table class="data">
