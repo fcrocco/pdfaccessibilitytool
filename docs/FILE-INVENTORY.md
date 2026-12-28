@@ -2,12 +2,12 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 28, 2026. Code review fixes: saved answers stay with their items, an all-samples check, and faster rebuilds (one optional folder added: `data/sample-check`).
+**Last updated:** December 28, 2026. Code review fixes went live (PR 171), and unused test folders were moved to the Trash (the tool's folder is now 4.9 GB).
 
 ## Summary
 
 - **Total the tool needs to run: about 24 GB.**
-  - The tool's folder (4.9 GB needed; 9.3 GB on disk with 4.4 GB of optional test folders the tool doesn't need), including the free formula reader (2.8 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
+  - The tool's folder (4.9 GB), including the free formula reader (2.8 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
   - Shared software: Homebrew and its packages (2.0 GB), Google Chrome (1.5 GB), Tailscale (77 MB), and the Noto fonts (147 MB).
 - **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (286 MB). Back up that folder if you back up anything.
@@ -15,13 +15,16 @@
 
 ## Changes Log
 
+- **2026-12-28, cleanup:** Owner's request: unused files (about 4.7 GB) were moved to the Mac's Trash; the space comes back when the Trash is emptied. The tool's folder is now 4.9 GB.
+  - Moved: `math-reader/free-reader-training` (3.3 GB), `math-reader/free-models-test` (1.1 GB), two test copies outside the tool's folder (`~/pr167-check`, 103 MB, and `~/pr171-check`, 167 MB), and a safety copy of one document in OneDrive (24 MB).
+  - Kept: everything in `math-reader/free-reader` (2.8 GB), including the live model and the two fallback models.
 - **2026-12-28:**
   - Code review fixes. No programs or models added, moved, or removed. Three code files are new in the tool's folder: `tools/check_samples.py` (the all-samples check), `pyproject.toml` (settings for the Ruff code checker), and `.github/workflows/checks.yml` (runs Ruff and the unit tests on GitHub; nothing runs on this Mac).
   - `data/sample-check` is made the first time the all-samples check is run: the accepted numbers of each sample (`baseline.json`) and the last run's report (`last-run.json`). They name the sample files, so they stay on this Mac. The copies of the samples the check works on are deleted when it ends.
   - `data/alt_cache` now also keeps the words read inside a PDF's pictures, and `data/scan_cache` now also keeps the check of each uploaded PDF (typed ones too), so a rebuild after review doesn't repeat them. Both are deleted with the document, as before.
   - Two packages used only for checking code were added to the list for developers (`ruff`, `pip-audit` in `requirements-dev.txt`); the tool doesn't need them to run.
   - `requirements.lock` is new in the tool's folder: the exact package versions this Mac runs, so the same setup can be rebuilt. No package was installed or changed.
-  - All 33 samples were checked before and after in a separate copy (`~/pr171-check`, 167 MB, outside the tool's folder, safe to delete). Results: OneDrive `PAC tests/PR 171 check 2026-12-28`.
+  - All 33 samples were checked before and after in a separate copy (`~/pr171-check`, 167 MB, outside the tool's folder; moved to the Trash later that day). Results: OneDrive `PAC tests/PR 171 check 2026-12-28`.
 - **2026-12-27:**
   - Removed Marker, the old formula reader (unticked since December 18, owner's request): `math-reader/venv` and `math-reader/models` (2.6 GB) and its log folder `~/.cache/datalab` (23 MB) were moved to the Trash; the space comes back when the Trash is emptied. The free formula reader and the arXiv lookup are unchanged.
   - Took Marker's settings out of `run-server.sh` (they stop applying at the next restart). Safety copy: `data/run-server.sh.bak-pre-marker-removal`.
@@ -67,7 +70,7 @@
   - Removed the temporary imgcheck test folders.
   - About 44 GB freed in all.
 
-## Inside the Tool's Folder: ~/pdfaccessibilitytool (9.3 GB)
+## Inside the Tool's Folder: ~/pdfaccessibilitytool (4.9 GB)
 
 ### Code and Programs
 
@@ -80,8 +83,6 @@
 | models/tableformer-accurate | 203 MB | Scanned-table reader (IBM Docling TableFormer accurate, CDLA-Permissive 2.0, PR 105): sorts the OCR'd words of a table into rows and columns; turn off with `TABLE_MODEL=off` | Optional (needed for tables on scanned pages) |
 | tools (mostly node_modules) | 67 MB | Node helpers: the accessibility checker (axe-core, run in Chrome through playwright-core) and math speech (mathjax-full and speech-rule-engine) | Required |
 | math-reader/free-reader | 2.8 GB | The free formula reader: `venv` (1.0 GB, mlx-vlm 0.8.5 on Homebrew Python 3.12), `granite-ml-fused-mlx` (611 MB, Granite-Docling-258M trained on arXiv equations and then on multi-line equations; in use), `granite-v4-fused-mlx` (611 MB, rollback), and `granite-docling-258M-mlx` (616 MB, IBM, Apache 2.0; second rollback) | Required for the free formula reader (the current math setting); the rollback copies are Optional |
-| math-reader/free-reader-training | 3.3 GB | Granite training test: training data, scripts, add-ons, the unused v5 model, a second trial model, test runs and scoring files; the tool doesn't use it | Optional (test only, safe to delete) |
-| math-reader/free-models-test | 1.1 GB | The regular Granite-Docling-258M and CodeFormulaV2 downloads, kept from the tests; the tool doesn't use them | Optional (test only, safe to delete) |
 | run-server.sh | 1 KB | The start-up script. It holds all the tool's settings: sign-in on, the free formula reader's location, offline mode for it, and keep-awake | Required |
 | mac | 1.7 MB | Source and build of the "PDF Accessibility" app icon and launcher | Required to rebuild the launcher |
 | mac/build/PDF Accessibility (old).app | 0.6 MB | The previous launcher, kept after an update | Optional (safe to delete) |
