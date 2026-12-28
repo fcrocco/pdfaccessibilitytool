@@ -1,19 +1,17 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf_field, approve_row, review_bar, review_notice, keep_button %}
-{% set need = "Type the LaTeX first, or choose Leave as Text." %}
 {% macro formula_row(f) -%}
 {% set i = f.n %}{% set what = 'formula ' ~ (i + 1) ~ ', page ' ~ f.page %}
 {% set err = (errors | selectattr(0, 'equalto', 'latex_' ~ i) | list) %}
 {% set asks = f.state == 'missing' %}
-<fieldset class="review-item formula-item{% if f.state in ('approved', 'text') %} is-approved{% endif %}{% if err %} has-error{% endif %}" id="row-{{ i }}"{% if f.state in ('missing', 'open') %} data-answer{% endif %}>
-  <legend>Formula {{ i + 1 }} of {{ total }}, {% if f.ids | length > 1 %}used {{ f.ids | length }} times, first on{% endif %} page {{ f.page }}{% if asks %} <span class="badge badge-src-missing">Needs LaTeX</span>{% endif %}</legend>
+<fieldset class="review-item formula-item{% if f.state in ('approved', 'text') %} is-approved{% endif %}{% if err %} has-error{% endif %}" id="row-{{ i }}">
+  <legend>Formula {{ i + 1 }} of {{ total }}, {% if f.ids | length > 1 %}used {{ f.ids | length }} times, first on{% endif %} page {{ f.page }}{% if f.state == 'confirmed' %} <span class="badge">Matches the page</span>{% endif %}</legend>
   <input type="hidden" name="fid_{{ i }}" value="{{ f.ids | join(',') }}">
   <img class="field-picture" src="{{ f.picture }}" alt="Formula {{ i + 1 }} as printed on page {{ f.page }}" loading="lazy">
   {% if f.state == 'text' %}
-  <div class="approve-row"><span class="approved-mark"><span aria-hidden="true">✓</span> Left as text</span>
+  <div class="approve-row"><span class="approved-mark"><span aria-hidden="true">✓</span> {{ 'Stays as printed' if f.unread else 'Left as text' }}</span>
     <button type="submit" class="button button-outline" name="do" value="undo:{{ i }}">Undo<span class="visually-hidden">: {{ what }}</span></button></div>
   {% else %}
-  {% if asks %}<p class="formula-note">The tool couldn’t read this formula. Type it in LaTeX.</p>{% endif %}
   {% if f.mathml %}
   <dl class="formula-facts">
     <dt>{{ 'The tool’s guess, which may be wrong' if asks else 'Read as' }}</dt><dd class="formula-math">{{ f.mathml | safe }}</dd>
@@ -23,11 +21,10 @@
   {% if f.suggested %}<p>From an earlier review of the same formula: <span class="mono">{{ f.suggested }}</span></p>{% endif %}
   {% if f.suggested or asks and f.mathml %}<p><button type="submit" class="button button-outline" name="do" value="use:{{ i }}" data-fill="latex_{{ i }}" data-text="{{ f.suggested or f.latex }}">Use This Reading<span class="visually-hidden">: {{ what }}</span></button></p>{% endif %}
   {% if err %}<p class="field-error" id="latex_{{ i }}-error"><span class="visually-hidden">Error:</span> {{ err[0][1] }}</p>{% endif %}
-  <label for="latex_{{ i }}">LaTeX<span class="visually-hidden">: {{ what }}</span></label>
-  <textarea id="latex_{{ i }}" name="latex_{{ i }}" rows="2" class="mono" spellcheck="false" data-answer-box{% if err %} aria-invalid="true" aria-describedby="latex_{{ i }}-error"{% endif %}>{{ f.box }}</textarea>
-  <div class="approve-row">{{ approve_row(i, f.state == 'approved', what, 'do', 'right', need, asks) }}
-    {% if f.state != 'approved' %}<button type="submit" class="button button-outline" name="do" value="text:{{ i }}"{% if asks %} aria-describedby="text-note-{{ i }}"{% endif %}>Leave as Text<span class="visually-hidden">: {{ what }}</span></button>{% endif %}</div>
-  {% if asks %}<p class="hint" id="text-note-{{ i }}">Left as text, a screen reader may not read it correctly.</p>{% endif %}
+  <label for="latex_{{ i }}">LaTeX{% if asks %} <span class="optional">(optional)</span>{% endif %}<span class="visually-hidden">: {{ what }}</span></label>
+  <textarea id="latex_{{ i }}" name="latex_{{ i }}" rows="2" class="mono" spellcheck="false"{% if err %} aria-invalid="true" aria-describedby="latex_{{ i }}-error"{% endif %}>{{ f.box }}</textarea>
+  <div class="approve-row">{{ approve_row(i, f.state == 'approved', what, 'do', 'right') }}
+    {% if f.state != 'approved' and not f.unread %}<button type="submit" class="button button-outline" name="do" value="text:{{ i }}">Leave as Text<span class="visually-hidden">: {{ what }}</span></button>{% endif %}</div>
   {% endif %}
 </fieldset>
 {%- endmacro %}
@@ -37,25 +34,26 @@
 {% if busy %}
 <div class="panel"><p>This document is being rebuilt with your last changes. <a href="/jobs/{{ job.id }}">Wait on the document page</a>, then come back.</p></div>
 {% elif not total %}
-<p>This document has no formulas to review.{% if math.error %} The formula reading didn’t finish.{% endif %}</p>
+<p>This document has no formulas to review.{% if math.error %} The formula reading didn’t finish.{% elif matched %} The formulas the tool read match the page. <a href="/jobs/{{ job.id }}/formulas?every=1">See every formula</a>.{% endif %}</p>
 {% else %}
 {{ review_notice(formula_notice, left) }}
-<p>Compare each formula with its picture, change the LaTeX if needed, and choose <strong>Approve</strong>.{% if missing %} The tool couldn’t read {{ missing }} of them, so {{ 'it needs' if missing == 1 else 'they need' }} LaTeX from you first.{% endif %}</p>
+{% if unsure %}<p>The tool wasn’t sure how to read {{ 'this formula' if unsure == 1 else 'these %d formulas' % unsure }}. <strong>Approve All</strong> keeps {{ 'it' if unsure == 1 else 'them' }} as printed, which a screen reader may not read correctly.</p>
+<p>If you’d like to fix one, type its LaTeX, or choose <strong>Use This Reading</strong> if the tool’s guess matches the picture.</p>
+{% elif left %}<p>Compare each formula with its picture, or choose <strong>Approve All</strong>.</p>{% endif %}
+{% if every %}<p>These are all the formulas. <a href="/jobs/{{ job.id }}/formulas">Show only the ones to review</a>.</p>
+{% elif matched %}<p>Every other formula matches the page. <a href="/jobs/{{ job.id }}/formulas?every=1">See every formula</a>.</p>{% endif %}
 
 <form method="post" action="/jobs/{{ job.id }}/formulas" novalidate>
   {{ csrf_field(csrf) }}
   <input type="hidden" name="start" value="{{ start }}">
-  {% if leave_all %}
-  <div class="panel"><p>If you don’t have the LaTeX, you can leave them as text. A screen reader may not read them correctly.</p>
-    <p><button type="submit" class="button button-outline" name="do" value="text_all">Leave the {{ missing }} Unread Formulas as Text</button></p></div>
-  {% endif %}
+  {% if every %}<input type="hidden" name="every" value="1">{% endif %}
   {% for f in rows %}{{ formula_row(f) }}{% endfor %}
   {% if total > per_page %}<nav aria-label="More formulas" class="pager">
-    {% if start > 0 %}<a href="/jobs/{{ job.id }}/formulas?start={{ [start - per_page, 0] | max }}">Previous {{ per_page }}</a>{% endif %}
+    {% if start > 0 %}<a href="/jobs/{{ job.id }}/formulas?start={{ [start - per_page, 0] | max }}{{ '&amp;every=1' if every }}">Previous {{ per_page }}</a>{% endif %}
     <span>{{ start + 1 }} to {{ start + rows | length }} of {{ total }}</span>
-    {% if start + per_page < total %}<a href="/jobs/{{ job.id }}/formulas?start={{ start + per_page }}">Next {{ [per_page, total - start - per_page] | min }}</a>{% endif %}
+    {% if start + per_page < total %}<a href="/jobs/{{ job.id }}/formulas?start={{ start + per_page }}{{ '&amp;every=1' if every }}">Next {{ [per_page, total - start - per_page] | min }}</a>{% endif %}
   </nav>{% endif %}
-  {{ review_bar(left, "formulas", True, "do", "Type the LaTeX for each formula that needs it first, or choose Leave as Text.", missing, elsewhere) }}
+  {{ review_bar(left, "formulas", True, "do") }}
 </form>
 {% endif %}
 {% endblock %}

@@ -536,6 +536,9 @@ def _place(doc, info, src, workdir, readings, layout, layout_ok) -> dict:
                     info.setdefault("model_errors", []).append(str(e)[:300])
                     pages_md = {}
             readings[n] = (name, prefix, pages_md)
+        if info.get("answered"):
+            carry_answers(info, prefix, pages_md)
+            layout_ok = info["layout_ok"]
         # carried formulas were checked against the original's page when they were first placed; the copy's page is
         # the tool's own layout, so the layout check doesn't apply to them
         lay = None if name == "carried" else layout
@@ -591,6 +594,31 @@ def _place(doc, info, src, workdir, readings, layout, layout_ok) -> dict:
     total["by_reading"] = by
     total["style_fixed"] = math_reader.fix_styles(doc)
     return total
+
+
+def carry_answers(info, prefix: str, pages_md: dict) -> None:
+    """Before a reading is placed: a person's answers (their LaTeX, "leave as text", and a layout they let through) go to
+    the formula they were given for. An answer can change how many formulas an earlier reading places, and with it the
+    numbers in this one. info["answered"]: {id: {"page", "latex"}} of the formulas as they were read when a person
+    answered; info["moved"]: {id: its id now, or None when the formula isn't there any more}."""
+    from . import math_reader
+    now = {f"{prefix}{p}.{n}": (int(p), latex) for p in pages_md for n, latex in enumerate(math_reader.inline_formulas(pages_md[p]))}
+    number = lambda fid: int(fid.rsplit(".", 1)[1])
+    mine = [i for i in info["answered"] if re.fullmatch(re.escape(prefix) + r"\d+\.\d+", i)]
+    was = {i: (int(info["answered"][i]["page"] or 0), info["answered"][i]["latex"]) for i in mine}
+    stay = {i for i in mine if now.get(i) == was[i]}
+    moved, taken = {}, set(stay)
+    for i in sorted(set(mine) - stay, key=lambda i: (was[i][0], number(i))):
+        spots = [j for j, w in now.items() if w == was[i] and j not in taken]
+        moved[i] = min(spots, key=lambda j: abs(number(j) - number(i)), default=None)
+        taken.add(moved[i])
+    if not moved:
+        return
+    edits = info["edits"]
+    info["edits"] = {moved.get(i, i): v for i, v in edits.items() if moved.get(i, i)}
+    for k in ("keep_text", "layout_ok"):
+        info[k] = sorted({moved.get(i, i) for i in info[k] if moved.get(i, i)})
+    info.setdefault("moved", {}).update(moved)
 
 
 def _reading_of(fid) -> str:
@@ -844,8 +872,13 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_
     if carried_pages:
         info["carried"] = carried_pages
         info["carried_near"] = carried_near or prev.get("carried_near") or {}
+    if prev.get("answered"):
+        info["answered"] = prev["answered"]
     ran_now = False
-    if not info["pages"] and not (info["arxiv"] or {}).get("pages"):
+    # a document whose formulas a person has reviewed keeps the reading they reviewed: another look at arXiv (busy or
+    # switched off the first time) would replace the formulas they approved with a second reading of the same ones
+    settled = prev.get("reviewed") and prev.get("counts")
+    if not settled and not info["pages"] and not (info["arxiv"] or {}).get("pages"):
         h = started if started is not None else start_math_reading(src, outdir, None, scanned)
         if h is not None:
             t0 = time.time()

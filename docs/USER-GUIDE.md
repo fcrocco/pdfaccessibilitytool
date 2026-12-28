@@ -70,10 +70,11 @@ Boxes the tool found no name for come first. Type a name for those, change any o
 
 If your administrator has turned on math reading (from the article's own LaTeX on arXiv, the Marker model on the
 server, or both) and you turn on the document's AI switch, formulas inside
-sentences become real math, so screen readers say "X sub t" instead of "X t". **Review Formulas** lists every formula
-once, each with its picture, how it was read, and its LaTeX. Those the tool couldn't read come first, with an empty LaTeX
-box. Type the LaTeX, or choose **Use This Reading** to start from the tool's guess. **Leave as Text** gives readers the
-printed characters instead, which a screen reader may not read correctly. When more than 10 are unread, one button at
+sentences become real math, so screen readers say "X sub t" instead of "X t". **Review Formulas** lists the
+formulas that need you, each once, with its picture, how it was read, and its LaTeX. Formulas that match the page need no
+approval; **See every formula** lists those too, in case you want to change one. Those the tool couldn't read come first,
+with an empty LaTeX box. Type the LaTeX, or choose **Use This Reading** to start from the tool's guess. **Leave as Text** gives readers the
+printed characters instead, which a screen reader may not read correctly. When more than one is unread, one button at
 the top leaves all of them as text. The LaTeX you approve is used as you typed it.
 
 ## 4. Download
