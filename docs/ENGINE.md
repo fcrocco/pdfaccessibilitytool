@@ -95,7 +95,7 @@ under the PDF's fingerprint in `MATH_CACHE_DIR` (`math_reader.fingerprint`, `cac
 upload of the same file asks neither again. The arXiv lookup starts at the beginning of `remediate`
 (`start_math_reading`, in a background thread; the pages with math and the fingerprint are found first, in the
 main thread) and runs alongside extraction, alt text, and the rest; `read_math` waits for it before placing the
-formulas. The admin's two Math Equations tick boxes map to `MATH_READER` (`free`, `arxiv`, or `none`) and
+formulas. The web app always sends `MATH_READER=free` for documents uploaded with AI allowed (`none` otherwise); the admin's arXiv switch maps to
 `MATH_ARXIV`. The web app starts each job in its own process group, so a stopped job also ends the formula models.
 Until December 2026 another program, Marker, could read the formulas. It was removed, but a document it read still
 rebuilds from its saved pages (`pages` in `<name>_math.json`, formula ids without a letter in front).

@@ -67,3 +67,27 @@ def env_for_jobs() -> dict:
 def masked_key(cfg: dict) -> str:
     k = cfg.get("api_key") or ""
     return ("•••• " + k[-4:]) if len(k) >= 8 else ("saved" if k else "")
+
+
+# who makes a picture model, from its name (gemma4:26b, google/gemma-4, claude-..., gpt-...)
+_MAKERS = (("gemma", "Google"), ("gemini", "Google"), ("claude", "Anthropic"), ("gpt", "OpenAI"), ("llama", "Meta"),
+           ("mistral", "Mistral AI"), ("pixtral", "Mistral AI"), ("granite", "IBM"), ("nemotron", "NVIDIA"))
+
+
+def models_used() -> list:
+    """The "Models Used" list: (name, who makes it, what it does) of every model set up on this server."""
+    import shutil
+    from pdfa11y import layout_model
+    from . import math_settings
+    model = describe().get("model") if available() else ""
+    name = model.lower().rsplit("/", 1)[-1] if model else ""
+    out = [(model, next((m for k, m in _MAKERS if name.startswith(k)), ""), "Writes alt text")] if model else []
+    if math_settings.models_installed():
+        out.append(("Granite Docling", "IBM", "Reads formulas"))
+    if shutil.which("tesseract"):
+        out.append(("Tesseract", "Open-source project, started by HP and Google", "Reads the text of scanned pages"))
+    if layout_model.available():
+        out.append(("Heron", "IBM", "Finds pictures and tables on scanned pages"))
+    if layout_model.tables_available():
+        out.append(("TableFormer", "IBM", "Reads the rows and columns of scanned tables"))
+    return out

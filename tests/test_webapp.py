@@ -273,10 +273,12 @@ def test_retention_cleanup(app_env):
 def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     client, webapp, pdfdir = app_env
     import webapp.ai_settings as ais
-    # nothing configured: the switch is shown but disabled, with a link to AI settings
+    # AI turned off by IT: the switch is shown but disabled, with a link to AI settings
+    monkeypatch.setattr(webapp.main.settings, "allow_ai", False)
     home = client.get("/").text
     assert 'role="switch"' in home and "disabled" in home.split('id="ai_allowed"')[1].split(">")[0]
     assert 'href="/settings"' in home and "Your name" not in home
+    monkeypatch.setattr(webapp.main.settings, "allow_ai", True)
     tok = csrf(client)
     # validation errors
     r = client.post("/settings", data={"csrf": tok, "provider": "openai-compatible", "base_url": "nope"})
@@ -294,7 +296,7 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     assert ais.describe()["label"] == "an online AI service (openrouter.ai)"
     assert ais.env_for_jobs()["ALT_WHERE"] == "online"
     page = client.get("/settings").text
-    assert 'id="p-online" name="provider" value="online" aria-describedby="p-online-hint" checked' in page
+    assert 'id="p-online" name="provider" value="online" checked' in page
     assert "Claude" not in page
     home = client.get("/").text                 # an outside service: the page says so, and makes no privacy promise
     assert "sent to an outside company: an online AI service (openrouter.ai)" in home and "our own system" not in home
@@ -307,7 +309,7 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     assert "secret-key-1234" not in page and "•••• 1234" in page
     home = client.get("/").text
     assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0]
-    assert "AI suggests picture descriptions. It doesn’t change your words. It runs on our own system" in home
+    assert "AI suggests picture descriptions and helps read formulas. It doesn’t change your words. It runs on our own system" in home
     assert "Your files are deleted after 30 days, so download your finished copies before then." in home
     models = tmp_path / "layout"                # scanned files are mentioned only where the models for them are installed
     models.mkdir()
@@ -319,7 +321,7 @@ def test_ai_toggle_and_settings_page(app_env, monkeypatch, tmp_path):
     assert "suggests picture descriptions" in about and "It runs on our own system." in about and "127.0.0.1" not in about
     env = ais.env_for_jobs()
     assert env["ALT_PROVIDER"] == "openai-compatible" and env["ALT_API_KEY"] == "secret-key-1234"
-    assert ais.saved()["where"] == "local" and 'value="openai-compatible" aria-describedby="p-oai-hint" checked' in page
+    assert ais.saved()["where"] == "local" and 'value="openai-compatible" checked' in page
     assert ais.describe()["label"] == "a self-hosted model"
     # an empty key keeps the saved one
     client.post("/settings", data={"csrf": tok, "provider": "openai-compatible",
@@ -477,14 +479,12 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     import json as _json
     tok = csrf(client)
     page = client.get("/settings").text
-    assert "Math Equations" in page and ">off<" in page
-    # the switches are off on a new server, and each can be turned on alone
-    assert not ms.arxiv_on() and not ms.any_on() and 'id="math_arxiv"' in page and 'id="math_free"' in page
-    assert ms.env_for_jobs() == {"MATH_READER": "none", "MATH_ARXIV": "0"}
+    # formulas are always read when AI is allowed for a document; only the arXiv lookup has a switch, off at first
+    assert not ms.arxiv_on() and ms.any_on() and 'id="math_arxiv"' in page and "math_free" not in page
+    assert ms.env_for_jobs() == {"MATH_READER": "free", "MATH_ARXIV": "0"}
     r = client.post("/settings/math", data={"csrf": tok, "math_arxiv": "on"}, follow_redirects=False)
-    assert r.status_code == 303 and ms.any_on() and ms.env_for_jobs() == {"MATH_READER": "arxiv", "MATH_ARXIV": "1"}
-    assert "using arXiv only" in client.get("/settings").text
-    assert ">on<" in client.get("/settings").text
+    assert r.status_code == 303 and ms.arxiv_on() and ms.env_for_jobs() == {"MATH_READER": "free", "MATH_ARXIV": "1"}
+    assert re.search(r'id="math_arxiv"[^>]* checked', client.get("/settings").text)
 
     # math reading is AI: with only math reading on, the document's AI switch can be turned on, and it says so
     home = client.get("/").text
@@ -631,22 +631,31 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
         assert client.post(f"/jobs/{jid}/delete", data={"csrf": tok, "confirm": "1"}).status_code == 200
         assert cache[0].exists() == (jid == job_id)          # kept while the other copy still uses it
     client.post("/settings/math", data={"csrf": tok})
-    assert not ms.any_on()
+    assert not ms.arxiv_on() and ms.any_on()
 
 
-def test_free_formula_reader_switch(app_env, monkeypatch):
+def test_models_used_and_formula_reading(app_env, monkeypatch):
+    """AI Settings lists the models set up on this server; formulas are read unless IT turned AI off."""
     client, webapp, pdfdir = app_env
+    import webapp.ai_settings as ais
     import webapp.math_settings as ms
     monkeypatch.delenv("MATH_MODEL_GRANITE", raising=False)
-    tok = csrf(client)
-    assert 'id="math_free"' in client.get("/settings").text and not ms.free_on()
-    client.post("/settings/math", data={"csrf": tok, "math_free": "on", "math_arxiv": "on"}, follow_redirects=False)
-    assert ms.free_on() and ms.any_on() and ms.env_for_jobs() == {"MATH_READER": "free", "MATH_ARXIV": "1"}
-    page = client.get("/settings").text
-    # without the models it still rebuilds formulas from the page's own letters, and says so
-    assert "using arXiv and the free reader" in page and "aren’t set up" in page
+    assert "Granite Docling" not in client.get("/settings").text
     monkeypatch.setenv("MATH_MODEL_GRANITE", "/models/granite-docling-258M-mlx")
-    assert "aren’t set up" not in client.get("/settings").text
+    ais.save({"provider": "openai-compatible", "where": "local", "base_url": "http://127.0.0.1:9/v1", "model": "gemma4:26b"})
+    page = client.get("/settings").text
+    assert '<th scope="row">gemma4:26b</th><td>Google</td><td>Writes alt text</td>' in page
+    assert '<th scope="row">Granite Docling</th><td>IBM</td>' in page and "All of them run on our own system." in page
+    ais.save({"provider": "openai-compatible", "where": "online", "base_url": "https://x.org/v1", "model": "a/gemma-4", "api_key": "k"})
+    assert "a/gemma-4 runs at an online AI service." in client.get("/settings").text
+    ais.save({"provider": "none"})
+    # a server where formula reading was unticked before the switch went away reads them too
+    with open(ms._path(), "w") as f:
+        f.write('{"arxiv": true, "free": false}')
+    assert ms.env_for_jobs() == {"MATH_READER": "free", "MATH_ARXIV": "1"}
+    monkeypatch.setattr(ms.settings, "allow_ai", False)
+    assert ms.env_for_jobs() == {"MATH_READER": "none", "MATH_ARXIV": "0"} and not webapp.main.ai_available()
+    ms.save(False)
 
 
 def test_check_form_boxes_page(app_env):
