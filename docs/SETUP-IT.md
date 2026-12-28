@@ -189,15 +189,14 @@ accessibility report says when AI suggested alt text or formulas. The server kee
 model, the image size, and the exact text sent with it) in the run's `_ai_log.json` until the document is deleted.
 `ALLOW_AI=0` hides the option entirely.
 
-## Math reading (optional, off by default)
+## Math reading (always on for documents uploaded with AI allowed)
 
 Reads formulas inside sentences (X_t, CP^{n+1}, k/2π) as math: MathML in the HTML and `<Formula>` tags with
-spoken text in the PDF, so a screen reader says "X sub t" instead of "X t". The **Math Equations** section of the
-AI settings page has two tick boxes, each usable alone: "Also use the article's LaTeX from arXiv" (fast, needs no
-install, only for articles posted on arXiv; see below) and "Read formulas as math" (any typed
-article, free for any use; see "The free formula reader" below). Both ticked is the usual choice. The free models are AI,
-so math reading runs only for documents whose uploader turns on the document's AI switch (the switch can be turned
-on when either AI alt text or math reading is set up), and each run is listed in the run's `_ai_log.json`.
+spoken text in the PDF, so a screen reader says "X sub t" instead of "X t". The free formula
+reader (see below) has no switch in the app. The **Formulas** section of the AI settings page has one tick box: "Look
+up articles on arXiv" (fast, needs no install, only for articles posted on arXiv; see below), off by default. The free
+models are AI, so math reading runs only for documents whose uploader turns on the document's AI switch, and
+`ALLOW_AI=0` turns it off for the whole server. Each run is listed in the run's `_ai_log.json`.
 
 How it stays faithful to the text: a formula is used only when every character of its reading is the character
 printed on the page, in order, and its raised and lowered characters sit where they are printed. Anything else
@@ -254,8 +253,8 @@ Setup (models in their own Python environment, about 1.7 GB with the models):
    folder>` (a folder name ending in `-mlx` runs on mlx-vlm), and optionally `MATH_MODEL_CODEFORMULA=<its folder>`.
    Optional: `MATH_MODEL_GRANITE2=<a second Granite's folder>` reads only the equations the first Granite's
    reading didn't pass (same Python as Granite unless `MATH_MODEL_PYTHON_GRANITE2` is set).
-3. Tick "Read formulas as math". Without the models it still rebuilds what the page's
-   letters allow, and the settings page says the models aren't set up.
+3. Restart the app. "Models Used" on the AI settings page then lists Granite Docling. Without the models the tool
+   still rebuilds what the page's letters allow.
 
 Speed on the owner's M4 Pro (24 GB): Apple-chip Granite reads an equation in about 0.6 s (3.7 GB of memory).
 Reading several at once was slower, so they are read one at a time. Each run is listed in the run's

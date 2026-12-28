@@ -260,7 +260,7 @@ NOT_YOURS = ("This document belongs to another account. Only the person who uplo
 
 
 def ai_available() -> bool:
-    """Can a document's AI switch be turned on: AI alt text is set up, or the admin turned on math reading."""
+    """Can a document's AI switch be turned on: AI alt text is set up, or formulas are read (always, unless ALLOW_AI=0)."""
     return ai_settings.available() or math_settings.any_on()
 
 
@@ -1337,9 +1337,9 @@ def _settings_page(request, status_code=200, errors=None, form=None, test=None):
                               "base_url": ANTHROPIC_OPENAI_URL if legacy and cur else cur.get("base_url", "")},
                 key_hint=ai_settings.masked_key(cur), using_env=using_env, env_cfg=ai_settings.describe() if using_env else None,
                 locked=ai_settings.locked(), allow_ai=settings.allow_ai, ai=ai_settings.describe(),
-                ai_available=ai_settings.available(), test=test,
-                math={"arxiv": math_settings.arxiv_on(), "free": math_settings.free_on(),
-                      "models": math_settings.models_installed()})
+                ai_available=ai_settings.available(), test=test, models=ai_settings.models_used(),
+                online=ai_settings.available() and ai_settings.describe().get("where") == "online",
+                math={"arxiv": math_settings.arxiv_on()})
 
 
 def require_ai_admin(request):
@@ -1396,11 +1396,10 @@ async def settings_save(request: Request):
 
 
 @app.post("/settings/math")
-def math_settings_save(request: Request, csrf: str = Form(""), math_arxiv: str = Form(""),
-                       math_free: str = Form("")):
+def math_settings_save(request: Request, csrf: str = Form(""), math_arxiv: str = Form("")):
     require_ai_admin(request)
     check_csrf(request, csrf)
-    math_settings.save(math_arxiv == "on", math_free == "on")
+    math_settings.save(math_arxiv == "on")
     return RedirectResponse("/settings?msg=math_saved", status_code=303)
 
 

@@ -4,14 +4,10 @@
 {% macro invalid(name) -%}{% if (errors | selectattr(0, 'equalto', name) | list) %}aria-invalid="true"{% endif %}{%- endmacro %}
 {% block content %}
 <h1>AI Settings</h1>
-<p>The alt-text step can use an AI service, chosen here. Math reading, at the end of this page, uses its own model on this computer. Here you choose which AI service drafts alt text. Choosing one doesn’t turn AI on for every document: each upload still has its own switch, and it starts off.</p>
+<p>Alt text and formula reading run only on documents uploaded with AI allowed.</p>
 
-<div class="panel">
-  <h2>Right Now</h2>
-  <p>{% if ai_available %}AI alt text is <strong>available</strong>, using {{ ai.label }}{% if ai.model %} ({{ ai.model }}){% endif %}{% if ai.base_url %} at {{ ai.base_url }}{% endif %}.{% else %}AI alt text is <strong>not available</strong>: no AI service is set up.{% endif %}
-  {% if using_env and ai_available %}This comes from the server’s settings file (.env).{% endif %}</p>
-</div>
-
+<h2>Alt Text</h2>
+{% if using_env and ai_available %}<p>The server’s settings file (.env) sets this now. Saving here replaces it.</p>{% endif %}
 {% if test %}
 <div class="{{ 'notice' if test.ok else 'panel panel-error' }}" role="status"><p><strong>{{ 'Test passed.' if test.ok else 'Test failed.' }}</strong> {{ test.message }}</p></div>
 {% endif %}
@@ -25,68 +21,48 @@
   {{ csrf_field(csrf) }}
   <fieldset class="field">
     <legend>AI service</legend>
+    <div class="radio"><input type="radio" id="p-oai" name="provider" value="openai-compatible" {% if form.provider == 'openai-compatible' %}checked{% endif %}>
+      <label for="p-oai">A model on this computer or our own server</label></div>
+    <div class="radio"><input type="radio" id="p-online" name="provider" value="online" {% if form.provider == 'online' %}checked{% endif %}>
+      <label for="p-online">An online AI service <span class="optional">(pictures are sent to that company)</span></label></div>
     <div class="radio"><input type="radio" id="p-none" name="provider" value="none" {% if form.provider in ('none', '', None) %}checked{% endif %}>
-      <label for="p-none">No AI <span class="optional">(nothing is ever sent to an AI service)</span></label></div>
-    <div class="radio"><input type="radio" id="p-online" name="provider" value="online" aria-describedby="p-online-hint" {% if form.provider == 'online' %}checked{% endif %}>
-      <label for="p-online">An online AI service, through its API</label></div>
-    <p class="hint radio-hint" id="p-online-hint">Any AI company whose API accepts OpenAI-style requests, which most do: for example OpenRouter, DeepInfra, OpenAI, Google Gemini, or Anthropic. You need an account and an API key from that company. Use a university account or agreement rather than a personal one.</p>
-    <div class="radio"><input type="radio" id="p-oai" name="provider" value="openai-compatible" aria-describedby="p-oai-hint" {% if form.provider == 'openai-compatible' %}checked{% endif %}>
-      <label for="p-oai">A model on this computer or your own server</label></div>
-    <p class="hint radio-hint" id="p-oai-hint">A vision model running under Ollama or vLLM, or a campus AI gateway. Nothing goes to an outside company unless that server sends it.</p>
+      <label for="p-none">No AI</label></div>
   </fieldset>
-
+{% macro box(name, label, value, hint, optional=False, kind="text", extra="") %}
   <div class="field">
-    <label for="base_url">API address</label>
-    <div class="hint" id="base_url-hint">
-      <p>Where the service receives requests. Each service lists it in its documentation. Some examples:</p>
-      <ul>
-        <li>Ollama on this computer: http://localhost:11434/v1</li>
-        <li>OpenRouter: https://openrouter.ai/api/v1</li>
-        <li>DeepInfra: https://api.deepinfra.com/v1/openai</li>
-        <li>OpenAI: https://api.openai.com/v1</li>
-        <li>Google Gemini: https://generativelanguage.googleapis.com/v1beta/openai</li>
-        <li>Anthropic: https://api.anthropic.com/v1</li>
-      </ul>
-    </div>
-    {{ ferr('base_url') }}
-    <input type="text" id="base_url" name="base_url" value="{{ form.base_url or '' }}" spellcheck="false" inputmode="url" aria-describedby="base_url-hint{% if (errors | selectattr(0, 'equalto', 'base_url') | list) %} base_url-error{% endif %}" {{ invalid('base_url') }}>
+    <label for="{{ name }}">{{ label }}{% if optional %} <span class="optional">(optional)</span>{% endif %}</label>
+    <p class="hint" id="{{ name }}-hint">{{ hint }}</p>
+    {{ ferr(name) }}
+    <input type="{{ kind }}" id="{{ name }}" name="{{ name }}" value="{{ value or '' }}" spellcheck="false" {{ extra | safe }} aria-describedby="{{ name }}-hint{% if (errors | selectattr(0, 'equalto', name) | list) %} {{ name }}-error{% endif %}" {{ invalid(name) }}>
   </div>
-  <div class="field">
-    <label for="model">Model name</label>
-    <p class="hint" id="model-hint">Exactly as the service lists it, for example gemma4:26b in Ollama. It must be a model that can read images.</p>
-    {{ ferr('model') }}
-    <input type="text" id="model" name="model" value="{{ form.model or '' }}" spellcheck="false" aria-describedby="model-hint{% if (errors | selectattr(0, 'equalto', 'model') | list) %} model-error{% endif %}" {{ invalid('model') }}>
-  </div>
-  <div class="field">
-    <label for="api_key">API key <span class="optional">(online service: required; your own server: only if it asks for one)</span></label>
-    <p class="hint" id="api_key-hint">{% if key_hint %}A key is saved ({{ key_hint }}). Leave this empty to keep it.{% else %}Stored on this server only, and never shown again.{% endif %}</p>
-    {{ ferr('api_key') }}
-    <input type="password" id="api_key" name="api_key" autocomplete="new-password" spellcheck="false" aria-describedby="api_key-hint{% if (errors | selectattr(0, 'equalto', 'api_key') | list) %} api_key-error{% endif %}" {{ invalid('api_key') }}>
-  </div>
+{% endmacro %}
+{{ box("base_url", "Address", form.base_url, "For Ollama on this computer: http://localhost:11434/v1", extra='inputmode="url"') }}
+{{ box("model", "Model name", form.model, "As the service lists it, such as gemma4:26b. It must be able to read images.") }}
+{{ box("api_key", "API key", "", "A key is saved (" ~ key_hint ~ "). Leave this empty to keep it." if key_hint else "Needed for an online service.", True, "password", 'autocomplete="new-password"') }}
   <div class="actions-inline">
     <button type="submit" class="button" name="action" value="save">Save</button>
-    <button type="submit" class="button button-plain" name="action" value="test">Save and test the connection</button>
+    <button type="submit" class="button button-plain" name="action" value="test">Save and Test</button>
   </div>
-  <p class="hint">The test sends one small blank square image, nothing from your documents.</p>
 </form>
 {% endif %}
 
-<h2>Math Equations</h2>
-<p>These settings read the formulas in a document (such as X<sub>t</sub> or k/2π) as math, so screen readers say "X sub t" instead of "X t". The HTML gets MathML, and the PDF gets Formula tags with spoken text. A formula is used only when it matches the printed characters exactly; the rest stay as they are. They run only for documents whose AI switch is on.</p>
-<div class="panel"><p>Math reading is <strong>{{ 'on' if math.free or math.arxiv else 'off' }}</strong>{% if math.arxiv and math.free %}, using arXiv and the free reader{% elif math.arxiv %}, using arXiv only{% elif math.free %}, using the free reader only{% endif %}.
-{% if math.free and not math.models %}The free models aren’t set up on this computer, so formulas are rebuilt from the page’s own letters only. Setup steps are in docs/SETUP-IT.md.{% endif %}</p></div>
+<h2>Formulas</h2>
 <form method="post" action="/settings/math" class="stack" novalidate>
   {{ csrf_field(csrf) }}
   <div class="checkbox">
-    <input type="checkbox" id="math_free" name="math_free" value="on" aria-describedby="math_free_hint" {% if math.free %}checked{% endif %}>
-    <label for="math_free">Read formulas as math</label>
-  </div>
-  <p class="hint" id="math_free_hint">The tool rebuilds formulas from the letters the PDF already holds, then reads the remaining equations with a free model from IBM (Granite-Docling) on this computer, so no document leaves it. Free for any use (Apache 2.0).</p>
-  <div class="checkbox">
     <input type="checkbox" id="math_arxiv" name="math_arxiv" value="on" aria-describedby="math_arxiv_hint" {% if math.arxiv %}checked{% endif %}>
-    <label for="math_arxiv">Also use the article’s LaTeX from arXiv</label>
+    <label for="math_arxiv">Look up articles on arXiv</label>
   </div>
-  <p class="hint" id="math_arxiv_hint">Many math and science articles are also posted on arXiv (arxiv.org) with the authors’ LaTeX. The tool looks the article up by its title (or the arXiv number printed in it) and uses that LaTeX first, which is fast and accurate. Only the title or number is sent to arXiv, never the document.</p>
+  <p class="hint" id="math_arxiv_hint">Authors’ own formulas are the most accurate. Only the article’s title or arXiv number is sent to arxiv.org.</p>
   <div class="actions-inline"><button type="submit" class="button">Save</button></div>
 </form>
+
+{% if models %}
+<h2 id="models">Models Used</h2>
+<table class="data" aria-labelledby="models">
+  <thead><tr><th scope="col">Model</th><th scope="col">Made by</th><th scope="col">What it does</th></tr></thead>
+  <tbody>{% for name, maker, does in models %}<tr><th scope="row">{{ name }}</th><td>{{ maker }}</td><td>{{ does }}</td></tr>{% endfor %}</tbody>
+</table>
+<p>{% if online %}{{ models[0][0] }} runs at an online AI service. The others run on this computer.{% else %}All of them run on our own system.{% endif %} Those for scanned pages run even when AI isn’t allowed.</p>
+{% endif %}
 {% endblock %}

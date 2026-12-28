@@ -16,8 +16,8 @@ On your own computer there is no sign-in.
 Go to **Upload**, drag the PDF into the large dashed box (or click **Choose a file**), and optionally pick one of your **folders** from the menu, or choose **New folder…** and type a name (a department, project, or anything else), so you can find it later. The **All documents** page shows everything until you pick a folder from its menu; to move a document, pick another folder (or **New folder…**) under **Folder** on its page and choose **Save Folder**. Moving it doesn't change its review.
 
 **AI-drafted alt text**: turn on the switch to have AI write a first draft of each image's alt text. The switch
-is greyed out until an AI service is set up on the **AI settings** page (choose an online AI service and enter its API address, model, and key, or
-enter the address of a model on your own server, then press **Save and test the connection**). When several people
+also lets the tool read formulas. Drafts need an AI service set up on the **AI settings** page (choose an online AI service and enter its API address, model, and key, or
+enter the address of a model on your own server, then press **Save and Test**). When several people
 share the tool, only its administrators see the **AI settings** page; everyone else asks an administrator to set one up. Leave it off for library-licensed readings (journal articles, e-book chapters) unless the
 license allows AI tools. With it off, nothing leaves the server and you write the alt text yourself.
 

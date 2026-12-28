@@ -1,6 +1,7 @@
-"""The admin's two switches for math reading (pdfa11y/math_reader.py), saved in DATA_DIR/math_settings.json:
-the article's own LaTeX from arXiv (pdfa11y/arxiv_source.py), and the free formula reader on this computer
-(pdfa11y/math_rules.py and pdfa11y/formula_model.py). Both are off by default.
+"""Formula reading (pdfa11y/math_reader.py). The free reader on this computer (pdfa11y/math_rules.py and
+pdfa11y/formula_model.py) always runs for documents uploaded with AI allowed, unless ALLOW_AI=0. The admin has one
+switch, off by default and saved in DATA_DIR/math_settings.json: the article's own LaTeX from arXiv
+(pdfa11y/arxiv_source.py).
 
 The free reader rebuilds formulas from the page's own letters, then reads the equations still shown as pictures
 with free models (IBM Granite-Docling and CodeFormulaV2) when they are installed: MATH_MODEL_PYTHON,
@@ -26,22 +27,17 @@ def saved() -> dict:
         return {}
 
 
-def save(arxiv: bool, free: bool = False) -> None:
+def save(arxiv: bool) -> None:
     os.makedirs(settings.data_dir, exist_ok=True)
     tmp = _path() + ".tmp"
     with open(tmp, "w") as f:
-        json.dump({"arxiv": bool(arxiv), "free": bool(free)}, f)
+        json.dump({"arxiv": bool(arxiv)}, f)
     os.replace(tmp, _path())
 
 
 def arxiv_on() -> bool:
     """The admin's arXiv switch."""
-    return bool(saved().get("arxiv"))
-
-
-def free_on() -> bool:
-    """The admin's switch for the free formula reader."""
-    return bool(saved().get("free"))
+    return settings.allow_ai and bool(saved().get("arxiv"))
 
 
 def models_installed() -> bool:
@@ -50,12 +46,10 @@ def models_installed() -> bool:
 
 
 def any_on() -> bool:
-    """Formulas are read at all: by the free reader, from arXiv, or both."""
-    return free_on() or arxiv_on()
+    """Formulas are read in documents uploaded with AI allowed: always, unless IT turned AI off (ALLOW_AI=0)."""
+    return settings.allow_ai
 
 
 def env_for_jobs() -> dict:
-    """MATH_READER "free" runs the free reader (and arXiv first when it's on); "arxiv" uses arXiv alone. The
-    page's-letters rules run with either."""
-    reader = "free" if free_on() else "arxiv" if arxiv_on() else "none"
-    return {"MATH_READER": reader, "MATH_ARXIV": "1" if arxiv_on() else "0"}
+    """MATH_READER "free" runs the free reader, with arXiv first when it's on."""
+    return {"MATH_READER": "free" if any_on() else "none", "MATH_ARXIV": "1" if arxiv_on() else "0"}
