@@ -46,13 +46,14 @@ MESSAGES = {
                      "picture descriptions, formulas, and form boxes. Share the accessible PDF from this document’s "
                      "Download page instead. To fix anything an accessibility checker flagged, use the review pages below."),
     "saved": "Your review was saved.",
+    "report_reviewed": "The report is marked as reviewed.",
     "step_saved": "Your review was saved. The files are rebuilt with your changes after the last review step.",
     "rebuilding": "Your review was saved. The document is being rebuilt with your changes; this page updates when it is done.",
     "locked": "Finish the steps below before you download the files.",
     "retry": "The document was put back in line.",
     "deleted": "The document and all its files were deleted.",
     "ai_saved": "AI settings saved. New uploads will use them.",
-    "math_saved": "Math equation settings saved. They apply to new uploads and rebuilds whose AI switch is on.",
+    "math_saved": "Formula settings saved. They apply to new uploads and rebuilds whose AI switch is on.",
     "folder_saved": "Folder saved.",
     "folder_unnamed": "The folder wasn’t changed. Type a name for the new folder.",
     "rebuilding_notice": "Saved. The document is being rebuilt with your change to the cover page; this page updates when it is done.",
@@ -1184,13 +1185,22 @@ def report_page(request: Request, job_id: str):
     result = jobs.load_result(job)
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
-    jobs.mark_seen(job, "report")
-    review = jobs.load_review(job_id)
-    if job["status"] == "review" and jobs.review_status(job, result, review)["complete"]:
-        db.update(job_id, status="ready")                 # reading the report was the last step
-        job = db.get(job_id)
     return page(request, "report.html", title=f"Accessibility Report: {job['original_name']}", job=job,
                 **_report_context(job, result))
+
+
+@app.post("/jobs/{job_id}/report")
+def report_reviewed(request: Request, job_id: str, csrf: str = Form("")):
+    """Report Reviewed: ends the step, like Save Review on the others. Opening the page doesn't."""
+    check_csrf(request, csrf)
+    job = get_job(request, job_id)
+    result = jobs.load_result(job)
+    if not result:
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+    jobs.mark_seen(job, "report")
+    if job["status"] == "review" and jobs.review_status(job, result, jobs.load_review(job_id))["complete"]:
+        db.update(job_id, status="ready")                 # it was the last step
+    return RedirectResponse(f"/jobs/{job_id}?msg=report_reviewed", status_code=303)
 
 
 @app.get("/jobs/{job_id}/download", response_class=HTMLResponse)

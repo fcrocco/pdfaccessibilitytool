@@ -1,7 +1,15 @@
 {% extends "base.html" %}
+{% from "_macros.html" import csrf_field %}
 {% block content %}
 <h1>Accessibility Report: {{ job.original_name }}</h1>
-<p><a href="/jobs/{{ job.id }}">Back to the document</a> · <a href="/jobs/{{ job.id }}/files/report">Download this report as a file</a></p>
+<p><a href="/jobs/{{ job.id }}">Back to the document</a></p>
 
 {% include "_report_body.html" %}
+
+{# this step's end, always in view like Save Review on the others #}
+{% if status.report_read or job.status == 'locked' %}<div class="actions"><a class="button" href="/jobs/{{ job.id }}">Back to the Document</a></div>
+{% else %}<form method="post" action="/jobs/{{ job.id }}/report" class="actions">
+  {{ csrf_field(csrf) }}
+  <button type="submit" class="button">Report Reviewed</button>
+</form>{% endif %}
 {% endblock %}

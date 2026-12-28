@@ -32,7 +32,8 @@ and copyright notices (only allowed accessibility changes, such as alt text and 
 whether the accessible document passed each test. Each result is Passed, Failed, or
 Not applicable. A failed test says why in a few words, such as the review step that settles it, so tests that depend on
 a review say Failed until that step is done. If the problem is in the tool, **Report This Problem** opens an
-email to the administrator, who can open that document until the problem is fixed. Opening the report completes the step.
+email to the administrator, who can open that document until the problem is fixed. Choose **Report Reviewed**, at the bottom of the
+page and always in view, to finish the step.
 
 ## 3. Review
 
@@ -83,7 +84,7 @@ printed characters instead, which a screen reader may not read correctly. The La
 - **Accessibility Report**: one HTML file for your records. It has the check results, compares the text word for word
   with the original, and ends with every change made, such as each alt text and corrected word.
 
-The two accessible files are locked until every step on the document's page is done, including opening the
+The two accessible files are locked until every step on the document's page is done, including the
 accessibility report.
 
 Share the accessible PDF just as you downloaded it. Print or Save as PDF makes a new file without the tags, form

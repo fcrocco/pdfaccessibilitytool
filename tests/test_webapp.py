@@ -116,6 +116,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
 
     # approving with empty alt text is refused, with an error linked to the field
     tok = csrf(client)
+    client.post(f"/jobs/{job_id}/report", data={"csrf": tok})
     r = client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "action": "approve:0"})
     assert r.status_code == 400 and 'href="#alt_0"' in r.text
 
@@ -380,12 +381,17 @@ def test_approve_all_then_save_review(app_env):
     assert post("keep", "Gray placeholder box").headers["location"].endswith("/review?done=saved")
     assert webapp.db.get(job_id)["status"] == "review"
     assert post("save", "Gray placeholder box").headers["location"] == f"/jobs/{job_id}?msg=rebuilding"
-    # the edit queued a rebuild; when it finishes, reading the report is the last step
+    # the edit queued a rebuild; when it finishes, the report is the last step
     assert webapp.db.claim_next() == job_id
     webapp.worker.run_job(job_id)
     assert webapp.db.get(job_id)["status"] == "review"
-    client.get(f"/jobs/{job_id}/report")
-    assert webapp.db.get(job_id)["status"] == "ready"
+    page = client.get(f"/jobs/{job_id}/report").text                 # opening it isn't enough: its button ends the step
+    assert "Report Reviewed</button>" in page and "Download this report" not in page and webapp.db.get(job_id)["status"] == "review"
+    assert client.post(f"/jobs/{job_id}/report", data={"csrf": "x"}).status_code in (400, 403)
+    r = client.post(f"/jobs/{job_id}/report", data={"csrf": csrf(client)}, follow_redirects=False)
+    assert r.headers["location"] == f"/jobs/{job_id}?msg=report_reviewed" and webapp.db.get(job_id)["status"] == "ready"
+    page = client.get(f"/jobs/{job_id}/report").text
+    assert "Report Reviewed" not in page and ">Back to the Document</a>" in page
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
 
 
@@ -687,6 +693,7 @@ def test_check_form_boxes_page(app_env):
     assert "Review Form Boxes" in jp and "2 names to review" in jp
     assert "Not Ready Yet" in client.get(f"/jobs/{job_id}/download").text
     rep = client.get(f"/jobs/{job_id}/report").text
+    client.post(f"/jobs/{job_id}/report", data={"csrf": csrf(client)})
     assert "Fill-in boxes have spoken names" in rep and "<strong>Failed:</strong> 2 form box names need your review in Review Form Boxes." in rep
     assert "The Tab key moves through the fill-in boxes in reading order" in rep
 
