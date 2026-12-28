@@ -2,7 +2,7 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 28, 2026. Scanned pages inside mostly typed PDFs are now read (PR 173), and the two older backups of the document list were deleted (the tool's folder is now 4.9 GB).
+**Last updated:** December 28, 2026. The tool now warns about scanned pages it can't read (PR 175), and the test copy `~/pr173-check` was deleted.
 
 ## Summary
 
@@ -15,9 +15,11 @@
 
 ## Changes Log
 
+- **2026-12-28, unreadable scanned pages:** A scanned page that can't be read now stays in the document as a picture, with a warning on Review Scanned Text (PR 175, live at 12:21 PM CT). No programs or models added, moved, or removed; one small code file was added, `pdfa11y/unread.py`.
+  - Deleted for good, on the owner's request: the test copy `~/pr173-check` (560 MB). Results: OneDrive `PAC tests/Scanned pages 2026-12-28`.
 - **2026-12-28, scanned pages:** Scanned pages inside mostly typed PDFs are now read (PR 173, live at 9:14 AM CT). No programs, models, or files added, moved, or removed. The quick look at such pages is kept in `data/scan_cache` with the PDF's other readings, and deleted with the document.
   - Deleted for good, on the owner's request: the two older safety copies of the database, `data/jobs.sqlite3.bak-pre-pr11` and `data/jobs.sqlite3.bak-pre-signin` (56 KB).
-  - The test copies used to check the change are still on this Mac, outside the tool's folder: `~/pr173-check` (51 MB). Results: OneDrive `PAC tests/Scanned pages 2026-12-28`.
+  - The test copies used to check the change were in `~/pr173-check`, outside the tool's folder (deleted later that day). Results: OneDrive `PAC tests/Scanned pages 2026-12-28`.
 - **2026-12-28, cleanup:** Owner's request: unused files (about 4.7 GB) were moved to the Mac's Trash; the space comes back when the Trash is emptied. The tool's folder is now 4.9 GB.
   - Moved: `math-reader/free-reader-training` (3.3 GB), `math-reader/free-models-test` (1.1 GB), two test copies outside the tool's folder (`~/pr167-check`, 103 MB, and `~/pr171-check`, 167 MB), and a safety copy of one document in OneDrive (24 MB).
   - Kept: everything in `math-reader/free-reader` (2.8 GB), including the live model and the two fallback models.
