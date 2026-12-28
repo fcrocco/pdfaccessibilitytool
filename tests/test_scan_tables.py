@@ -143,3 +143,37 @@ def test_job_and_review_pages_list_numbers_to_check(app_env):  # noqa: F811
     for action in ("approve_all", "save"):
         client.post(f"/jobs/{job_id}/review", data={"csrf": tok, **alts, "action": action})
     assert webapp.db.get(job_id)["status"] == "queued"
+
+
+# ---------------------------------------------------------------- answers stay with the reading they were given for
+def _table_with_suspect(read_as="1"):
+    from pdfa11y import pipeline  # noqa: F401
+    from pdfa11y.model import Block, Document
+    b = Block("table", rows=[["Acadia", "9", read_as]], page=1)
+    b.scan_suspects = [{"key": "t1-r0-c2", "r": 0, "c": 2, "read_as": read_as, "row": "Acadia", "column": "1990", "page": 1}]
+    return Document("t", "en", [b], "t.pdf", "scanned"), b
+
+
+def test_a_checked_number_is_not_given_to_a_cell_that_reads_differently_now():
+    from pdfa11y import pipeline
+    # the reviewer saw "1" in this cell and typed 11; a later reading puts another number in the same place
+    doc, b = _table_with_suspect("47")
+    n = pipeline.apply_fixes(doc, {"__table_cells__": {"t1-r0-c2": "11"}, "__table_read__": {"t1-r0-c2": "1"}})
+    assert n == 0 and b.rows[0][2] == "47" and "checked_as" not in b.scan_suspects[0]
+    # the same reading: the answer is used, as before
+    doc, b = _table_with_suspect("1")
+    n = pipeline.apply_fixes(doc, {"__table_cells__": {"t1-r0-c2": "11"}, "__table_read__": {"t1-r0-c2": "1"}})
+    assert n == 1 and b.rows[0][2] == "11"
+
+
+def test_stale_table_answers_are_dropped_and_asked_again():
+    from webapp import jobs
+    review = {"table_fixes": {"t1-r0-c2": "11", "t1-r1-c2": "5", "t9-r0-c1": "3"}}
+    jobs.note_table_reads(review, {"table_suspects": [{"key": "t1-r0-c2", "read_as": "1"}, {"key": "t1-r1-c2", "read_as": "S"},
+                                                      {"key": "t9-r0-c1", "read_as": "8"}]})
+    assert review["table_read"] == {"t1-r0-c2": "1", "t1-r1-c2": "S", "t9-r0-c1": "8"}
+    # the next build: one cell reads the same, one reads differently, one table is gone
+    gone = jobs.drop_stale_table_answers(review, {"table_suspects": [{"key": "t1-r0-c2", "read_as": "1"},
+                                                                     {"key": "t1-r1-c2", "read_as": "6"}]})
+    assert sorted(gone) == ["t1-r1-c2", "t9-r0-c1"]
+    assert review["table_fixes"] == {"t1-r0-c2": "11"} and review["table_read"] == {"t1-r0-c2": "1"}

@@ -124,8 +124,31 @@ SESSION_COOKIE = "pdfa11y_session"
 PUBLIC_PATHS = ("/healthz", "/login")
 
 
+def _behind_local_proxy(request) -> bool:
+    """The request came from a program on this computer (Tailscale Funnel, nginx) that passes on visitors' requests:
+    only then can its X-Forwarded headers be believed, since no outside visitor connects from this computer."""
+    host = request.client.host if request.client else ""
+    return host in ("127.0.0.1", "::1", "localhost")
+
+
 def _secure(request) -> bool:
-    return settings.cookie_secure or request.url.scheme == "https"
+    """Cookies are marked "send over HTTPS only" when the visitor's connection is HTTPS: directly, as the proxy on
+    this computer reports it, or always with COOKIE_SECURE=1."""
+    if settings.cookie_secure or request.url.scheme == "https":
+        return True
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[-1].strip().lower()
+    return proto == "https" and _behind_local_proxy(request)
+
+
+def client_ip(request) -> str:
+    """The visitor's address, for counting wrong passwords. Behind a proxy on this computer every request comes
+    from this computer itself, so the address the proxy reports is used (the last one in X-Forwarded-For: the one
+    it added itself); without one, "" (no address to count by, so one person's wrong passwords never lock out
+    everyone else: each account still has its own count)."""
+    host = request.client.host if request.client else ""
+    if not _behind_local_proxy(request):
+        return host
+    return request.headers.get("x-forwarded-for", "").split(",")[-1].strip()[:64]
 
 
 def _plain_error(request, status, detail, title="Sign-In Needed"):
@@ -714,6 +737,7 @@ async def scanned_save(request: Request, job_id: str):
         if k and v:
             table_fixes[k] = v
     review["table_fixes"] = table_fixes
+    jobs.note_table_reads(review, result)
     # automatic look-alike corrections the reviewer undid ("keep as OCR read")
     keep = {}
     for j in range(int(form.get("auto_count", 0) or 0)):
@@ -1451,7 +1475,7 @@ def login(request: Request, username: str = Form(""), password: str = Form(""), 
     if not password:
         errors.append(("password", "Enter your password."))
     if not errors:
-        u, why = users.authenticate(username, password, request.client.host if request.client else "")
+        u, why = users.authenticate(username, password, client_ip(request))
         if not u:
             errors.append(("username", {
                 "throttled": "Too many attempts. Wait 15 minutes, then try again, or ask the administrator to "

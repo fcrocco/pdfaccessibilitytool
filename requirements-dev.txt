@@ -1,2 +1,5 @@
 -r requirements.txt
 pytest>=8
+# checks run on every update (.github/workflows/checks.yml)
+ruff>=0.8
+pip-audit>=2.7

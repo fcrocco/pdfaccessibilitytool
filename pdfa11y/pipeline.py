@@ -59,10 +59,18 @@ def apply_fixes(doc, fixes: dict) -> int:
     fixes.pop("__keep_as_read__", None)             # used by extract_scan before this step
     # numbers in scanned tables the reviewer checked against the page, one cell at a time
     cells = fixes.pop("__table_cells__", {}) if isinstance(fixes, dict) else {}
+    # what each of those cells read when the reviewer answered. A cell is known by its place (table, row, column),
+    # and a later reading can put another number there: the answer goes only to a cell that still reads the same
+    seen_as = fixes.pop("__table_read__", {}) if isinstance(fixes, dict) else {}
+    if not isinstance(seen_as, dict):
+        seen_as = {}
     for b in doc.blocks:
         for sp in getattr(b, "scan_suspects", None) or []:
             right = (cells.get(sp.get("key")) or "").strip() if isinstance(cells, dict) else ""
             if not right or sp["r"] >= len(b.rows) or sp["c"] >= len(b.rows[sp["r"]]):
+                continue
+            if sp.get("key") in seen_as and seen_as[sp["key"]] != sp.get("read_as"):
+                sp["answer_for_other_reading"] = True      # asked again (webapp/jobs.py drops the answer)
                 continue
             wrong = b.rows[sp["r"]][sp["c"]]
             if wrong != right:
@@ -205,6 +213,25 @@ def suspect_words(doc, limit: int = 200):
             seen.setdefault(w, txt[max(0, m.start() - 40):m.end() + 40].replace("\n", " "))
     return [{"word": w, "context": c} for w, c in list(seen.items())[:limit]]
 
+def unique_equation_keys(doc) -> int:
+    """A numbered equation is known by its printed number ("eq:12"), and a document can print a number twice
+    (numbering that starts again in each chapter or in an appendix). The first keeps the plain name; each later one
+    gets its page and order added, so two equations never share one spoken text or one review answer. Returns how
+    many were renamed."""
+    seen, n = set(), 0
+    for b in doc.blocks:
+        if b.kind != "equation" or not b.img_id:
+            continue
+        if b.img_id in seen:
+            base, k = b.img_id, 2
+            while f"{base}-p{b.page}-{k}" in seen:
+                k += 1
+            b.img_id = f"{base}-p{b.page}-{k}"
+            n += 1
+        seen.add(b.img_id)
+    return n
+
+
 def _block_text(b) -> str:
     if b.kind in ("para", "heading"):
         return b.text or ""
@@ -298,26 +325,65 @@ def alt_cache_get(src: str):
         return fp, {}
 
 
-def alt_cache_put(fp: str, drafts) -> None:
+def alt_cache_words(fp: str) -> dict | None:
+    """The words read inside this PDF's pictures by an earlier upload (picture -> words), kept in the same file as its
+    drafts, so reading them again (two OCR passes a picture) is skipped. None when nothing is kept here."""
     p = _alt_cache_file(fp)
-    if not p or not drafts:
+    if not p:
+        return None
+    try:
+        with open(p, encoding="utf-8") as f:
+            got = json.load(f).get("words")
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def alt_cache_put(fp: str, drafts, words: dict | None = None) -> None:
+    p = _alt_cache_file(fp)
+    if not p or not (drafts or words):
         return
     try:
         os.makedirs(os.path.dirname(p), exist_ok=True)
         tmp = p + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"fingerprint": fp, "drafts": drafts}, f)
+            json.dump({"fingerprint": fp, "drafts": drafts or {}, **({"words": words} if words else {})}, f)
         os.replace(tmp, p)
     except OSError:
         pass
 
 
-def gather_images(doc, icons: dict, ocr: bool = False):
+def read_picture_words(pngs: list, reader=None, kept: dict | None = None, prefix: str = "") -> list:
+    """reader (image_words by default) for each picture, in order. Words kept from an earlier upload of the same PDF
+    (kept: picture -> words; new readings are added to it) are not read again, and the rest are read side by side:
+    each reading is its own Tesseract program, so they don't wait for one another."""
+    reader = reader or image_words
+    names = [prefix + hashlib.sha1(png or b"").hexdigest() for png in pngs]
+    todo = {n: png for n, png in zip(names, pngs) if kept is None or n not in kept}
+    got = {}
+    if len(todo) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
+            got = dict(zip(todo, pool.map(reader, todo.values())))
+    elif todo:
+        got = {n: reader(png) for n, png in todo.items()}
+    if kept is not None:
+        kept.update(got)
+        got = kept
+    return [got[n] for n in names]
+
+
+def gather_images(doc, icons: dict, ocr: bool = False, words: dict | None = None):
     """Every image that needs alt text: key -> png, plus the context and kind (figure/equation/icon) sent to AI.
 
     A figure's context gives its caption, the text just before and after it, and (ocr=True, only worth it when
-    AI will draft the alt text) the words printed inside it."""
+    AI will draft the alt text) the words printed inside it (words: those kept from an earlier upload)."""
     images, contexts, kinds = {}, {}, {}
+    first = {}
+    for b in doc.blocks:
+        if b.kind == "figure":
+            first.setdefault(b.img_id, b.img_bytes)
+    inside = dict(zip(first, read_picture_words(list(first.values()), kept=words))) if ocr else {}
     for i, b in enumerate(doc.blocks):
         if b.kind == "figure":
             if b.img_id in images:                # the same image again (logo on every page): described once
@@ -331,9 +397,8 @@ def gather_images(doc, icons: dict, ocr: bool = False):
             prior = " ".join(" ".join(_block_text(x).split()) for x in doc.blocks[max(0, i - 3):i])
             if b.review_note and " ".join(b.review_note.split())[:60] not in prior:
                 parts.append(f"Note: {b.review_note}")
-            words = image_words(b.img_bytes) if ocr else ""
-            if words:
-                parts.append(f"Words read from the image by OCR (may contain errors): {words}")
+            if inside.get(b.img_id):
+                parts.append(f"Words read from the image by OCR (may contain errors): {inside[b.img_id]}")
             contexts[b.img_id] = "\n".join(p for p in parts if p)
             kinds[b.img_id] = "figure"
         elif b.kind == "equation":
@@ -425,7 +490,7 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
     """Put the formulas in: the article's own LaTeX from arXiv first (ids "a..."), when there is one, then the
     formulas rebuilt from the page's own letters (ids "r..."), then the free models' readings of the equations still
     shown as pictures (Granite "g...", then CodeFormula "c..."). All go through the same page check. Counts are all of them together, with each reading's own under "by_reading"."""
-    from . import formula_model, math_reader
+    from . import formula_model
     readings = []
     if info.get("carried"):
         # the tool's own copy uploaded again: the formulas its first reading placed, carried in the copy (carried.py)
@@ -922,7 +987,13 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     from . import extract_digital
     extract_digital.OWN_COPY = ours
     alt_text.CARRIED = own
-    before = audit_pdf(src)
+    # (the same file checked by the same code gives the same answer: a rebuild after review takes the saved one)
+    from . import audit as _audit, model as _model, scan_cache, symbols as _symbols
+    if without_cover is None:
+        before = scan_cache.memo_pdf("audit of the original", src, scan_cache.code_stamp(_audit, _symbols, _model),
+                                     lambda: audit_pdf(src))
+    else:           # a working copy without its cover page: not the uploaded file, so nothing is kept for it
+        before = audit_pdf(src)
     lap("check the original")
     scanned = before["info"].get("scanned_pages", 0) >= 0.5 * before["info"]["pages"]
     # a file of typed pages and scanned pages (a JSTOR article's typed cover before the scans) is read page by
@@ -972,6 +1043,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         extract_digital.FIELD_LABELS = dict(field_labels) if isinstance(field_labels, dict) else {}
         doc = extract_digital.build_document(src, os.path.basename(src), outdir)
         icons = dict(extract_digital.ICON_STORE)
+    unique_equation_keys(doc)
     if ours:
         carried.drop_added(doc)          # its contents list and table names: added again, not read twice
     lap("read the original")
@@ -1031,14 +1103,15 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     # ---- alt text
     from .providers import NoAI, from_env
     provider = from_env() if ai else NoAI()
-    images, contexts, kinds = gather_images(doc, icons, ocr=provider.name != "none")
+    on = provider.name != "none"
+    fp, reuse = alt_cache_get(src) if on else ("", None)
+    words = alt_cache_words(fp) if on else None
+    images, contexts, kinds = gather_images(doc, icons, ocr=on, words=words)
     read_as_math = {b.img_id for b in doc.blocks if b.kind == "equation" and (getattr(b, "math", None) or {}).get("speech")}
     images = {k: v for k, v in images.items() if k not in read_as_math}
     ai_log: list = []
-    on = provider.name != "none"
-    icon_text = {k: w for k, png in images.items() if on and kinds.get(k) == "icon" and len(png or b"") < 2048
-                 for w in [icon_words(png)] if w}
-    fp, reuse = alt_cache_get(src) if on else ("", None)
+    small = [k for k, png in images.items() if on and kinds.get(k) == "icon" and len(png or b"") < 2048]
+    icon_text = {k: w for k, w in zip(small, read_picture_words([images[k] for k in small], icon_words, words, "icon:")) if w}
     # codes printed in the document's own text (company codes, account numbers: letters with digits, or long
     # numbers), used only to check a draft's spelling of them after the reply; never sent anywhere
     from collections import Counter
@@ -1059,10 +1132,10 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
             if e.get("approved"):
                 alts[b.img_id]["approved"] = True
     if on:
-        alt_cache_put(fp, reuse)
+        alt_cache_put(fp, reuse, words)
     with open(os.path.join(outdir, f"{name}_ai_log.json"), "w") as f:
         # "alt_fingerprint" first: the web app reads it from the top of the file when a document is deleted
-        json.dump({"alt_fingerprint": fp if reuse else "", "ai_allowed": ai, "provider": provider.name,
+        json.dump({"alt_fingerprint": fp if (reuse or words) else "", "ai_allowed": ai, "provider": provider.name,
                    "model": getattr(provider, "model", ""), "requests": ai_log,
                    "icons_named_by_their_words": len(icon_text),
                    "equations_read_as_math_not_sent": len(read_as_math)}, f, indent=1)
@@ -1185,7 +1258,9 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
     lap("web page accessibility check (axe)")
     after = audit_pdf(pdf_path, own_output=True)
     struct = verify.pdf_structure_check(pdf_path)
-    fid = None if scanned else verify.fidelity(src, verify.html_visible_text(html_str))
+    # (an early, rougher comparison of the text that nothing reads any more: content_check replaced it. The entry
+    # stays in the result so that older readers of the file still find it)
+    fid = None
     from .audit import ocr_quality
     ocr_after = ocr_quality(verify.html_visible_text(html_str)) if scanned else None
     lap("PDF structure checks")
@@ -1214,7 +1289,7 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         "html_counts": verify.html_counts(html_str),
         "seconds": round(time.time() - t0, 1),
         "step_seconds": steps,
-        "ai": {"allowed": ai, "provider": provider.name, "requests": len(ai_log)},
+        "ai": {"allowed": ai, "provider": provider.name, "requests": sum(1 for q in ai_log if not q.get("reused"))},
         "math": math_info,
         "blocks": {k: sum(1 for b in doc.blocks if b.kind == k) for k in
                    ("heading", "para", "list", "table", "figure", "aside", "toc")},

@@ -5,7 +5,6 @@ Each worker thread takes the oldest waiting job and runs the remediation engine 
 with it. JOB_TIMEOUT_SECONDS stops a run that takes too long.
 """
 from __future__ import annotations
-import json
 import logging
 import os
 import subprocess
@@ -28,6 +27,8 @@ def run_job(job_id: str) -> None:
     rdir = jobs.run_dir(job_id, n)
     os.makedirs(rdir, exist_ok=True)
     review = jobs.load_review(job_id)
+    if n > 1 and review.get("table_fixes"):
+        jobs.note_table_reads(review, jobs.load_result(job), fill_only=True)
     alt_path, fixes_path = jobs.write_sidecars(job_id, review, rdir) if n > 1 else (None, None)
     cmd = [sys.executable, "-m", "pdfa11y.pipeline", jobs.source_path(job_id), rdir, "--name", job["short_name"]]
     if alt_path:

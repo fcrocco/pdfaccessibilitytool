@@ -2,7 +2,7 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 27, 2026. Marker, the old formula reader, was removed (PR 168), and the AI Settings page got shorter (no files added or moved).
+**Last updated:** December 28, 2026. Code review fixes: saved answers stay with their items, an all-samples check, and faster rebuilds (one optional folder added: `data/sample-check`).
 
 ## Summary
 
@@ -15,6 +15,13 @@
 
 ## Changes Log
 
+- **2026-12-28:**
+  - Code review fixes. No programs or models added, moved, or removed. Three code files are new in the tool's folder: `tools/check_samples.py` (the all-samples check), `pyproject.toml` (settings for the Ruff code checker), and `.github/workflows/checks.yml` (runs Ruff and the unit tests on GitHub; nothing runs on this Mac).
+  - `data/sample-check` is made the first time the all-samples check is run: the accepted numbers of each sample (`baseline.json`) and the last run's report (`last-run.json`). They name the sample files, so they stay on this Mac. The copies of the samples the check works on are deleted when it ends.
+  - `data/alt_cache` now also keeps the words read inside a PDF's pictures, and `data/scan_cache` now also keeps the check of each uploaded PDF (typed ones too), so a rebuild after review doesn't repeat them. Both are deleted with the document, as before.
+  - Two packages used only for checking code were added to the list for developers (`ruff`, `pip-audit` in `requirements-dev.txt`); the tool doesn't need them to run.
+  - `requirements.lock` is new in the tool's folder: the exact package versions this Mac runs, so the same setup can be rebuilt. No package was installed or changed.
+  - All 33 samples were checked before and after in a separate copy (`~/pr171-check`, 167 MB, outside the tool's folder, safe to delete). Results: OneDrive `PAC tests/PR 171 check 2026-12-28`.
 - **2026-12-27:**
   - Removed Marker, the old formula reader (unticked since December 18, owner's request): `math-reader/venv` and `math-reader/models` (2.6 GB) and its log folder `~/.cache/datalab` (23 MB) were moved to the Trash; the space comes back when the Trash is emptied. The free formula reader and the arXiv lookup are unchanged.
   - Took Marker's settings out of `run-server.sh` (they stop applying at the next restart). Safety copy: `data/run-server.sh.bak-pre-marker-removal`.
@@ -95,9 +102,10 @@ The files that are kept only on this Mac (not in the code repository) are listed
 | data/contact.json | 4 KB | The address the Email the Administrator links write to, set on the Admin Settings page (made the first time it is saved) | Optional |
 | data/math_settings.json | 4 KB | Whether articles are looked up on arXiv | Required |
 | data/math_cache | none yet | Saved formula readings, so the same PDF uploaded again isn't read twice. The tool creates it after its first math reading | Created automatically |
-| data/alt_cache | none yet | Saved AI alt-text drafts by PDF, so the same PDF uploaded again doesn't ask the AI again. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
-| data/scan_cache | none yet | Saved results of a scan's slow steps (text recognition, layout and table reading), one folder per PDF, so the same scan uploaded again or rebuilt after review isn't read twice. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
+| data/alt_cache | none yet | Saved AI alt-text drafts by PDF, and the words read inside its pictures, so the same PDF uploaded again or rebuilt after review doesn't ask the AI or read them again. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
+| data/scan_cache | none yet | Saved results of slow steps, one folder per PDF: a scan's text recognition, layout, and table reading, and for every PDF the check of the original, so the same PDF uploaded again or rebuilt after review doesn't repeat them. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
 | data/remembered_fixes.json | none yet | Reviewers' corrections (alt text for a picture, a formula's LaTeX), offered as suggestions when the same item turns up in a later upload. Keeps no names. Not tied to one document | Created automatically |
+| data/sample-check | none yet | Made by the all-samples check (`tools/check_samples.py`): the accepted numbers of each sample and the last run's report. Names the sample files; holds none of their text | Optional (safe to delete) |
 | data/jobs.sqlite3.bak-pre-pr11, .bak-pre-signin, and .bak-pre-pr163-2026-12-22 | 56 KB | Safety copies of the database from before past updates | Optional (safe to delete) |
 | data/ai_settings.json.bak-pre-26b | 4 KB | Safety copy of the AI settings from before the switch to gemma4:26b | Optional (safe to delete) |
 | data/run-server.sh.bak-pre-signin, .bak-pre-math, .bak-pre-move, .bak-pre-models, .bak-pre-parallel16, and .bak-pre-free-reader, .bak-pre-trained-granite, .bak-pre-ml-granite, and .bak-pre-marker-removal, plus data/math_settings.json.bak-pre-free-reader | 32 KB | Safety copies from before past changes. To return to the v4 model, copy .bak-pre-ml-granite (December 19) back and restart. The older ones name Marker, but can't bring it back | Optional (safe to delete) |

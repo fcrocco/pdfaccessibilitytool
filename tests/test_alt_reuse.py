@@ -293,3 +293,43 @@ def test_font_commands_in_spoken_equations_are_said_as_styles():
     assert _plain_speech("\\mathcal{F} sub k") == "script F sub k"
     assert _plain_speech("mathbb R to the n") == "double-struck R to the n"
     assert _plain_speech("mathematics") == "mathematics"
+
+
+def test_review_entries_of_pictures_that_are_gone_are_set_aside_and_come_back(monkeypatch):
+    from webapp import jobs
+    store = {"alts": {"fig-a": {"alt": "A chart", "approved": True}, "fig-old": {"alt": "A map", "approved": False}}}
+    monkeypatch.setattr(jobs, "load_review", lambda job_id: store)
+    monkeypatch.setattr(jobs, "save_review", lambda job_id, review: None)
+    # this build cuts the second picture differently: its old entry no longer waits for an approval
+    review = jobs.merge_result_into_review("j", {"alts": {"fig-a": {"alt": "x"}, "fig-new": {"alt": "A map, redrawn"}}})
+    assert list(review["alts"]) == ["fig-a", "fig-new"] and review["alts"]["fig-a"]["alt"] == "A chart"
+    assert review["alts_set_aside"] == {"fig-old": {"alt": "A map", "approved": False}}
+    assert all(k in review["alts"] for k in ("fig-a", "fig-new"))
+    # a later build has the old picture again: it comes back with what the person wrote
+    review = jobs.merge_result_into_review("j", {"alts": {"fig-a": {"alt": "x"}, "fig-old": {"alt": "y"}}})
+    assert review["alts"]["fig-old"]["alt"] == "A map" and review["alts_set_aside"] == {"fig-new": review["alts_set_aside"]["fig-new"]}
+
+
+def test_words_inside_pictures_are_read_once_and_kept(tmp_path, monkeypatch):
+    from pdfa11y import pipeline
+    calls = []
+
+    def reader(png):
+        calls.append(png)
+        return "words of " + png.decode()
+    kept = {}
+    assert pipeline.read_picture_words([b"a", b"b", b"a"], reader, kept) == ["words of a", "words of b", "words of a"]
+    assert sorted(calls) == [b"a", b"b"] and len(kept) == 2
+    # the same PDF again: nothing is read, and the words are the same
+    assert pipeline.read_picture_words([b"b", b"a"], reader, kept) == ["words of b", "words of a"] and len(calls) == 2
+    # an icon's words are kept apart from the words of the same bytes as a picture
+    assert pipeline.read_picture_words([b"a"], lambda png: "Post", kept, "icon:") == ["Post"]
+    # kept in the PDF's own file of drafts, which is deleted with the document
+    monkeypatch.setenv("ALT_CACHE_DIR", str(tmp_path))
+    fp = "0" * 64
+    assert pipeline.alt_cache_words(fp) == {}
+    pipeline.alt_cache_put(fp, {}, kept)
+    assert pipeline.alt_cache_words(fp) == kept and pipeline.alt_cache_get.__doc__
+    pipeline.alt_cache_put(fp, {"k": {"alt": "x"}}, kept)
+    import json
+    assert set(json.load(open(tmp_path / (fp + ".json")))) == {"fingerprint", "drafts", "words"}

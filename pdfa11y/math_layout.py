@@ -225,7 +225,6 @@ class Check:
             a = Atom('frac', e)
             if n and d:
                 gs = [g for x in n + d for g in x.glyphs()]
-                bn = self.baseline(k[0]); bd = self.baseline(k[1])
                 size = max(g.size for g in gs)
                 bl = None
                 a.box = (min(g.x0 for g in gs), min(g.y0 for g in gs), max(g.x1 for g in gs), max(g.y1 for g in gs), bl, size)
@@ -409,7 +408,6 @@ class Check:
         gs = [g for a in self.all(self.root) for g in a.glyphs()]
         if gs:
             bx = (min(g.x0 for g in gs), min(g.y0 for g in gs), max(g.x1 for g in gs), max(g.y1 for g in gs))
-            base = max(g.oy for g in gs if not ext_font(g.font)) if any(not ext_font(g.font) for g in gs) else bx[3]
         def near(d):
             # a drawn line counts when it lies among the characters the reading was matched to
             if not gs:

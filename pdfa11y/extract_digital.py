@@ -1072,7 +1072,7 @@ def _build_document(path: str, source_name: str, orig_path: str, turned: dict) -
         ppage = plum.pages[pno]
         table_rects = []
         cell_rects = []                                  # where ruled-table text is actually read from
-        tables = _ruled_tables(ppage, boxes=bool(page_specs))
+        tables = _ruled_tables(ppage, boxes=bool(page_specs)) if _may_have_rules(page, bool(page_specs)) else []
         for t in tables:
             all_rows = t.extract()
             all_cells = [[(pymupdf.Rect(c) if c else None) for c in row.cells] for row in t.rows]
@@ -1424,7 +1424,6 @@ def _build_document(path: str, source_name: str, orig_path: str, turned: dict) -
                     groups[-1].append(L)
                 else:
                     groups.append([L])
-            page_blocks = [b for b in blocks if b.page == pno + 1]
             for g in groups:
                 txt = "\n".join(_clean(x["text"]) for x in g)        # keep the note's own line breaks
                 notes_block = Block("aside", text=txt, page=pno + 1)
@@ -1587,7 +1586,6 @@ def _icon_glyphs(page):
 
 
 def _line_html(L, links, hl_rects):
-    parts = []
     big = [s for s in L["spans"] if s["text"].strip() and "origin" in s]
     # (a big operator, ∫ or ∑, is set larger than the formula around it: never the line's main text)
     ops = [s for s in big if PLACED_OBJECTS and re.fullmatch(r"\s*[∫∑∏∮]\s*", s["text"])]
@@ -1603,7 +1601,6 @@ def _line_html(L, links, hl_rects):
     inline = sorted(L.get("inline", []), key=lambda t: t[0].x0)
     used = set()
     out = []
-    cur_link = None
     for s in L["spans"]:
         r = pymupdf.Rect(s["bbox"])
         # inline images/icons that sit before this span
@@ -1615,7 +1612,11 @@ def _line_html(L, links, hl_rects):
                 if k not in used and len(icon) == 3 and abs(icon[0].x0 - r.x0) < 1:
                     out.append(("icon", icon)); used.add(k)
             continue
-        uri = next((u for lr, u in links if abs(lr & r) > 0.5 * abs(r)), None)
+        # (the plain comparisons first: a link that doesn't touch the span can't cover half of it, and a page of
+        # references has hundreds of links for every span)
+        x0, y0, x1, y1 = r.x0, r.y0, r.x1, r.y1
+        uri = next((u for lr, u in links if lr.x0 < x1 and lr.x1 > x0 and lr.y0 < y1 and lr.y1 > y0
+                    and abs(lr & r) > 0.5 * abs(r)), None)
         mark = any(abs(hr & r) > 0.5 * abs(r) for hr in hl_rects)
         out.append(("span", s, uri, mark))
     for k, icon in enumerate(inline):
@@ -3641,6 +3642,30 @@ def _leader_lines(rows) -> bool:
     return len(rows) >= 2 and dots >= 0.5 * len(rows)
 
 
+def _may_have_rules(page, boxes=False) -> bool:
+    """Could this page have a ruled table? False only when its drawings can't give the two upright and two level
+    lines a table needs (a page of plain text). A quick look with PyMuPDF, so that pdfplumber, which reads every
+    character of a page before it can list the page's lines, is opened only for pages that may have one. It errs on
+    the side of yes: every rectangle counts both ways, and a line counts when it is nearly upright or nearly level."""
+    v = h = 0
+    try:
+        for d in page.get_cdrawings():
+            for it in d.get("items") or ():
+                kind = it[0]
+                if kind in ("re", "qu") or (kind == "c" and boxes):
+                    v += 2
+                    h += 2
+                elif kind == "l":
+                    (x0, y0), (x1, y1) = it[1], it[2]
+                    v += abs(x0 - x1) <= 0.5
+                    h += abs(y0 - y1) <= 0.5
+                if v >= 2 and h >= 2:
+                    return True
+    except Exception:       # noqa: BLE001 - when in doubt, look properly
+        return True
+    return False
+
+
 def _ruled_tables(ppage, boxes=False):
     """pdfplumber tables using only thin rules (ignores cell shading / highlight boxes). boxes (a page with form
     boxes): outlined boxes count as cell borders too, so a grid of drawn answer cells is read as a table."""
@@ -3692,7 +3717,7 @@ def _cell_html(lines, rect, links, hl_rects):
     inside = [L for L in lines
               if pymupdf.Point((L["bbox"].x0 + L["bbox"].x1) / 2, (L["bbox"].y0 + L["bbox"].y1) / 2) in rect]
     inside.sort(key=lambda L: (round(L["bbox"].y0), L["bbox"].x0))
-    paras, items, out = [], [], []
+    out = []
     prev = None
     cur = None
     pending = False
@@ -4536,7 +4561,6 @@ def _edge_lines(band, N, lines, taken, body):
         rect = pymupdf.Rect(N["bbox"])
         for L in band:
             rect |= L["bbox"]
-        near = pymupdf.Rect(rect.x0 - 5, rect.y0 - 5, rect.x1 + 5, rect.y1 + 5)
         added = False
         for L in lines:
             b = L["bbox"]

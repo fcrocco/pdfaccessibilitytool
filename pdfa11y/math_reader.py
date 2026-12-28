@@ -22,6 +22,7 @@ import re
 import subprocess
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 
 TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
 PLACEHOLDER = "\x00MATH:{}\x00"
@@ -49,9 +50,10 @@ FOLD = {"ϵ": "ε", "ϕ": "φ", "ϑ": "θ", "ϱ": "ρ", "ϖ": "π", "ς": "σ", 
         "∆": "Δ", "\u0308": "¨", "\u20d7": "→", "\u030c": "ˇ", "\u0306": "˘", "\u030a": "˚", "\u0301": "´",
         "\u0300": "`"}
 # marks MathML writes that the page doesn't print as a character
-SILENT = set("⁡⁢⁣⁤​  \t\n")
+SILENT = set("⁡⁢⁣⁤\u200b  \t\n")
 
 
+@lru_cache(maxsize=None)        # asked millions of times in a math article, for a few hundred characters
 def fold(ch: str) -> str:
     """One printed character -> the comparison form (maybe several characters, maybe none)."""
     if ch in SILENT or "\ufe00" <= ch <= "\ufe0f":       # (a variation selector: which shape of the sign, not a mark)
@@ -70,6 +72,7 @@ def _dots(t: str) -> str:
     return DOTS3.sub("...", t)
 
 
+@lru_cache(maxsize=None)
 def is_mathy(ch: str) -> bool:
     o = ord(ch)
     return any(a <= o <= b for a, b in MATH_RANGES)
@@ -1125,8 +1128,8 @@ def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts, la
     used = {f.get("id") for f in doc.math.values()}
     # (a person's LaTeX goes where the source's own formula matches)
     pool = [(fid, page, read if fid in edits else latex) for fid, page, _, read, latex in found
-            if fid not in used and fid not in keep_text]
-    pool += [(fid, page, read if fid in edits else latex) for fid, page, read, latex in unnum if fid not in keep_text]
+            if fid not in used]
+    pool += [(fid, page, read if fid in edits else latex) for fid, page, read, latex in unnum]
     left = [b for b in eqs if not getattr(b, "math", None) and not getattr(b, "math_kept", False) and b.text]
     if not pool or not left:
         return
@@ -1154,6 +1157,16 @@ def _place_by_content(doc, eqs, found, unnum, conv, edits, keep_text, counts, la
         read, latex = latex, edits.get(fid, latex)
         c = conv.get(latex) or {}
         if "mathml" not in c:
+            continue
+        if fid in keep_text:
+            # the person chose to leave this one as it is: it is still matched to its equation, so that the
+            # equation is marked as settled (as under its number, above) and no other reader takes it up. Left out
+            # of the match, it was read by the next reader on the rebuild and came out as math under another name
+            counts["kept_as_text"] = counts.get("kept_as_text", 0) + 1
+            doc.math_unmatched.append({"id": fid, "page": page, "latex": latex, "read_latex": read, "display": True,
+                                       "why": "you chose to leave it as styled text", "kept": True,
+                                       "orig_text": b.text})
+            b.math_kept = True
             continue
         off_place = layout.display(b, c["mathml"]) if layout is not None and fid not in edits \
             and fid not in layout_ok else None

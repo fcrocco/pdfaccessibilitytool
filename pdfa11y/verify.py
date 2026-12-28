@@ -14,7 +14,6 @@ except ImportError:                          # pragma: no cover - plain difflib 
 import pymupdf
 
 from . import symbols
-from .audit import audit_pdf
 
 TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
 
@@ -161,7 +160,6 @@ def reading_order_jumps(pdf_path: str) -> list:
     across). Test copies showed YuJa Panorama does not use this rule; its "Check reading order" comes from
     content numbering (mcid_order_pages) and from links with tags nested inside them (nested_link_pages).
     Returns [{"page", "text", "after", "in_table"}]."""
-    import pdfplumber
     import pikepdf
     pdf = pikepdf.open(pdf_path)
     root = pdf.Root.get("/StructTreeRoot")
@@ -1288,8 +1286,15 @@ def _pdf_images(pdf_path: str) -> list:
     import io
     from PIL import Image
     doc = pymupdf.open(pdf_path)
-    out, seen = [], set()
+    out, seen, listed = [], set(), set()
     for page in doc:
+        # pages that share one list of resources (every page of the tool's own PDF does) have the same pictures:
+        # the list is read once, not once a page
+        res = doc.xref_get_key(page.xref, "Resources")
+        if res[0] == "xref":
+            if res[1] in listed:
+                continue
+            listed.add(res[1])
         for im in page.get_images(full=True):
             x = im[0]
             if x in seen:
@@ -1323,7 +1328,7 @@ def image_check(src_pdf: str, html_str: str, pdf_path: str, scanned: bool = Fals
     html_pool, pdf_pool = _html_images(html_str), _pdf_images(pdf_path)
     allowed, missing, kept, seen = Counter(), [], 0, {}
     for page, r, x in placements:
-        H, W = page.rect.height, page.rect.width
+        H = page.rect.height
         if r.is_empty or r.width < 3 or r.height < 3:
             allowed[IMAGE_ALLOWED["tiny"]] += 1
             continue

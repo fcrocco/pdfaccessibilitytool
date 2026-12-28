@@ -5,7 +5,6 @@ OCR with word positions, drop running heads/page numbers, rebuild paragraphs acr
 page breaks (de-hyphenating), and infer headings from type size and isolation.
 """
 from __future__ import annotations
-import html
 import io
 import os
 import re
@@ -391,6 +390,33 @@ def _set_larger(L, page_lines, body_width=None) -> bool:
     return w > (1.6 if caps else 1.25) * body_width
 
 
+def _upright(img):
+    """A page's picture turned upright, the turn, where it splits in two (None: it doesn't), and whether the split
+    is between two columns of one page. Looks only at the picture, so pages can be done side by side."""
+    img, ang = orient(img)
+    g = find_gutter(img)
+    col = None
+    if g is None:
+        # an upright page in two columns: each column is read on its own, in order (one page, not a spread)
+        col = find_gutter(img, columns=True)
+        g = col
+    if g is not None:
+        g = refine_gutter(img, g)
+    return img, ang, g, col
+
+
+def _upright_pages(doc, numbers, workers):
+    """(page index, _upright(its picture)) for each page, in order. The quick OCR passes that find a page's turn and
+    split are separate Tesseract programs, so a few pages are done at once; the pictures are drawn one after another
+    (the PDF library is used by one thread only), a handful at a time so a long scan doesn't fill the memory."""
+    from concurrent.futures import ThreadPoolExecutor
+    step = max(1, workers) * 2
+    with ThreadPoolExecutor(max(1, workers)) as pool:
+        for at in range(0, len(numbers), step):
+            part = numbers[at:at + step]
+            yield from zip(part, pool.map(_upright, [page_image(doc, i) for i in part]))
+
+
 def ocr_document(path: str, workers: int = 4):
     doc = pymupdf.open(path)
     jobs = []
@@ -405,21 +431,10 @@ def ocr_document(path: str, workers: int = 4):
     ocr_document.deskewed = 0
     bands = {}                                            # job index of a first column -> the band above it
     col_jobs = []                                         # job index of the first column of a two-column page
-    for i in range(len(doc)):
-        if i + 1 in SKIP_PAGES:
-            continue
-        img, ang = orient(page_image(doc, i))
+    for i, (img, ang, g, col) in _upright_pages(doc, [i for i in range(len(doc)) if i + 1 not in SKIP_PAGES], workers):
         rotated += ang != 0
         side = doc[i].rect.height if ang in (90, 270) else doc[i].rect.width
         ocr_document.pt_scale[i + 1] = 2 * side / img.width        # image pixels -> 144 dots per inch
-        g = find_gutter(img)
-        col = None
-        if g is None:
-            # an upright page in two columns: each column is read on its own, in order (one page, not a spread)
-            col = find_gutter(img, columns=True)
-            g = col
-        if g is not None:
-            g = refine_gutter(img, g)
         halves = [img] if g is None else [img.crop((0, 0, g, img.height)), img.crop((g, 0, img.width, img.height))]
         regions = layout_model.find_regions(img) if layout_model.available() else None
         # (only with the layout model: without it, a chart or photo set across the top of the page looks the

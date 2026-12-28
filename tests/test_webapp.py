@@ -1,6 +1,5 @@
 """End-to-end test of the web app with a generated PDF (no copyrighted samples needed)."""
 import base64
-import importlib
 import json
 import os
 import re
@@ -17,11 +16,9 @@ def app_env(tmp_path_factory):
     data = tmp_path_factory.mktemp("data")
     os.environ.update({"DATA_DIR": str(data), "START_WORKERS": "0", "ALT_PROVIDER": "none",
                        "PILOT_USERNAME": "", "PILOT_PASSWORD": "", "AUTH_MODE": "none"})
-    import webapp.config
-    importlib.reload(webapp.config)
-    import webapp.users, webapp.db, webapp.jobs, webapp.worker, webapp.main
-    for m in (webapp.users, webapp.db, webapp.jobs, webapp.worker, webapp.main):
-        importlib.reload(m)
+    import webapp
+    from .conftest import reload_webapp
+    reload_webapp()
     from fastapi.testclient import TestClient
     with TestClient(webapp.main.app) as client:
         yield client, webapp, tmp_path_factory.mktemp("pdfs")
@@ -702,7 +699,7 @@ def test_check_form_boxes_page(app_env):
     assert "No printed words were found" in fp.split('id="box-1"')[0] and "Needs a name" in fp and 'name="name_0" value=""' in fp
     assert re.search(r'value="approve:0" data-need="[^"]+" data-wait=', fp) and 'value="approve:1" data-need="Type a name first.">' in fp
     rows = dict(re.findall(r'name="key_(\d+)" value="([^"]+)"', fp))
-    doubtful, other = "0", "1"
+    doubtful = "0"
     img = client.get(f"/jobs/{job_id}/field-image/{rows[doubtful]}.png")
     assert img.status_code == 200 and img.headers["content-type"] == "image/png"
     assert client.get(f"/jobs/{job_id}/field-image/nope.png").status_code == 404
