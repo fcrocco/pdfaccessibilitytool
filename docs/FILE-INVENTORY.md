@@ -2,7 +2,7 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 28, 2026. Code review fixes went live (PR 171), and unused test folders were moved to the Trash (the tool's folder is now 4.9 GB).
+**Last updated:** December 28, 2026. Scanned pages inside mostly typed PDFs are now read (PR 173), and the two older backups of the document list were deleted (the tool's folder is now 4.9 GB).
 
 ## Summary
 
@@ -10,11 +10,14 @@
   - The tool's folder (4.9 GB), including the free formula reader (2.8 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
   - Shared software: Homebrew and its packages (2.0 GB), Google Chrome (1.5 GB), Tailscale (77 MB), and the Noto fonts (147 MB).
-- **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (286 MB). Back up that folder if you back up anything.
+- **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (25 MB). Back up that folder if you back up anything.
 - **Nothing the tool needs is in OneDrive.** OneDrive holds only this inventory, test results, and sample PDFs.
 
 ## Changes Log
 
+- **2026-12-28, scanned pages:** Scanned pages inside mostly typed PDFs are now read (PR 173, live at 9:14 AM CT). No programs, models, or files added, moved, or removed. The quick look at such pages is kept in `data/scan_cache` with the PDF's other readings, and deleted with the document.
+  - Deleted for good, on the owner's request: the two older safety copies of the database, `data/jobs.sqlite3.bak-pre-pr11` and `data/jobs.sqlite3.bak-pre-signin` (56 KB).
+  - The test copies used to check the change are still on this Mac, outside the tool's folder: `~/pr173-check` (51 MB). Results: OneDrive `PAC tests/Scanned pages 2026-12-28`.
 - **2026-12-28, cleanup:** Owner's request: unused files (about 4.7 GB) were moved to the Mac's Trash; the space comes back when the Trash is emptied. The tool's folder is now 4.9 GB.
   - Moved: `math-reader/free-reader-training` (3.3 GB), `math-reader/free-models-test` (1.1 GB), two test copies outside the tool's folder (`~/pr167-check`, 103 MB, and `~/pr171-check`, 167 MB), and a safety copy of one document in OneDrive (24 MB).
   - Kept: everything in `math-reader/free-reader` (2.8 GB), including the live model and the two fallback models.
@@ -94,21 +97,20 @@
 
 The files that are kept only on this Mac (not in the code repository) are listed in `.git/info/exclude`: `.venv/`, `data/`, `tools/node_modules/`, `math-reader/`, `models/` (also in `.gitignore`), `run-server.sh`, `start-mac.command`, and `data-server.log`.
 
-### Your Data: data (286 MB)
+### Your Data: data (25 MB)
 
 | Location | Size | What It Is | Needed? |
 |---|---|---|---|
-| data/jobs | 286 MB | 23 documents: each original PDF, its latest fixed versions (earlier runs keep only their record of AI requests), review notes, and change history. The stored web copy names each picture of the review folder instead of holding a second copy; downloads put the pictures back in | Required (your work) |
+| data/jobs | 25 MB | 3 documents: each original PDF, its latest fixed versions (earlier runs keep only their record of AI requests), review notes, and change history. The stored web copy names each picture of the review folder instead of holding a second copy; downloads put the pictures back in | Required (your work) |
 | data/jobs.sqlite3 | 48 KB | The list of documents, the user accounts, who is signed in, and the Error Log | Required |
 | data/ai_settings.json | 4 KB | Which AI model writes alt text (gemma4:26b in Ollama) | Required |
 | data/contact.json | 4 KB | The address the Email the Administrator links write to, set on the Admin Settings page (made the first time it is saved) | Optional |
 | data/math_settings.json | 4 KB | Whether articles are looked up on arXiv | Required |
-| data/math_cache | none yet | Saved formula readings, so the same PDF uploaded again isn't read twice. The tool creates it after its first math reading | Created automatically |
-| data/alt_cache | none yet | Saved AI alt-text drafts by PDF, and the words read inside its pictures, so the same PDF uploaded again or rebuilt after review doesn't ask the AI or read them again. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
-| data/scan_cache | none yet | Saved results of slow steps, one folder per PDF: a scan's text recognition, layout, and table reading, and for every PDF the check of the original, so the same PDF uploaded again or rebuilt after review doesn't repeat them. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
-| data/remembered_fixes.json | none yet | Reviewers' corrections (alt text for a picture, a formula's LaTeX), offered as suggestions when the same item turns up in a later upload. Keeps no names. Not tied to one document | Created automatically |
+| data/math_cache | 308 KB | Saved formula readings, so the same PDF uploaded again isn't read twice. The tool creates it after its first math reading | Created automatically |
+| data/alt_cache | 16 KB | Saved AI alt-text drafts by PDF, and the words read inside its pictures, so the same PDF uploaded again or rebuilt after review doesn't ask the AI or read them again. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
+| data/scan_cache | 64 KB | Saved results of slow steps, one folder per PDF: a scan's text recognition, layout, and table reading, and for every PDF the check of the original, so the same PDF uploaded again or rebuilt after review doesn't repeat them. Deleted with the last document made from that PDF, or after the retention period | Created automatically |
+| data/remembered_fixes.json | 20 KB | Reviewers' corrections (alt text for a picture, a formula's LaTeX), offered as suggestions when the same item turns up in a later upload. Keeps no names. Not tied to one document | Created automatically |
 | data/sample-check | none yet | Made by the all-samples check (`tools/check_samples.py`): the accepted numbers of each sample and the last run's report. Names the sample files; holds none of their text | Optional (safe to delete) |
-| data/jobs.sqlite3.bak-pre-pr11 and .bak-pre-signin | 56 KB | Safety copies of the database from before past updates | Optional (safe to delete) |
 | data/ai_settings.json.bak-pre-26b | 4 KB | Safety copy of the AI settings from before the switch to gemma4:26b | Optional (safe to delete) |
 | data/run-server.sh.bak-pre-signin, .bak-pre-math, .bak-pre-move, .bak-pre-models, .bak-pre-parallel16, and .bak-pre-free-reader, .bak-pre-trained-granite, .bak-pre-ml-granite, and .bak-pre-marker-removal, plus data/math_settings.json.bak-pre-free-reader | 32 KB | Safety copies from before past changes. To return to the v4 model, copy .bak-pre-ml-granite (December 19) back and restart. The older ones name Marker, but can't bring it back | Optional (safe to delete) |
 
