@@ -392,7 +392,7 @@ def _failed(key: str):
 def authenticate(username, password, client_ip=""):
     """The account for this name and password, or (None, reason)."""
     username = normalize(username)
-    keys = (f"u:{username}", f"ip:{client_ip}")
+    keys = (f"u:{username}",) + ((f"ip:{client_ip}",) if client_ip else ())
     if any(throttled(k) for k in keys):
         return None, "throttled"
     u = by_name(username)

@@ -22,6 +22,7 @@ import re
 import subprocess
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 
 TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
 PLACEHOLDER = "\x00MATH:{}\x00"
@@ -52,6 +53,7 @@ FOLD = {"ϵ": "ε", "ϕ": "φ", "ϑ": "θ", "ϱ": "ρ", "ϖ": "π", "ς": "σ", 
 SILENT = set("⁡⁢⁣⁤\u200b  \t\n")
 
 
+@lru_cache(maxsize=None)        # asked millions of times in a math article, for a few hundred characters
 def fold(ch: str) -> str:
     """One printed character -> the comparison form (maybe several characters, maybe none)."""
     if ch in SILENT or "\ufe00" <= ch <= "\ufe0f":       # (a variation selector: which shape of the sign, not a mark)
@@ -70,6 +72,7 @@ def _dots(t: str) -> str:
     return DOTS3.sub("...", t)
 
 
+@lru_cache(maxsize=None)
 def is_mathy(ch: str) -> bool:
     o = ord(ch)
     return any(a <= o <= b for a, b in MATH_RANGES)

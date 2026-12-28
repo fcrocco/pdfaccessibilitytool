@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 
 VERSION = 1
 
@@ -59,7 +60,7 @@ def memo(kind: str, img, params, compute):
     value = compute()
     try:
         os.makedirs(folder, exist_ok=True)
-        tmp = f"{p}.{os.getpid()}.tmp"
+        tmp = f"{p}.{os.getpid()}.{threading.get_ident()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"v": value}, f, ensure_ascii=False)
         os.replace(tmp, p)
@@ -67,3 +68,46 @@ def memo(kind: str, img, params, compute):
     except (OSError, TypeError, ValueError):
         pass
     return value
+
+
+def memo_pdf(kind: str, path: str, stamp: str, compute):
+    """compute() once for this PDF file (by its bytes) and this stamp (what the result depends on besides the file:
+    the code that makes it); its JSON result is saved with the PDF's other results and returned again later, so a
+    rebuild after review doesn't work it out again. Nothing is saved without SCAN_CACHE_DIR."""
+    d = os.environ.get("SCAN_CACHE_DIR", "").strip()
+    if not d:
+        return compute()
+    folder = os.path.join(d, fingerprint(path))
+    p = os.path.join(folder, hashlib.sha256(json.dumps([VERSION, kind, stamp]).encode()).hexdigest() + ".json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            value = json.load(f)["v"]
+        os.utime(folder)
+        return value
+    except (OSError, ValueError, KeyError):
+        pass
+    value = compute()
+    try:
+        if json.loads(json.dumps(value)) != value:
+            return value               # it wouldn't come back the same: not saved
+        os.makedirs(folder, exist_ok=True)
+        tmp = f"{p}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"v": value}, f, ensure_ascii=False)
+        os.replace(tmp, p)
+        os.utime(folder)
+    except (OSError, TypeError, ValueError):
+        pass
+    return value
+
+
+def code_stamp(*modules) -> str:
+    """A stamp that changes when any of these modules' code does, or the PDF libraries are updated: a saved result
+    made by other code is never used."""
+    import pikepdf
+    import pymupdf
+    h = hashlib.sha256(f"{pymupdf.__version__} {pikepdf.__version__}".encode())
+    for m in modules:
+        with open(m.__file__, "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()

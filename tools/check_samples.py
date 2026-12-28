@@ -220,8 +220,8 @@ def round_trip_problems(webapp, job_id: str, given: dict, first: dict, second: d
         out.append(f"checked table numbers: {len(gone)} dropped, {len(moved)} on a cell that reads differently")
     # the document itself: the review changed descriptions only, so its shape and its text checks are the same
     a, b = numbers(first, math1), numbers(second, math2)
-    for k in ("blocks", "pictures", "words in the original", "unexplained differences", "PDF text differences", "failed",
-              "formulas read as math", "formulas left as text"):
+    # (not the formula counts: "leave as text" and "the layout is right" settle formulas, which moves them)
+    for k in ("blocks", "pictures", "words in the original", "unexplained differences", "PDF text differences", "failed"):
         if k == "failed":
             # a picture without a description is a failure of the first build that the review is there to end
             a[k] = [c for c in a[k] if c in b[k] or "axe" not in c]

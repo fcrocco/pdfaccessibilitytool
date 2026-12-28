@@ -1286,8 +1286,15 @@ def _pdf_images(pdf_path: str) -> list:
     import io
     from PIL import Image
     doc = pymupdf.open(pdf_path)
-    out, seen = [], set()
+    out, seen, listed = [], set(), set()
     for page in doc:
+        # pages that share one list of resources (every page of the tool's own PDF does) have the same pictures:
+        # the list is read once, not once a page
+        res = doc.xref_get_key(page.xref, "Resources")
+        if res[0] == "xref":
+            if res[1] in listed:
+                continue
+            listed.add(res[1])
         for im in page.get_images(full=True):
             x = im[0]
             if x in seen:

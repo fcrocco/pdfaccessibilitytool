@@ -484,3 +484,30 @@ def test_single_sign_on_header(sso_env, monkeypatch):
     monkeypatch.setattr(webapp.config.settings, "sso_proxy_secret", "")
     assert client.get("/", headers={**ok, "X-Remote-User": "boss"}).status_code == 500
     assert client.get("/healthz").status_code == 200
+
+
+def _request(host, scheme="http", **headers):
+    from types import SimpleNamespace
+    return SimpleNamespace(client=SimpleNamespace(host=host), url=SimpleNamespace(scheme=scheme),
+                           headers={k.replace("_", "-"): v for k, v in headers.items()})
+
+
+def test_behind_the_proxy_on_this_computer_cookies_and_wrong_password_counts(local_env):
+    _, webapp, _ = local_env
+    m = webapp.main
+    # the proxy on this computer says the visitor came over HTTPS: the cookies are HTTPS-only
+    assert m._secure(_request("127.0.0.1", x_forwarded_proto="https"))
+    assert not m._secure(_request("127.0.0.1")) and m._secure(_request("203.0.113.9", scheme="https"))
+    # a visitor who connects directly can't claim it with a header of their own
+    assert not m._secure(_request("203.0.113.9", x_forwarded_proto="https"))
+    # wrong passwords are counted by the visitor's address, never by this computer's own
+    assert m.client_ip(_request("203.0.113.9", x_forwarded_for="10.0.0.1")) == "203.0.113.9"
+    assert m.client_ip(_request("127.0.0.1", x_forwarded_for="198.51.100.4, 203.0.113.9")) == "203.0.113.9"
+    assert m.client_ip(_request("127.0.0.1")) == ""
+    # with no address to count by, one person's wrong passwords don't lock out everyone else
+    webapp.users.create("proxy-a@example.edu", "A", password="right-pass-123", must_change=False)
+    webapp.users.create("proxy-b@example.edu", "B", password="right-pass-123", must_change=False)
+    for _ in range(webapp.users.FAIL_LIMIT + 1):
+        webapp.users.authenticate("proxy-a@example.edu", "wrong", "")
+    assert webapp.users.authenticate("proxy-a@example.edu", "right-pass-123", "")[1] == "throttled"
+    assert webapp.users.authenticate("proxy-b@example.edu", "right-pass-123", "")[0] is not None
