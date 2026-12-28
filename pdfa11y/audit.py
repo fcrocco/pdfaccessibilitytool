@@ -125,12 +125,22 @@ def _page_is_scanned(page) -> bool:
 
 
 def _largest_image_share(page) -> float:
+    return max(_image_shares(page), default=0.0)
+
+
+def _image_shares(page) -> list:
+    """How much of the page each of its images covers (0 to 1)."""
     area = abs(page.rect) or 1
-    best = 0.0
-    for info in page.get_image_info():
-        r = pymupdf.Rect(info["bbox"]) & page.rect
-        best = max(best, abs(r) / area)
-    return best
+    return [abs(pymupdf.Rect(info["bbox"]) & page.rect) / area for info in page.get_image_info()]
+
+
+def _may_be_scanned_text(page, share: float, total: float, words: int) -> bool:
+    """A page that is mostly pictures with little typed text on it: it may be a scan with no hidden text behind it
+    (mixed.text_scans looks at it). A scan pasted into a document keeps the page's margins, so it can cover less than
+    a whole-page scan does; a download stamp or a page number may be typed over a whole-page one."""
+    if not (total > 0.4 and words < 20 or share > 0.6 and words < 60):
+        return False
+    return next(iter(page.widgets() or []), None) is None        # form boxes are kept only by the typed reader
 
 
 def _figure_alt_pages(pdf) -> set:
@@ -259,12 +269,15 @@ def audit_pdf(path: str, own_output: bool = False) -> dict:
     # --- Text layer, scanned pages, OCR quality
     all_text = []
     scanned_pages, no_text_pages, figure_pages = [], [], []
-    landscape_scans = []
+    landscape_scans, maybe_scans = [], []
     fig_alt = _figure_alt_pages(pdf)
     for i, page in enumerate(doc):
         t = page.get_text()
         all_text.append(t)
-        share = _largest_image_share(page)
+        shares = _image_shares(page)
+        share = max(shares, default=0.0)
+        if _may_be_scanned_text(page, share, sum(shares), len(t.split())):
+            maybe_scans.append(i + 1)
         # A full-page image tagged as a Figure with alt text (a cover, a form shown as a picture) is a figure,
         # not a scan: its text alternative is the alt text and description, which a person must check.
         if share > 0.6 and i in fig_alt:
@@ -288,6 +301,7 @@ def audit_pdf(path: str, own_output: bool = False) -> dict:
     info["scan_like_pages"] = sorted(scanned_pages + figure_pages)
     info["text_pages"] = [i + 1 for i, t in enumerate(all_text) if i + 1 not in scanned_pages
                           and i + 1 not in figure_pages and len(t.split()) >= 20]
+    info["maybe_scan_pages"] = maybe_scans
     if no_text_pages:
         issues.append(Issue("no-text-layer", "1.1.1 Non-text Content (A)", "critical",
                             "Pages are images with no readable text layer (screen readers hear nothing).",

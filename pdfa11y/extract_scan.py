@@ -49,10 +49,43 @@ def _tess_string(img, lang="eng", config=""):
     return scan_cache.memo("tesseract-string", img, [lang, config, _tess_version()],
                            lambda: pytesseract.image_to_string(img, lang=lang, config=config))
 
+def pictures_box(page) -> pymupdf.Rect:
+    """The part of the page its pictures cover: a scan pasted into a page, without the margins around it."""
+    box = pymupdf.Rect()
+    for x in page.get_image_info():
+        box |= pymupdf.Rect(x["bbox"])
+    box &= page.rect
+    return page.rect if box.is_empty else box
+
+
+def draw_pictures(doc, i, zoom) -> Image.Image:
+    """The part of the page its pictures cover, drawn without the page's typed text: a caption or stamp
+    typed beside a scan is read from its own letters by the typed reader (mixed.only_pages), not by OCR."""
+    page, alone = doc[i], None
+    box = pictures_box(page)
+    if page.get_text().strip():
+        alone = pymupdf.open()
+        alone.insert_pdf(doc, from_page=i, to_page=i, links=False, annots=False)
+        page = alone[0]
+        page.add_redact_annot(page.rect * page.derotation_matrix, fill=False, cross_out=False)
+        page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                              text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), clip=box, colorspace=pymupdf.csGRAY)
+    if alone is not None:
+        alone.close()
+    return Image.open(io.BytesIO(pix.tobytes("png"))).convert("L")
+
+
 def page_image(doc, i) -> Image.Image:
     page = doc[i]
     infos = sorted(page.get_image_info(xrefs=True), key=lambda x: -abs(pymupdf.Rect(x["bbox"])))
     big = abs(page.rect)
+    if i + 1 in WHOLE_PAGES:
+        # all of its pictures, drawn at the scan's own resolution (150 to 600 dots per inch)
+        size = abs(pymupdf.Rect(infos[0]["bbox"])) if infos else 0
+        zoom = (infos[0]["width"] * infos[0]["height"] / size) ** 0.5 if size else 300 / 72
+        zoom = min(max(zoom, 150 / 72), 600 / 72)
+        return draw_pictures(doc, i, zoom)
     over = [x for x in infos[1:] if abs(pymupdf.Rect(x["bbox"])) > 0.02 * big]
     if infos and infos[0]["xref"] and over and abs(pymupdf.Rect(infos[0]["bbox"])) > 0.8 * big:
         # a picture laid over the page scan (a halftone plate on a JSTOR page, stored apart from the bilevel
@@ -433,7 +466,8 @@ def ocr_document(path: str, workers: int = 4):
     col_jobs = []                                         # job index of the first column of a two-column page
     for i, (img, ang, g, col) in _upright_pages(doc, [i for i in range(len(doc)) if i + 1 not in SKIP_PAGES], workers):
         rotated += ang != 0
-        side = doc[i].rect.height if ang in (90, 270) else doc[i].rect.width
+        shown = pictures_box(doc[i]) if i + 1 in WHOLE_PAGES else doc[i].rect
+        side = shown.height if ang in (90, 270) else shown.width
         ocr_document.pt_scale[i + 1] = 2 * side / img.width        # image pixels -> 144 dots per inch
         halves = [img] if g is None else [img.crop((0, 0, g, img.height)), img.crop((g, 0, img.width, img.height))]
         regions = layout_model.find_regions(img) if layout_model.available() else None
@@ -541,6 +575,9 @@ CORRECTIONS, DISPOSITIONS = [], []
 KEEP_AS_READ: set = set()
 # pages (1-based) another reader handles: the typed pages of a file of typed and scanned pages (pdfa11y/mixed.py)
 SKIP_PAGES: set = set()
+# pages (1-based) whose pictures are drawn together before they are read, not only the largest: scans found by
+# mixed.text_scans, which can be pasted with margins or cut into strips
+WHOLE_PAGES: set = set()
 
 
 def _kept(word: str) -> bool:
