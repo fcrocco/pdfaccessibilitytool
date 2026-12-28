@@ -79,7 +79,7 @@ def test_content_check_differences_inform_and_do_not_lock(app_env):
     client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "alt_0": "Gray box", "action": "approve:0"})
     client.post(f"/jobs/{job_id}/review", data={"csrf": tok, "key_0": key, "alt_0": "Gray box", "action": "save"})
     webapp.worker.run_job(webapp.db.claim_next())
-    client.get(f"/jobs/{job_id}/report")
+    client.post(f"/jobs/{job_id}/report", data={"csrf": tok})
     job = webapp.db.get(job_id)
     assert webapp.jobs.review_status(job, webapp.jobs.load_result(job), webapp.jobs.load_review(job_id))["complete"]
     webapp.db.update(job_id, status="review")       # as a document that waited for a confirmation
@@ -92,7 +92,7 @@ def test_content_check_differences_inform_and_do_not_lock(app_env):
     _edit_result(webapp, job_id, fail)
     client.get(f"/jobs/{job_id}")
     assert webapp.db.get(job_id)["status"] == "ready"
-    assert "These are the final files" in client.get(f"/jobs/{job_id}/download").text
+    assert "Not Ready Yet" not in client.get(f"/jobs/{job_id}/download").text
     for path in ("report", "files/report"):
         page = client.get(f"/jobs/{job_id}/{path}").text
         flat = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page))

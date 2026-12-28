@@ -2,12 +2,19 @@
 
 The model itself is not needed here: a stand-in sorts the OCR'd words into cells by position, as the model
 would, and these tests check what happens to the lines, the words, and the numbers to check."""
+import pytest
 from PIL import Image
 
 from pdfa11y import extract_scan, layout_model, pipeline
 from pdfa11y.model import Block, Document
 
 from .test_webapp import app_env  # noqa: F401  (shared fixture)
+
+
+@pytest.fixture(autouse=True)
+def _no_second_look(monkeypatch):
+    """The count of numbers settled by a second reading, which reading a whole file starts."""
+    monkeypatch.setattr(extract_scan._place_table, "confirmed", [0], raising=False)
 
 
 def _line(text, x0, y0, x1, y1, conf=90, page=1, half=0, cols=None):
