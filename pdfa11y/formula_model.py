@@ -1,4 +1,4 @@
-"""The tool's own formula reader for display equations, with free models instead of Marker.
+"""The tool's own formula reader for display equations, with free models.
 
 After the article's arXiv LaTeX and the rules (pdfa11y/math_rules.py) have read what they can, the numbered
 display equations still shown as pictures are cut from the page and read by a free model:
@@ -6,7 +6,7 @@ display equations still shown as pictures are cut from the page and read by a fr
 1. Granite-Docling-258M (IBM, Apache 2.0), on an Apple chip its MLX copy (about 0.6 s a formula on the owner's Mac);
 2. CodeFormulaV2 (IBM, CDLA-Permissive 2.0) for the ones Granite's reading didn't pass the page check.
 
-Each reading then goes through the same page check as Marker's (math_reader.apply_display): it is used only when
+Each reading then goes through the same page check as every other (math_reader.apply_display): it is used only when
 it shows exactly the printed marks. Before that check, a reading that is off by one mark is repaired from the page
 itself (see repair): a hat read as a bar, a letter read as its look-alike. Only equations no earlier reading placed
 are sent to a model, so pages arXiv or the rules covered cost nothing.
@@ -103,7 +103,7 @@ def run_model(name: str, items: list[dict], log: list) -> dict:
     """LaTeX for each picture from one model. Pictures read before for the same PDF (an upload of the same file,
     or a rebuild after review) are taken from its saved entry; only the rest go to the model."""
     from . import math_reader
-    saved = (math_reader.cache_get(CACHE_KEY, any_entry=True) or {}).get("models") or {} if CACHE_KEY else {}
+    saved = (math_reader.cache_get(CACHE_KEY) or {}).get("models") or {} if CACHE_KEY else {}
     keys = {it["id"]: _picture_key(name, it["png"]) for it in items} if CACHE_KEY else {}
     known = {it["id"]: saved[keys[it["id"]]] for it in items if keys.get(it["id"]) in saved}
     todo = [it for it in items if it["id"] not in known]

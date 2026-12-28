@@ -1,7 +1,8 @@
 """Math reading: inline formulas become real math (MathML in the HTML, a Formula tag with spoken text in the PDF).
 
-A math-reading program (Marker with its Surya formula model, run as a separate program) reads the pages as LaTeX.
-Its reading is used for a formula only when it is proven against the PDF's own text: every letter, digit,
+The formulas are read as LaTeX: from the article's own source on arXiv (arxiv_source.py), from the page's own letters
+(math_rules.py), and by free models (formula_model.py).
+A reading is used for a formula only when it is proven against the PDF's own text: every letter, digit,
 and symbol of the formula, in order, must be the ones printed on the page, nothing added and nothing left out,
 and raised and lowered characters must be raised and lowered in the same places. Anything that doesn't pass
 stays exactly as it is today (styled text) and is counted, so the word-for-word rule can't be broken by a
@@ -9,21 +10,16 @@ misreading. The structure (what is a fraction, a subscript, a square root) and t
 LaTeX; the characters come from the PDF.
 
 Switched on by the admin (it is off by default). Settings, from the environment:
-  MATH_READER          "none" (default), "marker" (Marker, plus arXiv when MATH_ARXIV is on), or "arxiv" (the
-                       article's own LaTeX from arXiv only, no Marker)
-  MATH_READER_CMD      the marker_single program in its own Python environment
-  MATH_READER_ARGS     extra arguments for it (e.g. the Apple-chip settings), split like a shell line
+  MATH_READER          "none" (default), "free" (the free formula reader, plus arXiv when MATH_ARXIV is on), or
+                       "arxiv" (the article's own LaTeX from arXiv, and the page's own letters)
   MATH_READER_PAGES    "all" to read every page, not only the pages with math fonts or symbols
 """
 from __future__ import annotations
-import atexit
 import html as _html
 import json
 import os
 import re
-import shlex
 import subprocess
-import time
 import unicodedata
 from collections import Counter
 
@@ -32,16 +28,9 @@ PLACEHOLDER = "\x00MATH:{}\x00"
 PLACEHOLDER_RE = re.compile(r"\x00MATH:(\d+)\x00")
 
 
-def marker_on() -> bool:
-    """Marker reads the pages."""
-    return os.environ.get("MATH_READER", "none").strip().lower() == "marker"
-
-
 def enabled() -> bool:
-    """Formulas are read at all: by Marker, by the free models (pdfa11y/formula_model.py), or from the article's
-    LaTeX on arXiv alone."""
-    if marker_on():
-        return True
+    """Formulas are read at all: by the free models (pdfa11y/formula_model.py), or from the article's LaTeX on arXiv
+    alone."""
     from . import arxiv_source
     reader = os.environ.get("MATH_READER", "none").strip().lower()
     return reader == "free" or (reader == "arxiv" and arxiv_source.enabled())
@@ -86,7 +75,7 @@ def is_mathy(ch: str) -> bool:
     return any(a <= o <= b for a, b in MATH_RANGES)
 
 
-# ---------------------------------------------------------------- the program's reading
+# ---------------------------------------------------------------- which pages have math
 
 def pages_with_math(pdf_path: str) -> list[int]:
     """1-based pages that print math. MATH_READER_PAGES=all reads every page (for fonts this test doesn't know).
@@ -138,93 +127,19 @@ def _page_has_math(page) -> bool:
     return face >= 2 or symbol >= 2 or letters >= 1 or signs >= 3
 
 
-def _ranges(pages: list[int]) -> str:
-    """[3,4,5,9] -> '2-4,8' (Marker counts pages from 0)."""
-    out, start, prev = [], None, None
-    for p in pages + [None]:
-        if start is not None and (p is None or p != prev + 1):
-            out.append(f"{start - 1}" if start == prev else f"{start - 1}-{prev - 1}")
-            start = None
-        if p is not None and start is None:
-            start = p
-        prev = p
-    return ",".join(out)
-
-
-PAGE_SEP = re.compile(r"(?:^|\n)\{(\d+)\}-{20,}\n")
-
-
-def split_pages(md: str) -> dict:
-    """Marker's paginated output -> {1-based page: markdown}; without page marks, everything is page 0."""
-    parts = PAGE_SEP.split(md)
-    if len(parts) == 1:
-        return {0: md}
-    out = {}
-    for k in range(1, len(parts), 2):
-        out[int(parts[k]) + 1] = parts[k + 1]
-    return out
-
-
-_RUNNING: set = set()
-
-
-@atexit.register
-def _stop_running():
-    """The document's work ended (or failed) while the math-reading program still ran in the background."""
-    for proc in list(_RUNNING):
-        try:
-            proc.kill()
-        except OSError:
-            pass
-
-
-def run_marker(pdf_path: str, pages: list[int], workdir: str, log: list) -> dict:
-    """Run the math-reading program on the pages that have math. Returns {page: markdown}."""
-    cmd = os.environ.get("MATH_READER_CMD", "")
-    if not cmd:
-        raise RuntimeError("no math-reading program is set up (MATH_READER_CMD)")
-    args = shlex.split(os.environ.get("MATH_READER_ARGS", ""))
-    os.makedirs(workdir, exist_ok=True)
-    full = [cmd, pdf_path, "--output_dir", workdir, "--output_format", "markdown", "--paginate_output",
-            "--disable_image_extraction"] + (["--page_range", _ranges(pages)] if pages else []) + args
-    t0 = time.time()
-    # Popen (not run) so the program is ended if the document's work stops early (it may run in the background)
-    proc = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    _RUNNING.add(proc)
-    try:
-        out, err = proc.communicate(timeout=4 * 3600)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        out, err = proc.communicate()
-    finally:
-        _RUNNING.discard(proc)
-    p = subprocess.CompletedProcess(full, proc.returncode, out, err)
-    entry = {"program": os.path.basename(cmd), "pages": len(pages), "seconds": round(time.time() - t0, 1),
-             "ok": p.returncode == 0}
-    if p.returncode != 0:
-        entry["error"] = (p.stderr or p.stdout)[-1500:]
-        log.append(entry)
-        raise RuntimeError("the math-reading program failed: " + (p.stderr or p.stdout)[-300:])
-    md_files = [os.path.join(r, f) for r, _, fs in os.walk(workdir) for f in fs if f.endswith(".md")]
-    md = open(max(md_files, key=os.path.getmtime), encoding="utf-8").read() if md_files else ""
-    log.append(entry)
-    return split_pages(md)
-
-
 # ---------------------------------------------------------------- saved readings (same PDF uploaded again)
 
 CACHE_VERSION = 1
 
 
 def fingerprint(pdf_path: str, pages: list[int]) -> str:
-    """Same file, same pages, same program and settings -> same reading. The file's own bytes are hashed."""
+    """Same file, same pages -> same reading. The file's own bytes are hashed."""
     import hashlib
     h = hashlib.sha256()
     with open(pdf_path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    h.update(json.dumps([CACHE_VERSION, pages, os.path.basename(os.environ.get("MATH_READER_CMD", "")),
-                         os.environ.get("MATH_READER_ARGS", "")]).encode())
+    h.update(json.dumps([CACHE_VERSION, pages]).encode())
     return h.hexdigest()
 
 
@@ -235,15 +150,14 @@ def _cache_file(key: str) -> str | None:
     return os.path.join(d, key + ".json")
 
 
-def cache_get(key: str, any_entry: bool = False) -> dict | None:
-    """An earlier reading of the same PDF: {"pages": {page: markdown}, "seconds": ..., "arxiv": ..., "models": ...},
-    or None. Without any_entry, only one that holds Marker's pages."""
+def cache_get(key: str) -> dict | None:
+    """What was saved from an earlier reading of the same PDF: {"arxiv": ..., "models": ...}, or None."""
     p = _cache_file(key)
     try:
         with open(p, encoding="utf-8") as f:
             got = json.load(f)
         os.utime(p)                    # kept as long as it is used (deleted after the retention period otherwise)
-        return got if (got.get("pages") or any_entry and isinstance(got, dict)) else None
+        return got if isinstance(got, dict) else None
     except (OSError, ValueError, TypeError):
         return None
 
@@ -263,21 +177,6 @@ def cache_update(key: str, **fields) -> None:
     entry.update(fields)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(entry, f, ensure_ascii=False)
-    os.replace(tmp, p)
-
-
-def cache_put(key: str, pages_md: dict, seconds: float, arxiv: dict | None = None) -> None:
-    """arxiv: the article's own LaTeX reading from arXiv ({"id", "pages"}), kept with Marker's."""
-    p = _cache_file(key)
-    if not p or not pages_md:
-        return
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = p + ".tmp"
-    entry = {"pages": {str(k): v for k, v in pages_md.items()}, "seconds": seconds}
-    if arxiv:
-        entry["arxiv"] = arxiv
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(entry, f, ensure_ascii=False)
     os.replace(tmp, p)
@@ -761,7 +660,7 @@ def apply(doc, pages_md: dict, edits: dict | None = None, keep_text=None, prefix
           more: bool = False, hold: dict | None = None, where: dict | None = None, lines=(),
           layout=None, layout_ok=(), near: dict | None = None) -> dict:
     """Put proven formulas into the document's paragraphs, list items, and headings.
-    pages_md: {page: markdown} from the program (page 0 = unknown page, matched across the whole document).
+    pages_md: {page: markdown} of one reading (page 0 = unknown page, matched across the whole document).
     edits: {formula id: LaTeX} typed and approved by a reviewer: used as typed, in the place where the tool's own
     reading stood, even when its characters aren't the ones the page's text holds (that is often why it was asked).
     keep_text: formula ids a reviewer chose to leave as styled text (found, so later formulas stay in step,

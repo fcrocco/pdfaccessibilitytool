@@ -1,4 +1,4 @@
-"""Formulas rebuilt from the PDF's own letters, with no AI model (a reading like Marker's or arXiv's).
+"""Formulas rebuilt from the PDF's own letters, with no AI model (a reading like arXiv's).
 
 A typed PDF already holds every character of a formula, with its font, size, and position: the tool's text
 already marks math letters (𝑓, 𝜔), raised and lowered characters (<sup>, <sub>), and math signs. This step finds

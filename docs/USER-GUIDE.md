@@ -68,8 +68,8 @@ Boxes the tool found no name for come first. Type a name for those, change any o
 
 ### Formulas (when math reading is on)
 
-If your administrator has turned on math reading (from the article's own LaTeX on arXiv, the Marker model on the
-server, or both) and you turn on the document's AI switch, formulas inside
+If your administrator has turned on math reading (from the article's own LaTeX on arXiv, the free formula
+reader on the server, or both) and you turn on the document's AI switch, formulas inside
 sentences become real math, so screen readers say "X sub t" instead of "X t". **Review Formulas** lists the
 formulas that need you, each once, with its picture, how it was read, and its LaTeX. Formulas that match the page need no
 approval; **See every formula** lists those too, in case you want to change one. Those the tool couldn't read come first,

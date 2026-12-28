@@ -49,8 +49,9 @@ To audit only: `python -c "from pdfa11y.audit import audit_pdf; import json; pri
 
 ## Math reading (`pdfa11y/math_reader.py`, admin switch, off by default)
 
-Marker (with Surya's formula model, a separate program named by `MATH_READER_CMD`) reads the pages that have math
-fonts or symbols, as Markdown with `$...$` formulas. Each formula goes through MathJax and Speech Rule Engine
+The formulas are read as LaTeX: from the article's own source on arXiv (`arxiv_source.py`), from the page's own letters
+(`math_rules.py`), and by free models (`formula_model.py`). Each reading is kept per page as Markdown with `$...$`
+formulas; pages count when they have math fonts or symbols. Each formula goes through MathJax and Speech Rule Engine
 (`tools/math_speech.js`, ClearSpeak with fixes for math papers) and is then **proven against the page**: its printed
 characters (from the MathML, folded with NFKC and a short table of look-alikes, accents matched nearby because
 PDFs store them before or after the letter, √ ignored because it's drawn) must appear in the paragraph in order,
@@ -88,18 +89,19 @@ norm of" (not "the metric of"), "fraktur" (not "German"), no "normal" or "italic
 word, and no "1 lines Line 1:" before a one-row equation.
 What the match can't prove is flagged there: letter style (`mathvariant`) and the layout of accents, fractions,
 and roots. The reading is saved as `<name>_math.json`; a rebuild reuses it with the reviewer's LaTeX edits
-and the formulas they chose to leave as text (`edits`, `keep_text`; `--math`), so the program doesn't run again.
-A formula left as text is still found on the page, so the formulas after it keep their places. A fresh reading is also saved
-under the PDF's fingerprint in `MATH_CACHE_DIR` (`math_reader.fingerprint`, `cache_get`, `cache_put`), so a new
-upload of the same file doesn't run the program again. The program starts at the beginning of `remediate`
+and the formulas they chose to leave as text (`edits`, `keep_text`; `--math`), so nothing is read again.
+A formula left as text is still found on the page, so the formulas after it keep their places. The arXiv reading and the models' readings are also saved
+under the PDF's fingerprint in `MATH_CACHE_DIR` (`math_reader.fingerprint`, `cache_get`, `cache_update`), so a new
+upload of the same file asks neither again. The arXiv lookup starts at the beginning of `remediate`
 (`start_math_reading`, in a background thread; the pages with math and the fingerprint are found first, in the
 main thread) and runs alongside extraction, alt text, and the rest; `read_math` waits for it before placing the
-formulas. `MATH_READER_PARALLEL=0` runs it in turn instead. `MATH_READER=arxiv` skips Marker and uses only the article's
-LaTeX from arXiv (the admin's two Math Equations tick boxes map to `MATH_READER` and `MATH_ARXIV`); that reading
-isn't saved in the cache, since it takes seconds. The web app starts each job in its own process group,
-so a stopped job also ends the math reader. Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
+formulas. The admin's two Math Equations tick boxes map to `MATH_READER` (`free`, `arxiv`, or `none`) and
+`MATH_ARXIV`. The web app starts each job in its own process group, so a stopped job also ends the formula models.
+Until December 2026 another program, Marker, could read the formulas. It was removed, but a document it read still
+rebuilds from its saved pages (`pages` in `<name>_math.json`, formula ids without a letter in front).
+Test pages of the Calabi-Yau article: 234 of 247 inline formulas used.
 
-**Numbered display equations** (`apply_display`): Marker's `$$...$$` formulas carry their number ("(2.8)" or
+**Numbered display equations** (`apply_display`): the `$$...$$` formulas carry their number ("(2.8)" or
 `\tag{2.8}`), which finds the equation picture of the same number. The formula replaces the picture (MathML in
 the HTML, the picture with the formula's spoken text as the Formula tag's Alt in the PDF) only when it shows the
 same printed characters, each the same number of times, as the picture's text. Over/underlines, wide hats, and
@@ -137,7 +139,7 @@ italic piece of text, with nothing stored between them, are one word. (A rule ac
 another order for roots and fractions was tried and dropped: on Calabi-Yau both of its matches had wrong scripts.)
 
 **The article's own LaTeX first** (`pdfa11y/arxiv_source.py`, admin tick box, on by default with math reading):
-when the article is on arXiv, its LaTeX source is the first reading and Marker's fills the gaps
+when the article is on arXiv, its LaTeX source is the first reading, and the others fill the gaps
 (`pipeline.place_readings`; arXiv ids start with "a"). The arXiv number printed in the PDF is used, else a title
 search on arXiv's API whose title, an author's surname, and most of the abstract's words must agree with the PDF.
 The source is read in memory (only `.tex` files, `\input` put in), author macros are expanded (`\bm` becomes
@@ -145,12 +147,11 @@ The source is read in memory (only `.tex` files, `\input` put in), author macros
 `\numberwithin`, A.1 after `\appendix`, `\tag` wins, one entry per numbered `align` line), and formulas in
 headings are included. Pages come from one alignment of the LaTeX prose words with the PDF's words
 (`difflib`, a few seconds), so a repeated phrase can't move everything after it. The journal may have changed
-formulas after the arXiv version: those simply don't match the page, and Marker's reading is used there. A second
+formulas after the arXiv version: those simply don't match the page, and the next reading is used there. A second
 reading never matches across a formula already placed. Only the arXiv number or the title is sent to arXiv; each
-lookup is in `<name>_ai_log.json`. The arXiv reading is saved with Marker's in `math_cache`. Calabi-Yau (132 pages):
-arXiv alone places 4,504 inline formulas and 578 of 902 numbered equations; with Marker for the gaps, 4,876
-inline and 862 of 898 numbered equations (Marker alone: 4,641 and 837), every check passing, in 150 s with a saved
-Marker reading (the arXiv step takes about 6 s, alongside the rest).
+lookup is in `<name>_ai_log.json`. The arXiv reading is saved in `math_cache`. Calabi-Yau (132 pages):
+arXiv alone places 4,504 inline formulas and 578 of 902 numbered equations (the arXiv step takes about 6 s,
+alongside the rest).
 
 ## LMS checker rules (added after a Panorama run)
 

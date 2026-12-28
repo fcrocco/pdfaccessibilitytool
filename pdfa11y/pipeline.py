@@ -382,102 +382,49 @@ def form_fields(src) -> dict:
 
 
 def start_math_reading(src, outdir, math_json, scanned):
-    """Start the slow part of math reading (the math-reading program, minutes on a long paper) at once, so it runs
-    alongside extraction, alt text, and the rest; read_math() waits for it before the formulas are placed.
-    Returns a handle for read_math(), or None when there is nothing to read here. Which pages have math and the
-    PDF's fingerprint are worked out first, in this thread (the PDF library isn't safe to share between threads);
-    the background thread only waits on the program. MATH_READER_PARALLEL=0 reads in turn instead.
-    When the article is on arXiv (MATH_ARXIV, on by default), its own LaTeX is fetched alongside: it is the first
-    reading, and Marker's fills the gaps (pdfa11y/arxiv_source.py)."""
+    """Look up the article's own LaTeX on arXiv (MATH_ARXIV, on by default; pdfa11y/arxiv_source.py) at once, so it
+    runs alongside extraction, alt text, and the rest; read_math() waits for it before the formulas are placed.
+    Returns a handle for read_math(), or None when no formulas are read here. Which pages have math and the PDF's
+    fingerprint are worked out first, in this thread (the PDF library isn't safe to share between threads)."""
     import threading
     from . import arxiv_source, math_reader
     if scanned or not math_reader.enabled() or (math_json and os.path.exists(math_json)):
         return None
-    h = {"log": [], "pages": {}, "fingerprint": "", "reused": False, "arxiv": None}
+    h = {"fingerprint": "", "arxiv": None}
     try:
         pages = math_reader.pages_with_math(src)
         if not pages:
             return h
         h["fingerprint"] = key = math_reader.fingerprint(src, pages)
-        if not math_reader.marker_on():              # no Marker: the article's arXiv LaTeX first (when allowed)
-            if not arxiv_source.enabled():
-                return h
-            saved = math_reader.cache_get(key, any_entry=True)
-            if saved and isinstance(saved.get("arxiv"), dict):
-                # the same PDF was looked up before: its arXiv reading (or that it isn't on arXiv) is saved
-                h.update(arxiv=saved["arxiv"], reused=True)
-                h["arxiv_log"] = [{"arxiv_lookup": "reused from an earlier upload of this PDF",
-                                   "id": saved["arxiv"].get("id", "")}]
-                return h
-            front = arxiv_source.prepare(src)
-
-            def arxiv_alone():
-                alog = h["arxiv_log"] = []
-                h["arxiv"] = arxiv_source.read(front, alog) or {"id": ""}
-                if arxiv_source.settled(alog):
-                    math_reader.cache_update(key, arxiv=h["arxiv"])
-            h["thread"] = threading.Thread(target=arxiv_alone, name="arxiv-source", daemon=True)
-            h["thread"].start()
-            h["parallel"] = True
+        if not arxiv_source.enabled():
             return h
         saved = math_reader.cache_get(key)
-        if saved:                                    # the same PDF was read before: no need to read it again
-            h.update(pages=saved["pages"], reused=True, arxiv=saved.get("arxiv"))
-            h["log"].append({"program": os.path.basename(os.environ.get("MATH_READER_CMD", "")),
-                             "pages": len(pages), "seconds": 0, "ok": True, "reused": True})
-            if "arxiv" in saved or not arxiv_source.enabled():
-                return h
-        front = arxiv_source.prepare(src) if arxiv_source.enabled() else None
+        if saved and isinstance(saved.get("arxiv"), dict):
+            # the same PDF was looked up before: its arXiv reading (or that it isn't on arXiv) is saved
+            h["arxiv"] = saved["arxiv"]
+            h["arxiv_log"] = [{"arxiv_lookup": "reused from an earlier upload of this PDF",
+                               "id": saved["arxiv"].get("id", "")}]
+            return h
+        front = arxiv_source.prepare(src)
     except Exception as e:                           # noqa: BLE001 - reported, the document still goes on
         h["error"] = str(e)[:500]
         return h
 
-    def arxiv_work():
-        alog = []
+    def look_up():
+        alog = h["arxiv_log"] = []
         # {"id": ""} when it isn't on arXiv: saved too, so the same PDF isn't looked up again
         h["arxiv"] = arxiv_source.read(front, alog) or {"id": ""}
-        h["arxiv_log"] = alog
-        if not arxiv_source.settled(alog):
-            h["arxiv_unsettled"] = True
-
-    if h["reused"]:                                  # read by Marker before arXiv was looked at: only arXiv now
-        def work_arxiv_only():
-            arxiv_work()
-            math_reader.cache_put(key, h["pages"], saved.get("seconds", 0),
-                                  None if h.get("arxiv_unsettled") else h["arxiv"])
-        h["thread"] = threading.Thread(target=work_arxiv_only, name="arxiv-source", daemon=True)
-        h["thread"].start()
-        return h
-
-    def work():
-        ax = threading.Thread(target=arxiv_work, name="arxiv-source", daemon=True) if front else None
-        if ax:
-            ax.start()
-        try:
-            md = math_reader.run_marker(src, pages, os.path.join(outdir, "math_reader"), h["log"])
-            h["pages"] = {str(k): v for k, v in md.items()}
-        except Exception as e:                       # noqa: BLE001
-            h["error"] = str(e)[:500]
-        if ax:
-            ax.join()
-        if h["pages"]:
-            math_reader.cache_put(key, h["pages"], next((x.get("seconds", 0) for x in h["log"] if "program" in x), 0),
-                                  None if h.get("arxiv_unsettled") else h["arxiv"])
-
-    if os.environ.get("MATH_READER_PARALLEL", "1").strip() == "0":
-        work()
-    else:
-        h["thread"] = threading.Thread(target=work, name="math-reader", daemon=True)
-        h["thread"].start()
-        h["parallel"] = True
+        if arxiv_source.settled(alog):
+            math_reader.cache_update(key, arxiv=h["arxiv"])
+    h["thread"] = threading.Thread(target=look_up, name="arxiv-source", daemon=True)
+    h["thread"].start()
     return h
 
 
 def place_readings(doc, info, src: str | None = None, workdir: str | None = None) -> dict:
     """Put the formulas in: the article's own LaTeX from arXiv first (ids "a..."), when there is one, then the
-    formulas rebuilt from the page's own letters (ids "r..."), then Marker's reading, or the free models' readings of
-    the equations still shown as pictures (Granite "g...", then CodeFormula "c..."). All go through the same page
-    check. Counts are all of them together, with each reading's own under "by_reading"."""
+    formulas rebuilt from the page's own letters (ids "r..."), then the free models' readings of the equations still
+    shown as pictures (Granite "g...", then CodeFormula "c..."). All go through the same page check. Counts are all of them together, with each reading's own under "by_reading"."""
     from . import formula_model, math_reader
     readings = []
     if info.get("carried"):
@@ -489,6 +436,8 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
     if math_rules.enabled():
         readings.append(("rules", "r", None))      # read from the text as it stands after the readings before it
     if info.get("pages"):
+        # a document read by Marker, an earlier version's formula reader: its saved reading, so a rebuild keeps its
+        # formulas and the person's answers about them
         readings.append(("marker", "", {int(k): v for k, v in info["pages"].items()}))
     if src:
         readings += [(name, prefix, None) for name, prefix in formula_model.readers()]
@@ -815,7 +764,7 @@ def read_mixed_math(src, doc, outdir, name, math_json, started=None, carried_pag
     scan = read_scan_math(doc, outdir, name, prev, adding=True)
     sinfo = scan.pop("_info")
     path = os.path.join(outdir, f"{name}_math.json")
-    info = json.load(open(path)) if os.path.exists(path) else {"fingerprint": "", "engine": "marker", "pages": {},
+    info = json.load(open(path)) if os.path.exists(path) else {"fingerprint": "", "pages": {},
                                                                "edits": sinfo["edits"], "keep_text": sinfo["keep_text"],
                                                                "log": []}
     info["scan_readings"] = sinfo["scan_readings"]
@@ -864,7 +813,7 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_
         return None
     # "fingerprint" first: the web app reads it from the top of the file when a document is deleted
     info = {"fingerprint": prev.get("fingerprint", ""),
-            "engine": prev.get("engine", "marker"), "pages": prev.get("pages") or {}, "edits": prev.get("edits") or {},
+            "pages": prev.get("pages") or {}, "edits": prev.get("edits") or {},
             "keep_text": prev.get("keep_text") or [], "layout_ok": prev.get("layout_ok") or [],
             "log": prev.get("log") or [], "arxiv": prev.get("arxiv"),
             "arxiv_log": prev.get("arxiv_log") or []}
@@ -874,25 +823,17 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_
         info["carried_near"] = carried_near or prev.get("carried_near") or {}
     if prev.get("answered"):
         info["answered"] = prev["answered"]
-    ran_now = False
     # a document whose formulas a person has reviewed keeps the reading they reviewed: another look at arXiv (busy or
     # switched off the first time) would replace the formulas they approved with a second reading of the same ones
     settled = prev.get("reviewed") and prev.get("counts")
     if not settled and not info["pages"] and not (info["arxiv"] or {}).get("pages"):
         h = started if started is not None else start_math_reading(src, outdir, None, scanned)
         if h is not None:
-            t0 = time.time()
             if h.get("thread"):
                 h["thread"].join()
-            info["log"] += h["log"]
             info["fingerprint"] = h["fingerprint"]
-            info["pages"] = h["pages"]
             info["arxiv"] = h.get("arxiv")
             info["arxiv_log"] = h.get("arxiv_log") or []
-            ran_now = not h["reused"] and bool(h["pages"] or h.get("error"))
-            if info["log"] and h.get("parallel"):
-                # how long the rest of the document waited for the reading (0 when it was done first)
-                info["log"][-1]["waited_seconds"] = round(time.time() - t0, 1)
             if h.get("error"):
                 info["error"] = h["error"]
                 doc.notes.append("Math reading didn’t finish, so formulas stay as styled text: " + h["error"][:200])
@@ -937,8 +878,9 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_
         json.dump(info, f, indent=1, ensure_ascii=False)
     out = {k: info.get(k) for k in ("counts", "error")}
     models = [x for x in info["log"] if str(x.get("program", "")).startswith("free model")]
-    marker_log = [x for x in info["log"] if not str(x.get("program", "")).startswith("free model")]
-    out["reading"] = (marker_log[-1] if marker_log else {}) | {"this_run": ran_now}
+    # a document read by Marker, an earlier version's formula reader, before this run
+    earlier = [x for x in info["log"] if not str(x.get("program", "")).startswith("free model")]
+    out["reading"] = (earlier[-1] if earlier else {}) | {"this_run": False}
     out["models"] = models[-2:] if models else []
     out["arxiv"] = {"id": (info.get("arxiv") or {}).get("id"), "log": info.get("arxiv_log") or []}
     return out
@@ -1129,10 +1071,9 @@ def remediate(src: str, outdir: str, alt_json: str | None = None, name: str | No
         p = os.path.join(outdir, f"{name}_ai_log.json")
         log = json.load(open(p))
         r = math_info["reading"]
-        from . import math_reader
-        marker = math_reader.marker_on() or bool(math_info["reading"].get("program"))
-        log["math_reading"] = {"model": "Marker with the Surya formula model" if marker else None,
-                               "where": "this server", "marker": marker,
+        # "model": only for a document read by Marker, an earlier version's formula reader
+        log["math_reading"] = {"model": "Marker with the Surya formula model" if r.get("program") else None,
+                               "where": "this server",
                                "pages": r.get("pages"), "seconds": r.get("seconds"), "this_run": r.get("this_run"),
                                "reused_saved": bool(r.get("reused")) and not r.get("this_run"),
                                "counts": math_info.get("counts"), "error": math_info.get("error")}

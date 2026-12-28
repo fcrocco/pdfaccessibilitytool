@@ -329,9 +329,9 @@ def write_math_sidecar(job_id, job, review: dict, rdir: str):
     """For a rebuild: the previous run's math reading plus the reviewer's LaTeX edits, so the math-reading
     program doesn't run again."""
     prev = load_math(job)
-    # an earlier reading of any kind: Marker's pages, the pictures' readings of a scan, the article's arXiv LaTeX,
-    # or the tool's own rules and models (which keep no pages: their formulas are read again from the document,
-    # and the choices still apply)
+    # an earlier reading of any kind: the pictures' readings of a scan, the article's arXiv LaTeX, the pages of an
+    # older version's reader (Marker), or the tool's own rules and models (which keep no pages: their formulas are
+    # read again from the document, and the choices still apply)
     if not (prev.get("pages") or prev.get("scan_readings") or (prev.get("arxiv") or {}).get("pages")
             or prev.get("counts")):
         return None

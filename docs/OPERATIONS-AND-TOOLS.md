@@ -19,7 +19,7 @@ This is every operation a document goes through, in order, with the program that
 7. **Find pictures and icons.** It cuts out pictures and decides which are decoration.
 8. **Find form boxes.** It finds fillable and printed answer boxes, names each one from its printed label, and places it beside that label.
 9. **Scanned pages only:** it makes page images, turns them upright, splits two-page spreads and columns, straightens them, reads the words with Tesseract OCR, fixes common OCR mistakes, and finds figures.
-10. **Read math (optional).** It gets the article’s own LaTeX from arXiv when it can, reads the rest with the Marker model on the Mac, and keeps a formula only when it matches the printed characters exactly. Then it builds MathML and spoken text (MathJax and Speech Rule Engine).
+10. **Read math (optional).** It gets the article’s own LaTeX from arXiv when it can, rebuilds the rest from the page’s own letters, reads the remaining equations with a free model on the Mac (IBM’s Granite-Docling), and keeps a formula only when it matches the printed characters exactly. Then it builds MathML and spoken text (MathJax and Speech Rule Engine).
 11. **Describe pictures (optional).** The AI (gemma4:26b through Ollama) drafts alt text from the picture and the nearby text, shortened to 120 characters. Repeat pictures and same-PDF re-uploads reuse earlier drafts (new, not merged yet).
 12. **Build the web page.** It writes the HTML with headings, landmarks, MathML, tables with headers, and form controls.
 13. **Build the PDF.** WeasyPrint turns the page into a tagged PDF. Then the tool’s own fixes (pikepdf) add table header links, block placement, link text, and form names.
@@ -28,7 +28,7 @@ This is every operation a document goes through, in order, with the program that
 16. **Review and rebuild.** People can review alt text, formulas, and OCR fixes, and the document is rebuilt with their choices.
 17. **Clean up.** Files, caches, and logs are deleted after 30 days, or when the last copy of the document is deleted.
 
-**Where the time goes today:** Marker math reading (about 7 to 10 minutes on a long math article, the first time only), AI picture descriptions (about 1.6 seconds per picture, so S4HANA’s 159 pictures take about 4 minutes), OCR on scans, and building the PDF and running the checks on long documents.
+**Where the time goes today:** reading equations with Granite-Docling (about 0.6 seconds per equation, the first time only), AI picture descriptions (about 1.6 seconds per picture, so S4HANA’s 159 pictures take about 4 minutes), OCR on scans, and building the PDF and running the checks on long documents.
 
 ## Open-Source Tools Worth Considering
 
@@ -37,7 +37,7 @@ I checked current versions and licenses on December 16, 2026. All of these are f
 | Step | Tool | What it could add | License | My verdict |
 | --- | --- | --- | --- | --- |
 | 4 to 7: layout, tables, pictures | [Docling](https://pypi.org/project/docling/) (IBM, v2.159) | Its layout and table models (TableFormer) read reading order, tables, formulas, and picture types. It would be a second opinion on the pages we still get wrong: History textbook slices, Nature figure strips, scanned tables. | MIT | **Test first.** Use it only where our own reading fails, not as a replacement. |
-| 4 to 10: whole page | [Granite-Docling 258M](https://ibm.com/new/announcements/granite-docling-end-to-end-document-conversion) (IBM) | A small model that turns a page image into structure, including equations and tables. An MLX build for Apple chips exists. | Apache 2.0 | **Test** on scanned pages and as a cheaper math reader next to Marker. |
+| 4 to 10: whole page | [Granite-Docling 258M](https://ibm.com/new/announcements/granite-docling-end-to-end-document-conversion) (IBM) | A small model that turns a page image into structure, including equations and tables. An MLX build for Apple chips exists. | Apache 2.0 | **Test** on scanned pages and as a free math reader (now the tool’s math reader). |
 | 6: scanned tables | [Table Transformer](https://github.com/microsoft/table-transformer) (Microsoft) | Finds rows and columns in table pictures. | MIT | Only if Docling’s table model falls short, since they do the same job. |
 | 9: OCR | [docTR](https://mindee.github.io/doctr) (Mindee, v1.2) | A deep-learning OCR that may do better than Tesseract on worn scans (NASA, Feynman). | Apache 2.0 | **Test** side by side with Tesseract on our scans. |
 | 9: OCR | Tesseract French and best-accuracy language packs | The French samples need the French pack. The best-accuracy packs are slower but more accurate. | Apache 2.0 | **Needed** for the French samples. Installing it needs your OK. |

@@ -469,33 +469,21 @@ def test_each_kind_of_review_is_its_own_step(app_env):
 
 
 def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
-    from .test_math_reader import FAKE_MARKER, make_math_pdf, needs_node
+    from .test_math_reader import READING, make_math_pdf, needs_node
     if needs_node.args[0]:
         pytest.skip("cd tools && npm install")
     client, webapp, pdfdir = app_env
     import webapp.math_settings as ms
+    import json as _json
     tok = csrf(client)
     page = client.get("/settings").text
     assert "Math Equations" in page and ">off<" in page
-    # the switches are off on a new server, and each can be turned on alone; Marker is offered only while ticked
+    # the switches are off on a new server, and each can be turned on alone
     assert not ms.arxiv_on() and not ms.any_on() and 'id="math_arxiv"' in page and 'id="math_free"' in page
-    assert 'id="math_marker"' not in page
     assert ms.env_for_jobs() == {"MATH_READER": "none", "MATH_ARXIV": "0"}
-    client.post("/settings/math", data={"csrf": tok, "math_arxiv": "on"}, follow_redirects=False)
-    assert ms.env_for_jobs() == {"MATH_READER": "arxiv", "MATH_ARXIV": "1"} and "using arXiv only" in client.get("/settings").text
-    # settings saved before the two switches: "enabled" meant Marker and arXiv both on
-    ms.save(False, False)
-    import json as _json
-    _json.dump({"enabled": True}, open(ms._path(), "w"))
-    assert ms.switched_on() and ms.arxiv_on()
-    prog = tmp_path / "marker_single"
-    prog.write_text(f"#!{__import__('sys').executable}\n" + FAKE_MARKER)
-    prog.chmod(0o755)
-    monkeypatch.setenv("MATH_READER_CMD", str(prog))
-    monkeypatch.setenv("MATH_READER_PAGES", "all")       # the engine runs in its own process
-    r = client.post("/settings/math", data={"csrf": tok, "math_marker": "on"}, follow_redirects=False)
-    # Marker alone (arXiv unticked: tests make no lookups)
-    assert r.status_code == 303 and ms.enabled() and ms.env_for_jobs() == {"MATH_READER": "marker", "MATH_ARXIV": "0"}
+    r = client.post("/settings/math", data={"csrf": tok, "math_arxiv": "on"}, follow_redirects=False)
+    assert r.status_code == 303 and ms.any_on() and ms.env_for_jobs() == {"MATH_READER": "arxiv", "MATH_ARXIV": "1"}
+    assert "using arXiv only" in client.get("/settings").text
     assert ">on<" in client.get("/settings").text
 
     # math reading is AI: with only math reading on, the document's AI switch can be turned on, and it says so
@@ -503,6 +491,12 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     assert "disabled" not in home.split('id="ai_allowed"')[1].split(">")[0] and "AI helps read formulas." in home
 
     points = make_math_pdf(str(pdfdir / "points.pdf"))     # one file, uploaded several times
+    # its reading is saved already (as after an arXiv lookup), so nothing goes to the network: the engine runs in its
+    # own process, and finds the reading by the PDF's fingerprint
+    from pdfa11y import math_reader
+    monkeypatch.setenv("MATH_READER_PAGES", "all")
+    monkeypatch.setenv("MATH_CACHE_DIR", webapp.jobs.math_cache_dir())
+    math_reader.cache_update(math_reader.fingerprint(points, [1]), arxiv={"id": "1234.5678", "pages": READING})
 
     def run(**extra):
         jid = upload(client, points, **extra).headers["location"].split("/jobs/")[1].split("?")[0]
@@ -516,6 +510,15 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     assert not webapp.jobs.load_math(webapp.db.get(off)) and "Review Formulas" not in client.get(f"/jobs/{off}").text
     job_id = run(ai_allowed="1")
     assert "Review Formulas" in client.get(f"/jobs/{job_id}").text
+    def by_a_model():
+        """The authors' own LaTeX isn't AI's: the run's record is changed as if a model had read the formulas."""
+        job = webapp.db.get(job_id)
+        path = next(Path(webapp.jobs.run_dir(job_id, job["run_no"])).glob("*_ai_log.json"))
+        log = _json.loads(path.read_text())
+        log["math_reading"]["counts"]["by_reading"]["granite"] = {"inline_used": 1, "display_used": 0}
+        path.write_text(_json.dumps(log))
+    assert "AI suggested" not in client.get(f"/jobs/{job_id}/report").text
+    by_a_model()
     # the report says what AI suggested, and that a person approved it only once that's true
     said = lambda: re.search(r"AI suggested[^<]*", client.get(f"/jobs/{job_id}/report").text).group(0)
     assert said() == "AI suggested formulas for this document."
@@ -536,23 +539,22 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
         data = {"csrf": tok, "do": f"{action}:{row}" if row else action, "every": "1", **extra}
         data.update({f"fid_{k}": v for k, v in rows(page).items()})
         return client.post(f"/jobs/{job_id}/formulas", follow_redirects=False, data=data)
-    i = row_of(fp, "1.0")
-    prog.write_text("#!/bin/sh\nexit 3\n")
+    i = row_of(fp, "a1.0")
     # approved with no LaTeX, it stays as printed, and Undo takes that back
     assert i == "0" and do("right", i, fp).status_code == 303
-    assert webapp.jobs.load_review(job_id)["math_text_ok"] == ["1.0"] and "Stays as printed" in client.get(f"/jobs/{job_id}/formulas").text
+    assert webapp.jobs.load_review(job_id)["math_text_ok"] == ["a1.0"] and "Stays as printed" in client.get(f"/jobs/{job_id}/formulas").text
     assert do("undo", i, fp).status_code == 303 and not webapp.jobs.load_review(job_id)["math_text_ok"]
     r = do("right", i, fp, latex_0="\\frac{1")
     assert r.status_code == 400 and "couldn’t read this LaTeX" in r.text and "\\frac{1</textarea>" in r.text
     # Use This Reading fills in the tool's guess, which still needs an approval
     r = do("use", i, fp)
     review = webapp.jobs.load_review(job_id)
-    assert r.status_code == 303 and "1.0" in review["math_edits"] and not review.get("math_checked")
+    assert r.status_code == 303 and "a1.0" in review["math_edits"] and not review.get("math_checked")
     # the right LaTeX, and the other formula left as text: saved at once, and rebuilt only when the step is finished
     r = do("right", i, fp, latex_0="x_1")
     assert r.status_code == 303 and r.headers["location"].endswith("done=right#row-0")
     review = webapp.jobs.load_review(job_id)
-    assert review["math_edits"] == {"1.0": "x_1"} and review["math_checked"] == ["1.0"] and webapp.db.get(job_id)["status"] != "queued"
+    assert review["math_edits"] == {"a1.0": "x_1"} and review["math_checked"] == ["a1.0"] and webapp.db.get(job_id)["status"] != "queued"
     fp = client.get(r.headers["location"]).text
     assert "Approved. Choose <strong>Save Review</strong>" in fp and "x sub 1" in fp       # the other one matches the page
     used = next(f["id"] for f in webapp.jobs.load_math(webapp.db.get(job_id))["formulas"])
@@ -565,9 +567,10 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     webapp.worker.run_job(job_id)
     m = webapp.jobs.load_math(webapp.db.get(job_id))
     assert m["counts"]["used"] == 1 and m["counts"]["kept_as_text"] == 1 and not m.get("error")
-    assert [f["id"] for f in m["formulas"]] == ["1.0"] and any(u.get("kept") and u["id"] == used for u in m["unmatched"])
+    assert [f["id"] for f in m["formulas"]] == ["a1.0"] and any(u.get("kept") and u["id"] == used for u in m["unmatched"])
     changes = [c for e in webapp.jobs.read_changes(job_id) for c in e.get("changes") or []]
-    assert any("Formula 1.0: LaTeX changed" in c for c in changes) and f"Formula {used}: left as styled text" in changes
+    assert any("Formula a1.0: LaTeX changed" in c for c in changes) and f"Formula {used}: left as styled text" in changes
+    by_a_model()
     # the approval counts after the rebuild too, and the report has the change
     assert webapp.jobs.formulas_status(m, webapp.jobs.load_review(job_id)) == {"total": 2, "left": 0, "missing": 0}
     assert said() == "AI suggested formulas for this document, and a person approved them."
@@ -575,7 +578,7 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     assert "changed to “x_1”" in made and ", left as text</li>" in made
     # an approval can be taken back; other LaTeX is a new answer to approve
     fp = client.get(f"/jobs/{job_id}/formulas?every=1").text
-    i = row_of(fp, "1.0")
+    i = row_of(fp, "a1.0")
     r = do("undo", i, fp, **{f"latex_{i}": "x_1"})
     assert "1 formula needs your review." in client.get(r.headers["location"]).text
     fp = client.get(f"/jobs/{job_id}/formulas?every=1").text
@@ -584,11 +587,11 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     review = webapp.jobs.load_review(job_id)
     assert webapp.db.get(job_id)["status"] == "queued" and "formulas" not in (review.get("unsaved") or [])
     webapp.db.update(job_id, status="review")
-    assert review["math_edits"] == {"1.0": "x_{1}"} and review["math_checked"] == ["1.0"]
-    review.update(math_edits={"1.0": "x_1"}, math_checked=["1.0"])
+    assert review["math_edits"] == {"a1.0": "x_{1}"} and review["math_checked"] == ["a1.0"]
+    review.update(math_edits={"a1.0": "x_1"}, math_checked=["a1.0"])
     webapp.jobs.save_review(job_id, review)
-    # the reading was saved under the PDF's fingerprint: a second upload of the same PDF reuses it (the program
-    # fails now, so a fresh reading would show an error), and deleting both documents deletes the saved reading
+    # the reading was saved under the PDF's fingerprint: a second upload of the same PDF reuses it,
+    # and deleting both documents deletes the saved reading
     cache = list(Path(webapp.jobs.math_cache_dir()).glob("*.json"))
     assert len(cache) == 1
     again = run(ai_allowed="1")
@@ -628,7 +631,7 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
         assert client.post(f"/jobs/{jid}/delete", data={"csrf": tok, "confirm": "1"}).status_code == 200
         assert cache[0].exists() == (jid == job_id)          # kept while the other copy still uses it
     client.post("/settings/math", data={"csrf": tok})
-    assert not ms.switched_on()
+    assert not ms.any_on()
 
 
 def test_free_formula_reader_switch(app_env, monkeypatch):
