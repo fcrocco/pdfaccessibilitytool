@@ -102,8 +102,10 @@ def compare(name: str, got: dict, exp: dict | None) -> tuple[list, list]:
               "numbers to check in scanned tables"):
         if exp.get(k) is not None and exp.get(k) != got.get(k):
             (worse if k == "kind" else changed).append(f"{k}: {exp.get(k)} -> {got.get(k)}")
-    if got.get("round trip") and not exp.get("round trip"):
-        worse += [f"after review: {p}" for p in got["round trip"]]
+    # a problem after review that the accepted run didn't have is worse, also for a sample that already had another
+    was = set(exp.get("round trip") or [])
+    worse += [f"after review: {p}" for p in got.get("round trip") or [] if p not in was]
+    changed += [f"after review, now right: {p}" for p in sorted(was - set(got.get("round trip") or []))]
     return worse, changed
 
 
@@ -244,6 +246,7 @@ def main() -> int:
     ap.add_argument("--arxiv", action="store_true", help="use the article's LaTeX from arXiv when there is one")
     ap.add_argument("--ai", action="store_true", help="draft picture descriptions with the AI model set up in .env")
     ap.add_argument("--no-round-trip", action="store_true", help="first upload only")
+    ap.add_argument("--keep", action="store_true", help="keep each sample's files (both builds, review) in <out>/work")
     a = ap.parse_args()
 
     pdfs = sorted(p for p in glob.glob(os.path.join(a.samples, "*.pdf"))
@@ -280,8 +283,9 @@ def main() -> int:
                     got["round trip"] = round_trip_problems(webapp, job_id, given, first, second, math1, math2)
                     entry.update(seconds_rebuild=round(s2, 1), steps_rebuild=second.get("step_seconds") or {})
                     t_again += s2
-                webapp.jobs.remove(job_id)
-                webapp.db.delete(job_id)
+                if not a.keep:
+                    webapp.jobs.remove(job_id)
+                    webapp.db.delete(job_id)
             except Exception as e:
                 entry["error"] = f"{type(e).__name__}: {e}"[:400]
                 entry["worse"] = [entry["error"]]
@@ -310,7 +314,8 @@ def main() -> int:
                 baseline[name] = dict(e["numbers"], seconds=e["seconds"], seconds_rebuild=e.get("seconds_rebuild"))
         with open(baseline_path, "w") as f:
             json.dump(baseline, f, indent=1, sort_keys=True, ensure_ascii=False)
-    shutil.rmtree(work, ignore_errors=True)          # the copies of the samples made for this check
+    if not a.keep:
+        shutil.rmtree(work, ignore_errors=True)      # the copies of the samples made for this check
     n_worse = sum(1 for e in report.values() if e.get("worse"))
     print(f"\n{len(report)} samples: {n_worse} worse, {sum(1 for e in report.values() if e.get('changed') and not e.get('worse'))} "
           f"changed, first uploads {t_first:.0f} s, rebuilds {t_again:.0f} s. Details: {os.path.join(a.out, 'last-run.json')}")
