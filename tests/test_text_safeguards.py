@@ -92,7 +92,7 @@ def test_content_check_differences_inform_and_do_not_lock(app_env):
     _edit_result(webapp, job_id, fail)
     client.get(f"/jobs/{job_id}")
     assert webapp.db.get(job_id)["status"] == "ready"
-    assert "These are the final files" in client.get(f"/jobs/{job_id}/download").text
+    assert "Not Ready Yet" not in client.get(f"/jobs/{job_id}/download").text
     for path in ("report", "files/report"):
         page = client.get(f"/jobs/{job_id}/{path}").text
         flat = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page))

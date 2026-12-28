@@ -10,14 +10,11 @@
   <h2>Not Ready Yet</h2>
   <p>{% if job.status in ('queued', 'running') %}The files are being rebuilt. You can download them when that finishes and every step is done.{% else %}<a href="/jobs/{{ job.id }}">Finish the steps on the document’s page</a> to download the accessible files.{% endif %}</p>
 </div>
-{% else %}
-<div class="notice" data-fresh><p>These are the final files.</p></div>
 {% endif %}
-{% if notice and not locked %}<p>These files start with the fair use cover page. You can <a href="/jobs/{{ job.id }}">remove it on the document’s page</a>.</p>{% endif %}
-{% if delete_on and job.status != 'locked' %}<p>These files are deleted on {{ delete_on | day }}, so keep your downloaded copies.</p>{% endif %}
+{% if delete_on and job.status != 'locked' %}<p>These files will be deleted on {{ delete_on | day }}.</p>{% endif %}
 {% if job.status != 'locked' %}
 <h2>Accessible Files</h2>
-<ul class="downloads file-cards to-share{% if locked %} is-locked{% endif %}">
+<ul{% if not locked %} data-fresh{% endif %} class="downloads file-cards to-share{% if locked %} is-locked{% endif %}">
   {% if outputs.html %}<li class="file-html">{% if locked %}<span class="file-name">Accessible Web Page (HTML) <span class="visually-hidden">(locked)</span></span>{% else %}<a href="/jobs/{{ job.id }}/files/html" download>Accessible Web Page (HTML)</a>{% endif %}
     <span class="hint">Works with screen readers in any browser, and adjusts to phones and larger text.</span></li>{% endif %}
   {% if outputs.pdf %}<li class="file-pdf">{% if locked %}<span class="file-name">Accessible PDF (PDF/UA) <span class="visually-hidden">(locked)</span></span>{% else %}<a href="/jobs/{{ job.id }}/files/pdf" download>Accessible PDF (PDF/UA)</a>{% endif %}

@@ -545,7 +545,8 @@ def _review_step(request, job, step, template, done="", errors=(), status_code=2
     name = jobs.REVIEW_STEPS[step]
     left = _left(step, status, review, result, job)
     notice = {"approved_all": "Approved." if left else "Everything is approved.", "saved": "Saved.",
-              "same": "Nothing changed."}.get(done, "")
+              "approved": "Approved.",
+              "undone": "Undone.", "same": "Nothing changed."}.get(done, "")
     return page(request, template, status_code=status_code, job=job, result=result, review=review, status=status,
                 title=f"{name}{' (Errors)' if errors else ''}: {job['original_name']}", step=step, step_name=name,
                 left=left, notice=notice, errors=list(errors), waiting=step in status["unsaved"],
@@ -585,7 +586,8 @@ def _after_step(job, result, review, step, action, done, anchor=""):
     if done:
         return RedirectResponse(f"/jobs/{job['id']}?msg={msg}", status_code=303)
     if anchor:
-        return RedirectResponse(f"/jobs/{job['id']}/{step}#{anchor}", status_code=303)
+        return RedirectResponse(f"/jobs/{job['id']}/{step}?done={'undone' if action == 'undo' else 'approved'}#{anchor}",
+                                status_code=303)
     return RedirectResponse(f"/jobs/{job['id']}/{step}?done={'approved_all' if action == 'approve_all' else 'saved'}",
                             status_code=303)
 
@@ -888,7 +890,7 @@ def _read_latex(typed: list) -> dict:
 @app.post("/jobs/{job_id}/formulas")
 async def formulas_save(request: Request, job_id: str):
     """Every button saves the LaTeX typed on the page first. For one formula: right (Approve), text (Leave as Text),
-    use (Use This Reading), and undo. For all of them: approve_all, which finishes the step in one press, and save.
+    use (Use This Reading), and undo. For all of them: approve_all and save, as on every step.
     Nobody has to look at a formula: approving one the tool wasn't sure of, with no LaTeX, keeps it as printed."""
     form, job, result, review = await _review_form(request, job_id, "check the formulas")
     math = jobs.load_math(job)
@@ -986,7 +988,7 @@ async def formulas_save(request: Request, job_id: str):
             for fid in r["ids"] if r["state"] in ("missing", "open") else ():
                 settle(fid, as_text=jobs.formula_state(records[fid], review) == "missing")
     store()
-    done = _save_step(request, job, result, before, review, "formulas", finish=action in ("save", "approve_all") and not wrong)
+    done = _save_step(request, job, result, before, review, "formulas", finish=action == "save" and not wrong)
     if done:
         return _after_step(job, result, review, "formulas", action, done)
     _settle(job, result, review)
@@ -1198,7 +1200,7 @@ def download_page(request: Request, job_id: str):
     if not result:
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
     return page(request, "download.html", title=f"Download: {job['original_name']}", job=job, result=result,
-                delete_on=jobs.delete_on(job), locked=job["status"] != "ready", notice=bool(jobs.load_review(job_id).get("fair_use_notice")),
+                delete_on=jobs.delete_on(job), locked=job["status"] != "ready",
                 outputs=jobs.outputs(job), status=jobs.review_status(job, result, jobs.load_review(job_id)))
 
 

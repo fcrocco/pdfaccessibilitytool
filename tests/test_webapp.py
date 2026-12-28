@@ -129,7 +129,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
 
     r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
                     data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "action": "approve:0"})
-    assert r.status_code == 303 and r.headers["location"].endswith("/review#image-0")
+    assert r.status_code == 303 and r.headers["location"].endswith("/review?done=approved#image-0")
     r = client.post(f"/jobs/{job_id}/review", follow_redirects=False,
                     data={"csrf": tok, "key_0": key, "alt_0": "Gray placeholder box", "action": "save"})
     assert "rebuilding" in r.headers["location"]
@@ -179,7 +179,7 @@ def test_full_flow_upload_review_rebuild_download(app_env, tmp_path):
         r = client.get(f"/jobs/{job_id}/files/{label}")
         assert r.status_code == 200 and r.headers["content-type"].startswith(ctype)
     dl = client.get(f"/jobs/{job_id}/download").text
-    assert "final files" in dl and "Accessibility Report" in dl and dl.count(" download>") == 3 and "in the browser" not in dl
+    assert "These files will be deleted on " in dl and "final files" not in dl and "cover page" not in dl and "Accessibility Report" in dl and dl.count(" download>") == 3 and "in the browser" not in dl
     # the report downloads as its own accessible HTML file, with the review's alt text in its list of changes
     r = client.get(f"/jobs/{job_id}/files/report")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
@@ -464,7 +464,7 @@ def test_each_kind_of_review_is_its_own_step(app_env):
     assert post("scanned", "save", **words) == f"/jobs/{job_id}?msg=step_saved"      # one more step: no rebuild yet
     assert webapp.db.get(job_id)["status"] == "review" and "1 image to approve" in client.get(f"/jobs/{job_id}").text
     alts = {"key_0": re.search(r'name="key_0" value="([^"]+)"', alt).group(1), "alt_0": "Gray box"}
-    assert post("review", "approve:0", **alts).endswith("/review#image-0")
+    assert post("review", "approve:0", **alts).endswith("/review?done=approved#image-0")
     assert webapp.jobs.load_review(job_id)["fixes"] == {"tbe": "the"}          # the other step's answers are kept
     assert post("review", "save", **alts) == f"/jobs/{job_id}?msg=rebuilding" and webapp.db.get(job_id)["status"] == "queued"
     webapp.jobs.remove(job_id); webapp.db.delete(job_id)
@@ -583,7 +583,10 @@ def test_math_reading_switch_and_formula_page(app_env, monkeypatch, tmp_path):
     assert "1 formula needs your review." in client.get(r.headers["location"]).text
     fp = client.get(f"/jobs/{job_id}/formulas?every=1").text
     r = do("approve_all", "", fp, **{f"latex_{i}": "x_{1}"})
-    assert "/formulas" not in r.headers["location"]                 # one press finishes the step
+    assert r.headers["location"].endswith("&done=approve_all") and webapp.db.get(job_id)["status"] != "queued"
+    fp = client.get(r.headers["location"]).text
+    assert "Everything is approved. Choose <strong>Save Review</strong>" in fp and "data-wait" not in fp
+    assert "/formulas" not in do("save", "", fp).headers["location"]                # as on every step, this finishes it
     review = webapp.jobs.load_review(job_id)
     assert webapp.db.get(job_id)["status"] == "queued" and "formulas" not in (review.get("unsaved") or [])
     webapp.db.update(job_id, status="review")
@@ -784,7 +787,7 @@ def test_formula_answers_stay_with_their_formula(app_env):
     assert info["moved"] == {"r1.1": "r1.0", "r1.2": "r1.1", "r2.0": None}
 
 
-def test_approve_all_finishes_the_formulas_in_one_press(app_env):
+def test_approve_all_and_save_finish_the_formulas(app_env):
     """However many the tool wasn't sure of: they stay as printed, and nobody has to look at one."""
     client, webapp, pdfdir = app_env
     path = make_pdf(str(pdfdir / "many.pdf"))
@@ -802,6 +805,11 @@ def test_approve_all_finishes_the_formulas_in_one_press(app_env):
     assert "these 150 formulas" in page(150)
     fields = {f"fid_{i}": f"r1.{i}" for i in range(100)}              # the form holds only the page of the list in view
     r = client.post(f"/jobs/{job_id}/formulas", data={"csrf": tok, "do": "approve_all", **fields}, follow_redirects=False)
+    review = webapp.jobs.load_review(job_id)
+    assert r.headers["location"].endswith("done=approve_all") and review["unsaved"] == ["formulas"]
+    assert "Everything is approved. Open this step and choose Save Review" in client.get(f"/jobs/{job_id}").text
+    assert "Everything is approved. Choose <strong>Save Review</strong>" in client.get(r.headers["location"]).text
+    r = client.post(f"/jobs/{job_id}/formulas", data={"csrf": tok, "do": "save", **fields}, follow_redirects=False)
     review = webapp.jobs.load_review(job_id)
     assert r.status_code == 303 and "/formulas" not in r.headers["location"] and not review["unsaved"]
     assert len(review["math_text_ok"]) == 150 and not review.get("math_edits") and webapp.jobs.inputs_hash(review) == job["inputs_hash"]

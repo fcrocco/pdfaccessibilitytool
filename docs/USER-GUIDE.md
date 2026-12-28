@@ -41,8 +41,9 @@ Every step works the same way:
 
 1. Look over the items, and change what needs changing. **Approve** settles one item (**Undo** takes it back).
 2. **Approve All**, at the bottom of the page and always in view, approves everything on the step at once.
-   When the tool has no answer for an item (an image with no alt text, a form box with no name, or a formula it couldn't
-   read), you fill it in first. Until then, that item's **Approve** and the step's **Approve All** stay gray.
+   When the tool has no answer for an item (an image with no alt text, or a form box with no name), you fill it in
+   first. Until then, that item's **Approve** and the step's **Approve All** stay gray. A formula never has to be
+   filled in: **Approve All** keeps the ones the tool wasn't sure of as printed.
 3. **Save Review**, beside it, stays gray until everything on the step is approved. It finishes the step.
 
 Every other button saves what you typed too, so you can stop partway through and come back. After the last step is
@@ -66,16 +67,14 @@ saved, the document is rebuilt once with all your changes (about a minute).
 **Review Form Boxes** lists every box with a picture of the printed form around it and the name a screen reader speaks.
 Boxes the tool found no name for come first. Type a name for those, change any other name if needed, and approve them.
 
-### Formulas (when math reading is on)
+### Formulas (when AI is allowed)
 
-If your administrator has turned on math reading (from the article's own LaTeX on arXiv, the free formula
-reader on the server, or both) and you turn on the document's AI switch, formulas inside
+If you turn on the document's AI switch, formulas inside
 sentences become real math, so screen readers say "X sub t" instead of "X t". **Review Formulas** lists the
 formulas that need you, each once, with its picture, how it was read, and its LaTeX. Formulas that match the page need no
 approval; **See every formula** lists those too, in case you want to change one. Those the tool couldn't read come first,
 with an empty LaTeX box. Type the LaTeX, or choose **Use This Reading** to start from the tool's guess. **Leave as Text** gives readers the
-printed characters instead, which a screen reader may not read correctly. When more than one is unread, one button at
-the top leaves all of them as text. The LaTeX you approve is used as you typed it.
+printed characters instead, which a screen reader may not read correctly. The LaTeX you approve is used as you typed it.
 
 ## 4. Download
 
