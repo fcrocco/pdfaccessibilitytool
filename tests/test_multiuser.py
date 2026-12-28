@@ -1,5 +1,4 @@
 """Several people on one server: sign-in, private documents, taking turns in the queue, and the admin page."""
-import importlib
 import os
 import re
 
@@ -16,7 +15,6 @@ def _load(tmp_path_factory, **env):
     os.environ.update({"DATA_DIR": str(tmp_path_factory.mktemp("data")), "START_WORKERS": "0", "ALT_PROVIDER": "none",
                        "PILOT_USERNAME": "", "PILOT_PASSWORD": "", "ADMIN_USERS": "", "SSO_PROXY_SECRET": "",
                        "SSO_AUTO_CREATE": "1", "MAX_QUEUED_PER_USER": "20", **env})
-    import webapp
     from .conftest import reload_webapp
     reload_webapp()
     return saved

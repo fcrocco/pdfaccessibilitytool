@@ -36,6 +36,24 @@ article (132 pages) doesn't match word for word yet (words beside inline formula
 differences is kept in the baseline and may not grow. After an intended
 change, re-run with `UPDATE_BASELINE=1` and review the baseline diff.
 
+Every pull request also runs Ruff's bug rules (`ruff check .`, settings in `pyproject.toml`) and the unit tests
+on GitHub (`.github/workflows/checks.yml`). Both must pass before a merge.
+
+### All samples, with a review and a rebuild
+
+```bash
+python tools/check_samples.py /path/to/samples            # every PDF in the folder; exit code 1 if one got worse
+python tools/check_samples.py /path/to/samples --update   # accept this run's numbers
+```
+
+Run it on the Mac before merging a change to the engine or to how review answers are saved. Each sample is
+uploaded to a private copy of the web app (in `data/sample-check/`, deleted at the end), processed with formulas
+read as math, "reviewed" (answers written the way the review pages save them), and built again. It fails a sample
+that got worse on first upload (a check that used to pass, more unexplained differences, fewer formulas read) or
+whose answers are not with their items after the rebuild (picture descriptions, formula answers, checked table
+numbers). It prints the seconds of both builds beside the accepted ones. The accepted numbers
+(`data/sample-check/baseline.json`) name the sample files, so they stay out of the repository.
+
 The app's own accessibility check (needs the app running and one processed job):
 
 ```bash

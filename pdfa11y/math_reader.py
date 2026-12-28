@@ -49,7 +49,7 @@ FOLD = {"ϵ": "ε", "ϕ": "φ", "ϑ": "θ", "ϱ": "ρ", "ϖ": "π", "ς": "σ", 
         "∆": "Δ", "\u0308": "¨", "\u20d7": "→", "\u030c": "ˇ", "\u0306": "˘", "\u030a": "˚", "\u0301": "´",
         "\u0300": "`"}
 # marks MathML writes that the page doesn't print as a character
-SILENT = set("⁡⁢⁣⁤​  \t\n")
+SILENT = set("⁡⁢⁣⁤\u200b  \t\n")
 
 
 def fold(ch: str) -> str:

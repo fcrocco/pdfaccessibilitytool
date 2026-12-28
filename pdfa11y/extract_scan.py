@@ -5,7 +5,6 @@ OCR with word positions, drop running heads/page numbers, rebuild paragraphs acr
 page breaks (de-hyphenating), and infer headings from type size and isolation.
 """
 from __future__ import annotations
-import html
 import io
 import os
 import re

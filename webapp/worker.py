@@ -5,7 +5,6 @@ Each worker thread takes the oldest waiting job and runs the remediation engine 
 with it. JOB_TIMEOUT_SECONDS stops a run that takes too long.
 """
 from __future__ import annotations
-import json
 import logging
 import os
 import subprocess

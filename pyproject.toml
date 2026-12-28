@@ -1,0 +1,22 @@
+# Checks run on every update (see .github/workflows/checks.yml and docs/DEVELOPMENT.md).
+[tool.ruff]
+line-length = 160
+target-version = "py312"
+extend-exclude = ["tools/node_modules", "data", "models"]
+
+[tool.ruff.lint]
+# Rules that find mistakes, not style: undefined and unused names (F), likely bugs (B), syntax errors (E9),
+# and errors Pylint is sure of (PLE).
+select = ["F", "B", "E9", "PLE"]
+ignore = [
+    "B905",  # zip() without strict=: the two lists are built together here
+    "B007",  # a loop variable that isn't used: harmless
+    "B008",  # File(None), Form("") in a route's parameters: how FastAPI is written
+    "B904",  # raise inside except without "from": the message is the point
+    "B023",  # a helper defined inside a loop that reads the loop's variable: the 30 here are small helpers
+             # used in the same pass of the loop that defines them
+]
+
+[tool.ruff.lint.per-file-ignores]
+# a test file imports another file's fixture (app_env) and takes it as a parameter: one name, used twice
+"tests/*" = ["F811"]

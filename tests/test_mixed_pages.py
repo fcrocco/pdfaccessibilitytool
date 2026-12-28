@@ -141,7 +141,7 @@ def test_mixed_file_end_to_end(tmp_path):
 
 def test_scanned_page_formulas_are_added_to_the_typed_ones(tmp_path, monkeypatch):
     """A mixed file: the scanned pages' formulas join the typed pages' formulas (none is dropped or renumbered)."""
-    from pdfa11y import extract_scan, formula_model, math_reader, pipeline
+    from pdfa11y import extract_scan, formula_model, pipeline
     monkeypatch.setenv("MATH_READER", "free")
     monkeypatch.setenv("MATH_MODEL_GRANITE", "x")
     monkeypatch.setattr(formula_model, "run_model",

@@ -1424,7 +1424,6 @@ def _build_document(path: str, source_name: str, orig_path: str, turned: dict) -
                     groups[-1].append(L)
                 else:
                     groups.append([L])
-            page_blocks = [b for b in blocks if b.page == pno + 1]
             for g in groups:
                 txt = "\n".join(_clean(x["text"]) for x in g)        # keep the note's own line breaks
                 notes_block = Block("aside", text=txt, page=pno + 1)
@@ -1587,7 +1586,6 @@ def _icon_glyphs(page):
 
 
 def _line_html(L, links, hl_rects):
-    parts = []
     big = [s for s in L["spans"] if s["text"].strip() and "origin" in s]
     # (a big operator, ∫ or ∑, is set larger than the formula around it: never the line's main text)
     ops = [s for s in big if PLACED_OBJECTS and re.fullmatch(r"\s*[∫∑∏∮]\s*", s["text"])]
@@ -1603,7 +1601,6 @@ def _line_html(L, links, hl_rects):
     inline = sorted(L.get("inline", []), key=lambda t: t[0].x0)
     used = set()
     out = []
-    cur_link = None
     for s in L["spans"]:
         r = pymupdf.Rect(s["bbox"])
         # inline images/icons that sit before this span
@@ -3692,7 +3689,7 @@ def _cell_html(lines, rect, links, hl_rects):
     inside = [L for L in lines
               if pymupdf.Point((L["bbox"].x0 + L["bbox"].x1) / 2, (L["bbox"].y0 + L["bbox"].y1) / 2) in rect]
     inside.sort(key=lambda L: (round(L["bbox"].y0), L["bbox"].x0))
-    paras, items, out = [], [], []
+    out = []
     prev = None
     cur = None
     pending = False
@@ -4536,7 +4533,6 @@ def _edge_lines(band, N, lines, taken, body):
         rect = pymupdf.Rect(N["bbox"])
         for L in band:
             rect |= L["bbox"]
-        near = pymupdf.Rect(rect.x0 - 5, rect.y0 - 5, rect.x1 + 5, rect.y1 + 5)
         added = False
         for L in lines:
             b = L["bbox"]

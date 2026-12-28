@@ -3,7 +3,6 @@ import base64
 import io
 
 import pymupdf
-import pytest
 from PIL import Image, ImageDraw
 
 from pdfa11y.audit import audit_pdf

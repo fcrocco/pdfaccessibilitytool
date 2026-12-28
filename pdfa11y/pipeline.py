@@ -452,7 +452,7 @@ def place_readings(doc, info, src: str | None = None, workdir: str | None = None
     """Put the formulas in: the article's own LaTeX from arXiv first (ids "a..."), when there is one, then the
     formulas rebuilt from the page's own letters (ids "r..."), then the free models' readings of the equations still
     shown as pictures (Granite "g...", then CodeFormula "c..."). All go through the same page check. Counts are all of them together, with each reading's own under "by_reading"."""
-    from . import formula_model, math_reader
+    from . import formula_model
     readings = []
     if info.get("carried"):
         # the tool's own copy uploaded again: the formulas its first reading placed, carried in the copy (carried.py)
