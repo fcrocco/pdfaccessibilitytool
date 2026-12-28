@@ -139,7 +139,9 @@ def fingerprint(pdf_path: str, pages: list[int]) -> str:
     with open(pdf_path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    h.update(json.dumps([CACHE_VERSION, pages]).encode())
+    # the two empty strings: where an earlier version put its reader's program and settings, so readings saved since
+    # that reader was taken out are still found
+    h.update(json.dumps([CACHE_VERSION, pages, "", ""]).encode())
     return h.hexdigest()
 
 
