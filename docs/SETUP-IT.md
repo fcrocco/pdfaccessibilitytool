@@ -193,38 +193,26 @@ model, the image size, and the exact text sent with it) in the run's `_ai_log.js
 
 Reads formulas inside sentences (X_t, CP^{n+1}, k/2π) as math: MathML in the HTML and `<Formula>` tags with
 spoken text in the PDF, so a screen reader says "X sub t" instead of "X t". The **Math Equations** section of the
-AI settings page has three tick boxes, each usable alone: "Also use the article's LaTeX from arXiv" (fast, needs no
-install, only for articles posted on arXiv; see below), "Read formulas as math" (any typed
-article, free for any use; see "The free formula reader" below), and "Use the Marker model on this computer" (any
-article; a math-reading model on this server, nothing is sent anywhere; steps 1 and 2 below). With Marker and the
-free reader both ticked, Marker is used.
+AI settings page has two tick boxes, each usable alone: "Also use the article's LaTeX from arXiv" (fast, needs no
+install, only for articles posted on arXiv; see below) and "Read formulas as math" (any typed
+article, free for any use; see "The free formula reader" below). Both ticked is the usual choice. The free models are AI,
+so math reading runs only for documents whose uploader turns on the document's AI switch (the switch can be turned
+on when either AI alt text or math reading is set up), and each run is listed in the run's `_ai_log.json`.
 
-1. Install Marker in its own Python environment (it brings PyTorch and its own models, about 3 GB):
-   `python3 -m venv /opt/marker && /opt/marker/bin/pip install marker-pdf`. On an Apple-chip Mac, also
-   `pip install mlx-vlm` and use Surya's MLX engine (put its settings in `MATH_READER_ARGS`).
-   Speed: `SURYA_INFERENCE_PARALLEL=16` (pages sent to the model at once; default 4) read the 132-page test
-   article in 442 s instead of about 600 s on an M4 Pro (24 GB), with the same formulas and 6.2 GB peak memory.
-   Above 16 there was no further gain.
-2. In `.env`: `MATH_READER_CMD=/opt/marker/bin/marker_single` (and `MATH_READER_ARGS=...` if needed). Raise
-   `JOB_TIMEOUT_SECONDS` to 5400: a 130-page math article takes about 20 minutes to read on an M4 Pro.
-3. An administrator ticks "Use the Marker model on this computer" under **Math Equations** on the **AI settings** page. It is AI, so it then runs only for documents
-   whose uploader turns on the document's AI switch (the switch can be turned on when either AI alt text or math
-   reading is set up), and each run is listed in the run's `_ai_log.json`.
-
-How it stays faithful to the text: a formula is used only when every character Marker reads is the character
+How it stays faithful to the text: a formula is used only when every character of its reading is the character
 printed on the page, in order, and its raised and lowered characters sit where they are printed. Anything else
 stays as styled text. The final check (`allowed_changes.py`) also refuses any MathML that shows other characters
 than the original, unless a person typed and approved the formula's LaTeX on Review Formulas. Speech comes from MathJax and Speech Rule Engine (`tools/math_speech.js`, `npm install` in
 `tools/`), with fixes for math papers (Ω is "Omega", not "ohms"; ∧ is "wedge", not "and").
 
 The article's own LaTeX from arXiv: when an article is also posted on arXiv, the tool reads the formulas from the
-authors' LaTeX first and uses Marker (when ticked) only for what that doesn't cover. With Marker unticked, articles
-not on arXiv get no math reading. This needs outbound HTTPS to `arxiv.org` and
+authors' LaTeX first and uses the free reader (when ticked) for what that doesn't cover. With only arXiv ticked, articles
+not on arXiv have their formulas rebuilt from the page's own letters, with no model. This needs outbound HTTPS to `arxiv.org` and
 `export.arxiv.org` (for the title search). Only the article's title or its printed arXiv number is sent, never
 the document. The authors' own shorthand commands are expanded first (`\newcommand`, `\providecommand`,
-`\def` with arguments, `\let`, `\DeclareMathOperator`, `\DeclarePairedDelimiter`). Like Marker, it runs only for documents whose AI switch is on, and each lookup is
-listed in the run's `_ai_log.json`. For the engine run from the command line, `MATH_READER=marker` runs Marker
-(plus arXiv unless `MATH_ARXIV=0`) and `MATH_READER=arxiv` uses arXiv alone.
+`\def` with arguments, `\let`, `\DeclareMathOperator`, `\DeclarePairedDelimiter`). It runs only for documents whose AI switch is on, and each lookup is
+listed in the run's `_ai_log.json`. For the engine run from the command line, `MATH_READER=free` runs
+the free reader (plus arXiv unless `MATH_ARXIV=0`), and `MATH_READER=arxiv` leaves the free models out.
 
 ### The free formula reader
 
@@ -248,7 +236,7 @@ roots, stacked layouts) are then read by two free IBM models (`pdfa11y/formula_m
 (Apache 2.0) first, then CodeFormulaV2 (CDLA-Permissive 2.0) for the ones Granite misread. A reading that is one
 mark off (a hat read as a bar, one letter or sign misread, the same letter misread each time it occurs, one bracket
 too many) is repaired from the page's own characters, then every reading goes through the same page check as
-Marker's. Where such a repair could be made in more than one place, the order of the characters on the page must
+the arXiv reading. Where such a repair could be made in more than one place, the order of the characters on the page must
 single one out; otherwise the reading is left as it failed.
 
 Signs from math fonts: where a PDF gives no character for a glyph of an embedded Type 1 math font (big sum and
@@ -274,13 +262,9 @@ Reading several at once was slower, so they are read one at a time. Each run is 
 `_ai_log.json`. For the engine run from the command line, `MATH_READER=free`; `MATH_RULES=0` turns the page's-letters step off.
 
 Saved readings: each reading is kept in `DATA_DIR/math_cache/`, named by a fingerprint (SHA-256) of the PDF's
-bytes, the pages read, and the program's settings. Another upload of the exact same PDF reuses it, so a long math
+bytes and the pages read. Another upload of the exact same PDF reuses it, so a long math
 article takes seconds instead of many minutes. A saved reading is deleted with the last document that used it,
 or after `RETENTION_DAYS` without use.
-
-License: Marker's code is Apache 2.0, but its model weights use a modified OpenRAIL-M license: free for research,
-personal use, and organizations under $5M in funding or revenue; other use needs a license from Datalab. Check
-with your legal or IT office before turning it on for course materials.
 
 ## Data and privacy summary (for a security review)
 

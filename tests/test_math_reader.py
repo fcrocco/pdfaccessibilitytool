@@ -19,12 +19,8 @@ def doc_with(*htmls):
     return Document("t", "en", blocks, "t.pdf", "born-digital")
 
 
-def test_markdown_pages_and_inline_formulas():
-    md = "{0}" + "-" * 48 + "\n\nLet $x_1$ be and $$y=1$$ then $\\alpha$.\n\n{2}" + "-" * 48 + "\n\nAlso $z$ here."
-    pages = mr.split_pages(md)
-    assert sorted(pages) == [1, 3]
-    assert mr.inline_formulas(pages[1]) == ["x_1", "\\alpha"]
-    assert mr._ranges([3, 4, 5, 9]) == "2-4,8"
+def test_inline_formulas_in_markdown():
+    assert mr.inline_formulas("Let $x_1$ be and $$y=1$$ then $\\alpha$.") == ["x_1", "\\alpha"]
 
 
 @needs_node
@@ -138,28 +134,28 @@ def make_math_pdf(path):
     return path
 
 
-FAKE_MARKER = """import sys, os
-out = sys.argv[sys.argv.index("--output_dir") + 1]
-os.makedirs(os.path.join(out, "doc"), exist_ok=True)
-open(os.path.join(out, "doc", "doc.md"), "w").write(
-    "{0}" + "-" * 48 + "\\n\\n# Notes on Points\\n\\nLet $x_2$ be a point on the line, and let $y$ be its height.\\n")
-"""
+# the text of make_math_pdf's page with its formulas, one of them misread (the page prints x_1)
+READING = {"1": "Let $x_2$ be a point on the line, and let $y$ be its height."}
 
 
 @pytest.fixture()
-def fake_marker(tmp_path, monkeypatch):
-    prog = tmp_path / "marker_single"
-    prog.write_text(f"#!{sys.executable}\n" + FAKE_MARKER)
-    prog.chmod(0o755)
-    monkeypatch.setenv("MATH_READER", "marker")
-    monkeypatch.setenv("MATH_READER_CMD", str(prog))
+def fake_reading(monkeypatch):
+    """The article's LaTeX from arXiv, without the network. Returns the module, for tests that make it fail."""
+    from pdfa11y import arxiv_source
+
+    def read(front, log):
+        log.append({"arxiv": "1234.5678", "used": True})
+        return {"id": "1234.5678", "pages": READING}
+    monkeypatch.setenv("MATH_READER", "arxiv")
+    monkeypatch.setenv("MATH_ARXIV", "1")
+    monkeypatch.setattr(arxiv_source, "read", read)
     # base-14 test fonts aren't math fonts, so say which page has math
     monkeypatch.setattr(mr, "pages_with_math", lambda path: [1])
-    return prog
+    return arxiv_source
 
 
 @needs_node
-def test_pipeline_end_to_end(tmp_path, fake_marker):
+def test_pipeline_end_to_end(tmp_path, fake_reading, monkeypatch):
     import pikepdf
     from pdfa11y.pipeline import remediate
     pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
@@ -174,9 +170,9 @@ def test_pipeline_end_to_end(tmp_path, fake_marker):
         alts = [str(o.get("/Alt")) for o in p.objects if isinstance(o, pikepdf.Dictionary) and o.get("/S") == "/Formula"]
     assert alts == ["y"]
     info = json.load(open(tmp_path / "out" / "n_math.json"))
-    assert info["pages"] and info["unmatched"][0]["latex"] == "x_2"
-    # a rebuild reuses the reading (the program doesn't run again), and a reviewer's edit is checked the same way
-    fake_marker.write_text("#!/bin/sh\nexit 3\n")
+    assert info["arxiv"]["pages"] and info["unmatched"][0]["latex"] == "x_2"
+    # a rebuild reuses the reading (nothing is looked up again), and a reviewer's edit is checked the same way
+    monkeypatch.setattr(fake_reading, "read", lambda front, log: 1 / 0)
     # the page's text doesn't mark the 1 as lowered, so x_1 is used and flagged for a look
     info["edits"] = {info["unmatched"][0]["id"]: "x_1"}
     side = tmp_path / "reviewed.math.json"
@@ -218,47 +214,63 @@ def test_reviewer_can_leave_a_formula_as_text():
 
 
 @needs_node
-def test_same_pdf_uploaded_again_reuses_the_saved_reading(tmp_path, fake_marker, monkeypatch):
+def test_same_pdf_uploaded_again_reuses_the_saved_reading(tmp_path, fake_reading, monkeypatch):
     from pdfa11y.pipeline import remediate
     monkeypatch.setenv("MATH_CACHE_DIR", str(tmp_path / "cache"))
     pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
     r1 = remediate(pdf, str(tmp_path / "a"), name="n", ai=False)
-    assert r1["math"]["reading"]["this_run"] and len(list((tmp_path / "cache").glob("*.json"))) == 1
-    # a new upload of the same file: the program isn't run again (it would fail now), and the result is the same
-    fake_marker.write_text("#!/bin/sh\nexit 3\n")
+    assert r1["math"]["counts"]["used"] == 1 and len(list((tmp_path / "cache").glob("*.json"))) == 1
+    # a new upload of the same file: arXiv isn't asked again, and the result is the same
+    asked = []
+    monkeypatch.setattr(fake_reading, "read", lambda front, log: asked.append(1))
     r2 = remediate(pdf, str(tmp_path / "b"), name="n", ai=False)
-    assert not r2["math"].get("error") and r2["math"]["counts"] == r1["math"]["counts"]
-    assert not r2["math"]["reading"]["this_run"] and r2["math"]["reading"]["reused"]
+    assert not asked and not r2["math"].get("error") and r2["math"]["counts"] == r1["math"]["counts"]
     log = json.load(open(tmp_path / "b" / "n_ai_log.json"))["math_reading"]
-    assert log["reused_saved"] and not log["this_run"]
+    assert log["model"] is None and log["arxiv_source"]["steps"][0]["arxiv_lookup"].startswith("reused")
     m = json.load(open(tmp_path / "b" / "n_math.json"))
     assert m["fingerprint"] == json.load(open(tmp_path / "a" / "n_math.json"))["fingerprint"]
     assert open(tmp_path / "b" / "n_math.json").read(300).find('"fingerprint"') >= 0
-    # a different file is read afresh
+    # a different file is looked up afresh
     other = tmp_path / "other.pdf"
     other.write_bytes(open(pdf, "rb").read() + b"\n% different\n")
-    r3 = remediate(str(other), str(tmp_path / "c"), name="n", ai=False)
-    assert r3["math"].get("error")
+    remediate(str(other), str(tmp_path / "c"), name="n", ai=False)
+    assert asked
 
 
 @needs_node
-def test_math_reading_runs_alongside_the_rest(tmp_path, fake_marker, monkeypatch):
+def test_math_reading_runs_alongside_the_rest(tmp_path, fake_reading, monkeypatch):
+    import threading
     from pdfa11y import pipeline
     pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
-    slow = fake_marker.read_text().replace("import", "import time; time.sleep(1.5); import", 1)
-    fake_marker.write_text(slow)
+    go, read = threading.Event(), fake_reading.read
+    monkeypatch.setattr(fake_reading, "read", lambda front, log: go.wait(60) and read(front, log))
     h = pipeline.start_math_reading(pdf, str(tmp_path / "o"), None, False)
-    assert h["parallel"] and h["thread"].is_alive()          # started, and the caller goes on at once
-    r = pipeline.remediate(pdf, str(tmp_path / "out"), name="n", ai=False)
-    assert r["math"]["counts"]["used"] == 1 and r["math"]["reading"]["this_run"]
-    assert "waited_seconds" in json.load(open(tmp_path / "out" / "n_math.json"))["log"][-1]
+    assert h["thread"].is_alive() and h["arxiv"] is None      # started, and the caller goes on at once
+    go.set()
     h["thread"].join()
-    # MATH_READER_PARALLEL=0 reads in turn, with the same result
-    monkeypatch.setenv("MATH_READER_PARALLEL", "0")
-    h2 = pipeline.start_math_reading(pdf, str(tmp_path / "o2"), None, False)
-    assert "thread" not in h2 and h2["pages"]
-    r2 = pipeline.remediate(pdf, str(tmp_path / "out2"), name="n", ai=False)
-    assert r2["math"]["counts"] == r["math"]["counts"]
+    assert h["arxiv"]["pages"] == READING
+    r = pipeline.remediate(pdf, str(tmp_path / "out"), name="n", ai=False)
+    assert r["math"]["counts"]["used"] == 1
+
+
+@needs_node
+def test_document_read_by_marker_keeps_its_formulas_on_a_rebuild(tmp_path, monkeypatch):
+    """Marker, the reader of earlier versions, is gone; a document it read still rebuilds from its saved reading, with
+    the same formula ids, so a person's answers stay with their formulas."""
+    from pdfa11y.pipeline import remediate
+    monkeypatch.setenv("MATH_READER", "free")
+    monkeypatch.delenv("MATH_MODEL_GRANITE", raising=False)
+    monkeypatch.delenv("MATH_MODEL_CODEFORMULA", raising=False)
+    side = tmp_path / "reviewed.math.json"
+    side.write_text(json.dumps({"fingerprint": "", "engine": "marker", "pages": READING, "edits": {"1.0": "x_1"},
+                                "log": [{"program": "marker_single", "pages": 1, "seconds": 9, "ok": True}]}))
+    pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
+    r = remediate(pdf, str(tmp_path / "out"), name="n", ai=False, math_json=str(side))
+    assert not r["math"].get("error") and r["content_check"]["identical"]
+    got = {f["id"]: f["latex"] for f in json.load(open(tmp_path / "out" / "n_math.json"))["formulas"]}
+    assert got == {"1.0": "x_1", "1.1": "y"}
+    log = json.load(open(tmp_path / "out" / "n_ai_log.json"))["math_reading"]
+    assert log["model"].startswith("Marker") and not log["this_run"]     # the record still says what read it
 
 
 def test_numbered_display_equations_in_markdown():
@@ -508,35 +520,28 @@ def test_arxiv_lookup_needs_title_author_and_abstract_to_agree():
 
 
 @needs_node
-def test_arxiv_reading_first_then_marker_for_the_gaps(tmp_path, fake_marker, monkeypatch):
-    from pdfa11y import arxiv_source, pipeline
-    monkeypatch.setenv("MATH_ARXIV", "1")
-    monkeypatch.setenv("MATH_CACHE_DIR", str(tmp_path / "cache"))
+def test_arxiv_reading_first_then_the_pages_own_letters(tmp_path, fake_reading, monkeypatch):
+    from pdfa11y import pipeline
+    monkeypatch.setenv("MATH_READER", "free")
+    monkeypatch.setenv("MATH_RULES", "1")
+    monkeypatch.delenv("MATH_MODEL_GRANITE", raising=False)
+    monkeypatch.delenv("MATH_MODEL_CODEFORMULA", raising=False)
     seen = {}
 
     def fake_read(front, log):
         seen["front"] = front                  # read from the PDF before the background work starts
         log.append({"arxiv": "1234.5678", "used": True})
-        # the author's LaTeX has x_1 right (Marker misreads it as x_2), and no y
         return {"id": "1234.5678", "pages": {"1": "$x_1$"}}
-    monkeypatch.setattr(arxiv_source, "read", fake_read)
+    monkeypatch.setattr(fake_reading, "read", fake_read)
     pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
     r = pipeline.remediate(pdf, str(tmp_path / "out"), name="n", ai=False)
-    c = r["math"]["counts"]
-    assert c["used"] == 2 and c["by_reading"] == {"arxiv": {"inline_used": 1, "display_used": 0},
-                                                  "marker": {"inline_used": 1, "display_used": 0}}
+    by = r["math"]["counts"]["by_reading"]
+    assert by["arxiv"] == {"inline_used": 1, "display_used": 0} and by["rules"]["inline_used"] == 1
     assert "words" in seen["front"] and r["content_check"]["identical"] and r["allowed_changes_check"]["ok"]
     info = json.load(open(tmp_path / "out" / "n_math.json"))
-    assert sorted(f["id"] for f in info["formulas"]) == ["1.1", "a1.0"]
-    # only the last reading's misses are listed (Marker's x_2), not the first's
-    assert [u["id"] for u in info["unmatched"]] == ["1.0"] and info["arxiv"]["id"] == "1234.5678"
+    assert sorted(f["id"][0] for f in info["formulas"]) == ["a", "r"] and info["arxiv"]["id"] == "1234.5678"
     log = json.load(open(tmp_path / "out" / "n_ai_log.json"))["math_reading"]
     assert log["arxiv_source"]["id"] == "1234.5678"
-    # saved with Marker's reading: a new upload of the same file asks neither again
-    monkeypatch.setattr(arxiv_source, "read", lambda front, log: 1 / 0)
-    fake_marker.write_text("#!/bin/sh\nexit 3\n")
-    r2 = pipeline.remediate(pdf, str(tmp_path / "out2"), name="n", ai=False)
-    assert r2["math"]["counts"]["used"] == 2 and not r2["math"].get("error")
 
 
 def test_pages_with_math_skip_bullets_and_lone_arrows(tmp_path):
@@ -555,20 +560,19 @@ def test_pages_with_math_skip_bullets_and_lone_arrows(tmp_path):
     assert mr.pages_with_math(path) == [3]
 
 
-def test_arxiv_alone_without_marker(tmp_path, monkeypatch):
-    """The admin can tick arXiv without Marker: the article's LaTeX is looked up, and Marker never runs."""
+def test_arxiv_alone(tmp_path, monkeypatch):
+    """The admin can tick arXiv without the free reader: only the article's LaTeX is looked up."""
     from pdfa11y import arxiv_source, pipeline
     pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
     monkeypatch.setenv("MATH_READER", "arxiv")
     monkeypatch.setenv("MATH_ARXIV", "1")
-    monkeypatch.setenv("MATH_READER_CMD", "/bin/false")
     monkeypatch.setenv("MATH_READER_PAGES", "all")
     looked = []
     monkeypatch.setattr(arxiv_source, "read", lambda front, log: looked.append(1) or log.append({"arxiv_lookup": "none"}))
-    assert mr.enabled() and not mr.marker_on()
+    assert mr.enabled()
     h = pipeline.start_math_reading(pdf, str(tmp_path / "o"), None, False)
     h["thread"].join()
-    assert looked and h["arxiv"] == {"id": ""} and not h["pages"] and not h["log"]
+    assert looked and h["arxiv"] == {"id": ""}
     # with arXiv unticked too, nothing is read
     monkeypatch.setenv("MATH_ARXIV", "0")
     assert not mr.enabled() and pipeline.start_math_reading(pdf, str(tmp_path / "o2"), None, False) is None
@@ -810,7 +814,7 @@ def test_apple_chip_copy_found_by_its_path(monkeypatch):
 
 @needs_node
 def test_free_reader_upload_again_reuses_arxiv_and_model_readings(tmp_path, monkeypatch):
-    """With the free reader (no Marker), the arXiv lookup and the models' readings are saved by the PDF's
+    """With the free reader, the arXiv lookup and the models' readings are saved by the PDF's
     fingerprint: an upload of the same file, or a rebuild, asks neither again. A failed lookup isn't saved."""
     from pdfa11y import arxiv_source, pipeline
     prog = tmp_path / "model_python"

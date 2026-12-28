@@ -1,10 +1,10 @@
-"""The author's own LaTeX, when the article is on arXiv: a first reading of the formulas, ahead of Marker.
+"""The author's own LaTeX, when the article is on arXiv: the first reading of the formulas.
 
 Many mathematics and physics articles are also posted on arXiv (arxiv.org) with their LaTeX source. That source
-holds every formula exactly as the authors typed it, so it is read in seconds where Marker takes minutes, and it
-has no misread letters. It is still only a reading: every formula goes through the same page check as Marker's
+holds every formula exactly as the authors typed it, so it is read in seconds, and it
+has no misread letters. It is still only a reading: every formula goes through the same page check as every other
 (math_reader.apply / apply_display), so a formula the journal changed after the arXiv version simply isn't used,
-and Marker's reading fills the gaps.
+and the page's own letters and the free models (math_rules.py, formula_model.py) fill the gaps.
 
 Steps:
   prepare(pdf)            the PDF's words, title, and first page (read once, before the rest runs alongside)
@@ -533,7 +533,7 @@ def settled(log: list) -> bool:
 
 def read(front: dict, log: list) -> dict | None:
     """The arXiv reading of a PDF ({"id", "pages"}), or None when it isn't on arXiv or can't be read.
-    front: prepare(pdf). Never raises: a failure is logged and Marker's reading is used alone."""
+    front: prepare(pdf). Never raises: a failure is logged and the other readings are used alone."""
     t0 = time.time()
     try:
         aid = find_id(front, log)
@@ -549,6 +549,6 @@ def read(front: dict, log: list) -> dict | None:
         entry = {"arxiv": aid, "used": True, "seconds": round(time.time() - t0, 1), **stats}
         log.append(entry)
         return {"id": aid, "pages": {str(k): v for k, v in pages.items()}}
-    except Exception as e:                           # noqa: BLE001 - the document still goes on with Marker
+    except Exception as e:                           # noqa: BLE001 - the document still goes on without it
         log.append({"arxiv": "failed", "error": str(e)[:300], "seconds": round(time.time() - t0, 1)})
         return None
