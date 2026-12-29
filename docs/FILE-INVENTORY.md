@@ -2,14 +2,14 @@
 
 **Rule:** All of the tool's files are kept in the tool's folder (`~/pdfaccessibilitytool`) unless they must live somewhere else, such as the AI model in Ollama's folder. Everything the tool needs to run is listed here, inside the tool's folder and outside it. This file is updated whenever the tool's files are added, moved, or removed.
 
-**Last updated:** December 28, 2026. The tool now warns about scanned pages it can't read (PR 175), and the test copy `~/pr173-check` was deleted.
+**Last updated:** December 29, 2026. Added two optional programs, veraPDF and Java, and the veraPDF launcher; the tool doesn’t need them to run.
 
 ## Summary
 
 - **Total the tool needs to run: about 24 GB.**
   - The tool's folder (4.9 GB), including the free formula reader (2.8 GB), the picture finder (about 1 GB), and the scanned-table reader model (203 MB).
   - The alt text AI model gemma4:26b in Ollama (15 GB on disk).
-  - Shared software: Homebrew and its packages (2.0 GB), Google Chrome (1.5 GB), Tailscale (77 MB), and the Noto fonts (147 MB).
+  - Shared software: Homebrew and its packages (2.5 GB, including 407 MB for the optional veraPDF and Java), Google Chrome (1.5 GB), Tailscale (77 MB), and the Noto fonts (147 MB).
 - **Your work** (uploaded PDFs, fixed versions, user accounts, and settings) lives in one folder: `~/pdfaccessibilitytool/data` (25 MB). Back up that folder if you back up anything.
 - **Nothing the tool needs is in OneDrive.** OneDrive holds only this inventory, test results, and sample PDFs.
 
@@ -127,7 +127,7 @@ These must live elsewhere because they are system programs or are managed by the
 | Ollama models: ~/.ollama/models | gemma4:26b | 15 GB | The alt text AI model, the only model installed | Required for AI alt text |
 | Ollama start-up: ~/Library/LaunchAgents/sh.brew.ollama.plist | n/a | 1 KB | Starts Ollama when you log in (flash attention on) | Required for AI alt text |
 | Ollama log: /opt/homebrew/var/log/ollama.log | n/a | 6 MB | Ollama's running diary | Optional |
-| Homebrew: /opt/homebrew | 7.0.20 | 2.0 GB in all | The installer for the programs below | Required |
+| Homebrew: /opt/homebrew | 7.0.20 | 2.5 GB in all | The installer for the programs below | Required |
 | Python: python@3.12 (Homebrew) | 3.12.16 | 79 MB | Runs the tool and the math reader (both of their add-on folders are built on it) | Required |
 | Python: python@3.15 (Homebrew) | 3.15.2 | 86 MB | Needed by other Homebrew packages, not by the tool directly | Leave installed |
 | Node: node (Homebrew) | 26.14.0 | 76 MB | Runs the accessibility checker and math speech helpers in `tools` | Required |
@@ -136,11 +136,14 @@ These must live elsewhere because they are system programs or are managed by the
 | Noto fonts: ~/Library/Fonts (Homebrew casks font-noto-sans, font-noto-sans-cjk, font-noto-sans-arabic, font-noto-sans-hebrew, and font-noto-sans-devanagari) | 2.015, 2.004, and latest | 147 MB | Let the fixed PDFs print Chinese, Japanese, Korean, Arabic, Hebrew, Hindi, Russian, and Greek text | Optional (printing other scripts in PDFs) |
 | Drawing and font libraries: pango, cairo, harfbuzz, fontconfig, freetype, glib, and libffi (Homebrew) | 1.59.0, 1.18.6, 15.2.0, 2.18.4, 2.15.0, 2.90.2, and 3.8.3 | 70 MB | Used by WeasyPrint to build the fixed PDFs | Required |
 | SQLite: sqlite (Homebrew) | 3.54.1 | 4 MB | The database program | Required |
+| veraPDF: verapdf (Homebrew) | 1.30.4 | 33 MB | Used only to check finished PDFs against PDF/UA-1; the tool doesn’t need it | Optional |
+| Java: openjdk (Homebrew) | 27.0.1.1 | 374 MB | Runs veraPDF; only veraPDF uses it | Optional |
+| veraPDF app: /Applications/veraPDF.app | n/a | 0.8 MB | A small launcher that opens veraPDF’s window | Optional |
 | Google Chrome: /Applications/Google Chrome.app | 158.0 | 1.5 GB | Runs behind the scenes to check pages for accessibility and to take the page picture in reports | Required |
 | Tailscale: /Applications/Tailscale.app (login item) | 1.106.4 | 77 MB | Makes the tool reachable from the internet. Funnel is on: `https://pdf-tool.<tailnet>.ts.net` passes visitors to the tool at 127.0.0.1:8000 | Required for the public link; Optional if only used on this Mac |
 | Keep-awake: `caffeinate -is` in run-server.sh | macOS | none | Keeps the Mac awake while the tool runs. The Mac's own setting is "sleep 0" while caffeinate runs; display and disk sleep after 10 minutes, which doesn't affect the tool | Required while sharing |
 
-Not installed and not used: Java, veraPDF, Poppler, qpdf, and Ghostscript.
+Not installed and not used: Poppler, qpdf, and Ghostscript.
 
 There is no start-up entry for the tool itself: it starts when you open the app icon. Other login items on the Mac (such as OneDrive) are not related to the tool.
 
