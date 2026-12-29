@@ -477,11 +477,12 @@ def start_math_reading(src, outdir, math_json, scanned):
         h["error"] = str(e)[:500]
         return h
 
+    alog = h["arxiv_log"] = []
+
     def look_up():
-        alog = h["arxiv_log"] = []
         # {"id": ""} when it isn't on arXiv: saved too, so the same PDF isn't looked up again
         h["arxiv"] = arxiv_source.read(front, alog) or {"id": ""}
-        if arxiv_source.settled(alog):
+        if arxiv_source.settled(alog) and not h.get("given_up"):     # (read_math went on without it, and saves its own)
             math_reader.cache_update(key, arxiv=h["arxiv"])
     h["thread"] = threading.Thread(target=look_up, name="arxiv-source", daemon=True)
     h["thread"].start()
@@ -869,7 +870,7 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_
     """Place the formulas the math-reading step read (started by start_math_reading, or an earlier reading of the
     same document from math_json, with any reviewer edits). Writes <name>_math.json for the review screen and the
     next rebuild. A failure leaves the formulas as styled text and is reported; it never stops the document."""
-    from . import math_reader
+    from . import arxiv_source, math_reader
     prev = json.load(open(math_json)) if math_json and os.path.exists(math_json) else {}
     if scanned:
         from . import formula_model
@@ -896,11 +897,16 @@ def read_math(src, doc, outdir, name, math_json, scanned, started=None, carried_
     if not settled and not info["pages"] and not (info["arxiv"] or {}).get("pages"):
         h = started if started is not None else start_math_reading(src, outdir, None, scanned)
         if h is not None:
-            if h.get("thread"):
-                h["thread"].join()
             info["fingerprint"] = h["fingerprint"]
-            info["arxiv"] = h.get("arxiv")
-            info["arxiv_log"] = h.get("arxiv_log") or []
+            equations = sum(1 for b in doc.blocks if b.kind == "equation" and b.caption)
+            if h.get("thread") and not arxiv_source.wait_for(h["thread"], h["arxiv_log"], equations):
+                # arXiv is slow and there is little to gain here; the lookup isn't saved, so the next upload asks again
+                h["given_up"] = True
+                info["arxiv"] = {"id": ""}
+                info["arxiv_log"] = list(h["arxiv_log"]) + [{"arxiv_lookup": "arXiv was slow, so it wasn’t waited for"}]
+            else:
+                info["arxiv"] = h.get("arxiv")
+                info["arxiv_log"] = h.get("arxiv_log") or []
             if h.get("error"):
                 info["error"] = h["error"]
                 doc.notes.append("Math reading didn’t finish, so formulas stay as styled text: " + h["error"][:200])

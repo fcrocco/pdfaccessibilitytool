@@ -37,6 +37,9 @@ import xml.etree.ElementTree as ET
 
 MAX_ARCHIVE = 60 * 1024 * 1024
 MAX_TEX = 8 * 1024 * 1024
+SEARCH_WORDS = 14               # of the title, sent to arXiv's search
+FEW_EQUATIONS = 10              # a document with fewer numbered equations than this...
+SHORT_WAIT = 10                 # ...waits this many seconds more for the search, once the rest of it has been read
 AGENT = "pdfa11y-math-reader/1.0 (accessibility remediation; arXiv source lookup)"
 ID_RE = re.compile(r"arXiv\s*:\s*(\d{4}\.\d{4,5})(v\d+)?|arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})(v\d+)?", re.I)
 
@@ -89,7 +92,7 @@ def prepare(pdf_path: str) -> dict:
 
 
 def _search(title: str, api: str) -> list[dict]:
-    words = " ".join(_words(title)[:14])
+    words = " ".join(_words(title)[:SEARCH_WORDS])
     q = urllib.parse.urlencode({"search_query": f'ti:"{words}"', "max_results": 5})
     xml = _get(f"{api}?{q}", timeout=30, limit=2 * 1024 * 1024)
     ns = {"a": "http://www.w3.org/2005/Atom"}
@@ -120,14 +123,23 @@ def find_id(front: dict, log: list) -> str:
         log.append({"arxiv_lookup": "printed in the PDF", "id": front["id"]})
         return front["id"]
     api = os.environ.get("ARXIV_API_URL", "https://export.arxiv.org/api/query")
+    asked = set()
     for title in front["titles"]:
+        key = tuple(_words(title)[:SEARCH_WORDS])
+        if key in asked:                             # the stored title and the printed one are often the same
+            continue
+        asked.add(key)
         for attempt in range(3):                     # arXiv asks for a few seconds between requests
+            t0 = time.time()
             try:
                 found = _search(title, api)
                 break
             except Exception as e:                   # noqa: BLE001
                 err = str(e)
-                time.sleep(3 * (attempt + 1))
+                log.append({"arxiv_lookup": "try failed", "try": attempt + 1, "error": err[:200],
+                            "seconds": round(time.time() - t0, 1)})
+                if attempt < 2:
+                    time.sleep(3 * (attempt + 1))
         else:
             log.append({"arxiv_lookup": "search failed", "error": err[:200]})
             continue
@@ -529,6 +541,19 @@ def settled(log: list) -> bool:
     """The lookup reached an answer (found and read, or not on arXiv), rather than failing on the way (arXiv busy,
     no network): only a settled answer is saved for the next upload of the same PDF."""
     return not any(x.get("arxiv_lookup") == "search failed" or x.get("arxiv") == "failed" for x in log)
+
+
+def wait_for(thread, log: list, equations: int) -> bool:
+    """Wait for the lookup running in the background; False when it isn't worth waiting for any longer.
+    arXiv answers in about a second, but on a bad day the search's three tries take minutes. A paper full of
+    equations gains the most from arXiv's reading, so it waits to the end; so does any article arXiv has found (only
+    its download is left). Other documents wait SHORT_WAIT seconds: their formulas are read from the page instead."""
+    if equations < FEW_EQUATIONS:
+        thread.join(SHORT_WAIT)
+        if thread.is_alive() and not any(x.get("id") for x in list(log)):
+            return False
+    thread.join()
+    return True
 
 
 def read(front: dict, log: list) -> dict | None:
