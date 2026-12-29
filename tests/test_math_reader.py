@@ -519,6 +519,77 @@ def test_arxiv_lookup_needs_title_author_and_abstract_to_agree():
     assert ax.ID_RE.search("Preprint arXiv:1906.03368v3 [math.DG]").group(1) == "1906.03368"
 
 
+def test_arxiv_search_asks_once_per_title_and_records_every_failed_try(monkeypatch):
+    from pdfa11y import arxiv_source as ax
+    asked = []
+
+    def busy_then_fine(title, api):
+        asked.append(title)
+        if len(asked) == 1:
+            raise OSError("HTTP Error 429")
+        return []
+    monkeypatch.setattr(ax, "_search", busy_then_fine)
+    monkeypatch.setattr(ax.time, "sleep", lambda s: None)
+    front = {"id": "", "titles": ["The Same Long Title", "The same long title"], "text": ""}
+    log = []
+    assert ax.find_id(front, log) == "" and len(asked) == 2          # one title: a failed try and a good one
+    assert log[0]["arxiv_lookup"] == "try failed" and log[0]["error"] == "HTTP Error 429"
+    assert ax.settled(log)                                           # arXiv did answer in the end
+
+    def busy(title, api):
+        asked.append(title)
+        raise OSError("timed out")
+    asked.clear()
+    monkeypatch.setattr(ax, "_search", busy)
+    log = []
+    assert ax.find_id(front, log) == "" and len(asked) == 3
+    assert [x.get("try") for x in log[:3]] == [1, 2, 3] and not ax.settled(log)
+
+
+def test_slow_arxiv_is_waited_for_only_when_there_is_much_to_gain(monkeypatch):
+    import threading
+    from pdfa11y import arxiv_source as ax
+    monkeypatch.setattr(ax, "SHORT_WAIT", 0.05)
+
+    def waited(log, equations):
+        done = threading.Event()
+        t = threading.Thread(target=done.wait, args=(0.5,), daemon=True)
+        t.start()
+        try:
+            return ax.wait_for(t, log, equations), t.is_alive()
+        finally:
+            done.set()
+    assert waited([], 0) == (False, True)                            # few equations: not waited for
+    assert waited([{"arxiv_lookup": "try failed"}], ax.FEW_EQUATIONS - 1) == (False, True)
+    assert waited([], ax.FEW_EQUATIONS) == (True, False)             # many: waited for to the end
+    assert waited([{"arxiv_lookup": "title search", "id": "1234.5678"}], 0) == (True, False)      # found: its download too
+
+
+def test_a_document_goes_on_without_a_slow_arxiv_and_asks_again_next_time(tmp_path, monkeypatch):
+    import time
+    from pdfa11y import arxiv_source, pipeline
+    for k, v in {"MATH_READER": "free", "MATH_RULES": "1", "MATH_ARXIV": "1",
+                 "MATH_CACHE_DIR": str(tmp_path / "cache")}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("MATH_MODEL_GRANITE", raising=False)
+    monkeypatch.delenv("MATH_MODEL_CODEFORMULA", raising=False)
+    monkeypatch.setattr(arxiv_source, "SHORT_WAIT", 0.05)
+    monkeypatch.setattr(mr, "pages_with_math", lambda path: [1])
+    calls = []
+
+    def slow(front, log):
+        calls.append(1)
+        time.sleep(60)
+    monkeypatch.setattr(arxiv_source, "read", slow)
+    pdf = make_math_pdf(str(tmp_path / "notes.pdf"))
+    for out in ("a", "b"):
+        r = pipeline.remediate(pdf, str(tmp_path / out), name="n", ai=False)
+        assert r["math"]["counts"]["by_reading"]["rules"]["inline_used"] >= 1      # read from the page instead
+        assert "wasn’t waited for" in r["math"]["arxiv"]["log"][-1]["arxiv_lookup"]
+        assert r["step_seconds"]["formulas"] < 30
+    assert len(calls) == 2
+
+
 @needs_node
 def test_arxiv_reading_first_then_the_pages_own_letters(tmp_path, fake_reading, monkeypatch):
     from pdfa11y import pipeline
